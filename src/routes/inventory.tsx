@@ -23,6 +23,13 @@ import { useInventory, type Product } from "@/hooks/use-inventory";
 import { useAuth } from "@/lib/use-auth";
 import { matchesSearch } from "@/lib/arabic";
 import { PRICE_TIERS, findByCode, num, readSheet, str, writeSheet } from "@/lib/inventory-utils";
+import {
+  matchesImportValue,
+  withImportTimeout,
+  writeInventoryImport,
+  type ImportProgress,
+} from "@/lib/inventory-import";
+import type { TablesInsert } from "@/integrations/supabase/types";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
@@ -83,6 +90,10 @@ function InventoryPage() {
     barcode?: string;
   }>({ open: false });
   const [importing, setImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState<ImportProgress | null>(null);
+  const [importError, setImportError] = useState("");
+  const [unchangedCount, setUnchangedCount] = useState(0);
+  const importBusy = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const missingCount = products.filter(
@@ -171,41 +182,39 @@ function InventoryPage() {
   }
 
   /** Maximum number of rows we’ll process in one import. */
-  const MAX_IMPORT_ROWS = 500;
+  const MAX_IMPORT_ROWS = 1_000;
 
   async function importExcel(file?: File) {
-    if (!file) return;
-
+    if (!file || importBusy.current) return;
+    importBusy.current = true;
     setImporting(true);
-
+    setImportProgress(null);
+    setImportError("");
+    setUnchangedCount(0);
     try {
-      const rows = await readSheet(file);
-
-      // ----- reject too‑large files -------------------------------------------------
-      if (rows.length > MAX_IMPORT_ROWS) {
-        toast.error(`الملف يحتوي على ${rows.length} row - الحد الأقصى ${MAX_IMPORT_ROWS}`);
-        return;
-      }
-
-      // ----- build a quick category lookup -----------------------------------------
-      const catMap = new Map(categories.map((c) => [c.name, c.id]));
-
-      let added = 0,
-        updated = 0;
-
-      for (const r of rows) {
+      const rows = await withImportTimeout(
+        () => readSheet(file),
+        "تعذّرت قراءة الملف في الوقت المحدد. حدّث الصفحة وحاول مرة أخرى.",
+      );
+      if (rows.length > MAX_IMPORT_ROWS)
+        throw new Error(
+          `الملف يحتوي على ${rows.length} صف. الحد الأقصى ${MAX_IMPORT_ROWS} صف لكل ملف.`,
+        );
+      const categoryIds = new Map(categories.map((category) => [category.name, category.id]));
+      const barcodeIndex = new Map(products.filter((p) => p.barcode).map((p) => [p.barcode, p]));
+      const codeIndex = new Map(products.map((p) => [p.code, p]));
+      const seenBarcodes = new Set<string>();
+      let unchanged = 0;
+      const prepared = rows.flatMap((r, index) => {
         const name = str(r["الاسم"]);
-        if (!name) continue; // skip empty rows
-
+        if (!name) return [];
         const catName = str(r["الفئة"]);
-        const categoryId = catMap.get(catName) ?? null;
-
         const row = {
           name,
           description: str(r["الوصف"]) || null,
           model_no: str(r["الموديل"]) || null,
           barcode: str(r["الباركود"]) || null,
-          category_id: categoryId,
+          category_id: categoryIds.get(catName) ?? null,
           shelf: str(r["الرف"]) || null,
           unit: str(r["الوحدة"]) || "حبة",
           major_unit: str(r["الوحدة الكبرى"]) || null,
@@ -214,14 +223,22 @@ function InventoryPage() {
           supplier: str(r["المورد"]) || null,
           ...Object.fromEntries(PRICE_TIERS.map((t) => [t.key, num(r[t.label])])),
         };
-
-        // ----- check if a product with the same barcode / code already exists -----
-        const existing = products.find(
-          (p) =>
-            (row.barcode && p.barcode === row.barcode) ||
-            (str(r["الكود"]) && p.code === str(r["الكود"])),
-        );
-
+        if (row.barcode) {
+          if (seenBarcodes.has(row.barcode))
+            throw new Error(
+              `الباركود ${row.barcode} مكرر في الملف. صحح الصف ${index + 2} قبل الاستيراد.`,
+            );
+          seenBarcodes.add(row.barcode);
+        }
+        const byBarcode = row.barcode ? barcodeIndex.get(row.barcode) : undefined;
+        const code = str(r["الكود"]);
+        const byCode = code ? codeIndex.get(code) : undefined;
+        const existing =
+          byBarcode && byCode
+            ? products.indexOf(byBarcode) < products.indexOf(byCode)
+              ? byBarcode
+              : byCode
+            : (byBarcode ?? byCode);
         const allowedRow = Object.fromEntries(
           Object.entries(row).filter(
             ([k]) =>
@@ -230,38 +247,45 @@ function InventoryPage() {
                 canAction("prices.update")),
           ),
         );
-
-        try {
-          const { error } = existing
-            ? await supabase
-                .from("products")
-                .update(allowedRow as Partial<typeof row>)
-                .eq("id", existing.id)
-            : await supabase.from("products").insert(allowedRow as typeof row);
-
-          if (error) {
-            toast.error(`${name}: ${error.message}`);
-          } else if (existing) {
-            updated++;
-          } else {
-            added++;
-          }
-        } catch (rowErr) {
-          // Network / auth error for this row – show it and keep going
-          toast.error(`${name}: خطأ في الاتصال`);
+        if (!existing && !allowedRow["name"])
+          throw new Error("لا تملك صلاحية استيراد أسماء الأصناف.");
+        if (
+          existing &&
+          Object.entries(allowedRow).every(([key, value]) =>
+            matchesImportValue(existing[key as keyof Product], value),
+          )
+        ) {
+          unchanged++;
+          return [];
         }
-      }
-
-      toast.success(`تمت إضافة ${added} وتحديث ${updated} صنف`);
-    } catch (globalErr) {
-      // Global catch‑all (e.g. readSheet failure)
-      toast.error("تعذر قراءة الملف");
+        return [
+          {
+            rowNumber: index + 2,
+            productId: existing?.id,
+            values: allowedRow as TablesInsert<"products">,
+          },
+        ];
+      });
+      setUnchangedCount(unchanged);
+      if (!prepared.length && !unchanged)
+        throw new Error("لم يُعثر على أصناف. تحقق من وجود عمود الاسم في الورقة الأولى.");
+      const { added, updated } = await writeInventoryImport(prepared, {
+        insert: (batch, signal) => supabase.from("products").insert(batch).abortSignal(signal),
+        update: (id, values, signal) =>
+          supabase
+            .from("products")
+            .update(values, { count: "exact" })
+            .eq("id", id)
+            .abortSignal(signal),
+        onProgress: setImportProgress,
+      });
+      toast.success(`تمت إضافة ${added} وتحديث ${updated} صنف، و${unchanged} دون تغيير`);
+      if (added || updated) void inv.reload();
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : "تعذّر استيراد الملف.");
     } finally {
-      // --------------------------------------------------------------
-      // 1️⃣ Always hide the spinner
+      importBusy.current = false;
       setImporting(false);
-
-      // 2️⃣ Reset the file‑input so the user can pick another file
       if (fileRef.current) fileRef.current.value = "";
     }
   }
@@ -269,6 +293,18 @@ function InventoryPage() {
   return (
     <AppShell title="الأصناف والمخزون">
       <div className="space-y-5">
+        {importError && (
+          <p role="alert" className="text-sm text-destructive">
+            {importError}
+          </p>
+        )}
+        {importProgress && !importError && (
+          <p role="status" className="text-sm text-muted-foreground">
+            الاستيراد: إضافة {importProgress.added} وتحديث {importProgress.updated} من{" "}
+            {importProgress.total} صنف للحفظ · دون تغيير: {unchangedCount}
+          </p>
+        )}
+
         {/* Header with search and actions */}
         <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
           <div className="flex flex-col lg:flex-row gap-3 w-full lg:w-auto">
@@ -296,17 +332,20 @@ function InventoryPage() {
                   type="file"
                   accept=".xlsx,.xls,.csv"
                   className="hidden"
+                  disabled={importing || loading}
                   onChange={(e) => importExcel(e.target.files?.[0])}
                 />
                 <Button
                   variant="outline"
                   onClick={() => fileRef.current?.click()}
-                  disabled={importing}
+                  disabled={importing || loading}
                 >
                   {importing ? (
                     <>
                       <Loader2 className="mr-2 size-4 animate-spin" />
-                      جاري الاستيراد…
+                      {importProgress
+                        ? `${importProgress.added + importProgress.updated} / ${importProgress.total}`
+                        : "جاري قراءة الملف…"}
                     </>
                   ) : (
                     <>

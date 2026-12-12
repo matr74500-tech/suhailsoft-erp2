@@ -1,5 +1,5 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   Search,
   Plus,
@@ -74,6 +74,7 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
+import { withImportTimeout } from "@/lib/inventory-import";
 import { formatNumber } from "@/lib/arabic";
 
 export const Route = createFileRoute("/admin/inventory")({
@@ -119,6 +120,11 @@ const REQUIRED_FIELDS = [
 ] as const;
 
 function AdminInventoryPage() {
+  const csvInput = useRef<HTMLInputElement>(null);
+  const csvBusy = useRef(false);
+  const [csvStatus, setCsvStatus] = useState("");
+  const [csvError, setCsvError] = useState("");
+  const [csvImporting, setCsvImporting] = useState(false);
   const { canAction, session } = useAuth();
   const user = session?.user;
   const [products, setProducts] = useState<Product[]>([]);
@@ -396,20 +402,49 @@ function AdminInventoryPage() {
   }
 
   async function importCSV(file: File) {
-    const text = await file.text();
-    const lines = text
-      .split("\n")
-      .map((l) => l.trim())
-      .filter((l) => l);
-    if (lines.length < 2) {
-      toast.error("ملف غير صالح");
-      return;
-    }
-    const headers = (lines[0] ?? "").split(",").map((h) => h.replace(/"/g, "").trim());
-    let success = 0,
-      errors = 0;
-    for (let i = 1; i < lines.length; i++) {
-      try {
+    if (csvBusy.current || !canAction("inventory.import")) return;
+    csvBusy.current = true;
+    setCsvImporting(true);
+    setCsvStatus("");
+    setCsvError("");
+    try {
+      const text = await withImportTimeout(
+        () => file.text(),
+        "تعذّرت قراءة ملف CSV في الوقت المحدد.",
+      );
+      const lines = text
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => l);
+      if (lines.length < 2) {
+        throw new Error("ملف CSV غير صالح.");
+      }
+      const headers = (lines[0] ?? "").split(",").map((h) => h.replace(/"/g, "").trim());
+      if (
+        !["name", "code", "unit", "price", "category_id", "warehouse_id"].every((key) =>
+          headers.includes(key),
+        )
+      )
+        throw new Error(
+          "لا تتطابق أعمدة الملف مع قالب CSV. لملف Excel أو الأعمدة العربية، استخدم صفحة الأصناف والمخزون.",
+        );
+      let success = 0,
+        errors = 0;
+      let firstError = "";
+      const { data: visible, error: lookupError } = await withImportTimeout(
+        (signal) => supabase.rpc("visible_products").abortSignal(signal),
+        "تعذّر تحميل قائمة الأصناف للمطابقة في الوقت المحدد.",
+      );
+      if (lookupError) throw new Error(lookupError.message);
+      const productIdsByCode = new Map(
+        ((visible ?? []) as unknown as Product[]).flatMap((product) =>
+          product.code ? [[product.code, product.id] as const] : [],
+        ),
+      );
+      const insertedCodes = new Set<string>();
+      const progress = () => `إجمالي ${lines.length - 1} صف: حُفظ ${success}، وفشل ${errors}.`;
+      setCsvStatus(progress());
+      for (let i = 1; i < lines.length; i++) {
         const values = (lines[i] ?? "").split(",").map((v) => v.replace(/"/g, "").trim());
         const row: Record<string, string> = {};
         headers.forEach((h, idx) => (row[h] = values[idx] ?? ""));
@@ -439,19 +474,50 @@ function AdminInventoryPage() {
           payload.price > 0 &&
           payload.category_id &&
           payload.warehouse_id;
-        if (hasRequired) {
-          const { error } = await supabase.from("products").upsert(payload, { onConflict: "code" });
-          if (error) throw error;
-          success++;
+        if (hasRequired && !insertedCodes.has(payload.code)) {
+          const id = productIdsByCode.get(payload.code);
+          const { error, status, count } = await withImportTimeout(
+            (signal) =>
+              id
+                ? supabase
+                    .from("products")
+                    .update(payload, { count: "exact" })
+                    .eq("id", id)
+                    .abortSignal(signal)
+                : supabase.from("products").insert(payload).abortSignal(signal),
+            `لم يصل تأكيد الحفظ للصف ${i + 1}. تحقق من الأصناف المحفوظة قبل إعادة المحاولة.`,
+          );
+          if (error) {
+            if (status === 0 || status >= 500)
+              throw new Error(
+                `تعذّر تأكيد حفظ الصف ${i + 1}. تحقق من الاتصال والأصناف المحفوظة قبل إعادة المحاولة.`,
+              );
+            errors++;
+            firstError ||= `الصف ${i + 1}: ${error.message}`;
+          } else if (id && count !== 1) {
+            errors++;
+            firstError ||= `الصف ${i + 1}: لم يُحدَّث الصنف. تحقق من صلاحيات التعديل.`;
+          } else {
+            if (!id) insertedCodes.add(payload.code);
+            success++;
+          }
         } else {
           errors++;
+          firstError ||= insertedCodes.has(payload.code)
+            ? `الصف ${i + 1}: كود الصنف مكرر في الملف.`
+            : `الصف ${i + 1}: البيانات المطلوبة ناقصة أو السعر غير صالح.`;
         }
-      } catch {
-        errors++;
+        setCsvStatus(progress());
       }
+      if (errors) setCsvError(firstError);
+      else toast.success(`تم حفظ ${success} صنف`);
+    } catch (error) {
+      setCsvError(error instanceof Error ? error.message : "تعذّر استيراد ملف CSV.");
+    } finally {
+      csvBusy.current = false;
+      setCsvImporting(false);
+      void loadData();
     }
-    toast.success(`تم الاستيراد: ${success} نجح، ${errors} فشل`);
-    loadData();
   }
 
   function handleFileImport(e: React.ChangeEvent<HTMLInputElement>) {
@@ -494,31 +560,44 @@ function AdminInventoryPage() {
             </Badge>
           </div>
           <div className="flex-1" />
+          {csvStatus && (
+            <span role="status" className="text-sm">
+              {csvStatus}
+            </span>
+          )}
+          {csvError && (
+            <span role="alert" className="text-sm text-destructive">
+              {csvError}
+            </span>
+          )}
           <div className="flex items-center gap-2">
             <Button variant="outline" onClick={exportCSV}>
               <Download className="h-4 w-4 mr-1" /> تصدير CSV
             </Button>
-            <input
-              type="file"
-              accept=".csv"
-              onChange={handleFileImport}
-              className="hidden"
-              id="csv-import"
-              ref={(e) => {
-                if (e)
-                  (window as Window & { csvImportRef?: HTMLInputElement | null }).csvImportRef = e;
-              }}
-            />
-            <Button
-              variant="outline"
-              onClick={() =>
-                (
-                  window as Window & { csvImportRef?: HTMLInputElement | null }
-                ).csvImportRef?.click()
-              }
-            >
-              <Upload className="h-4 w-4 mr-1" /> استيراد CSV
-            </Button>
+            {canAction("inventory.import") && (
+              <>
+                <input
+                  ref={csvInput}
+                  type="file"
+                  accept=".csv"
+                  onChange={handleFileImport}
+                  className="hidden"
+                />
+                <Button
+                  variant="outline"
+                  disabled={csvImporting}
+                  onClick={() => csvInput.current?.click()}
+                >
+                  <Upload className="h-4 w-4 mr-1" />{" "}
+                  {csvImporting ? "جارٍ استيراد CSV…" : "استيراد CSV"}
+                </Button>
+                <Button variant="outline" asChild>
+                  <Link to="/inventory" search={{ q: undefined }}>
+                    استيراد Excel
+                  </Link>
+                </Button>
+              </>
+            )}
             <Button
               className="bg-primary text-primary-foreground"
               onClick={() => {
