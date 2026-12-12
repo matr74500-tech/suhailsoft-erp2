@@ -188,7 +188,7 @@ function InventoryPage() {
       }
 
       // ----- build a quick category lookup -----------------------------------------
-      const catMap = new Map(categories.map(c => [c.name, c.id]));
+      const catMap = new Map(categories.map((c) => [c.name, c.id]));
 
       let added = 0,
         updated = 0;
