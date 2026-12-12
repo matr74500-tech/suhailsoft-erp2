@@ -30,13 +30,20 @@ const queryClient = new QueryClient({
   },
 });
 
-// Persist the query state to localStorage so that when the app starts (or
-// reloads) the previous queries are available even offline.
-const persisted = persistQueryClient({
-  queryClient,
-  key: "tanstack-query-cache",
-  storage: typeof window !== "undefined" ? localStorage : undefined,
-});
+// Determine if we are in a browser environment so we can persist query state
+// to localStorage. If not (e.g., SSR), use a no‑op persister so the build
+// does not warn about unintended runtime effects.
+let persisted;
+if (typeof window !== "undefined" && window.localStorage) {
+  persisted = persistQueryClient({
+    queryClient,
+    key: "tanstack-query-cache",
+    storage: window.localStorage,
+  });
+} else {
+  // No‑op persister used when localStorage is not available (SSR / test).
+  persisted = { persist: () => {}, replay: () => {} };
+}
 
 // Export the client so it can be used by the root component and other modules.
 export { queryClient as queryClient, persisted };
