@@ -16,6 +16,12 @@ import { AuthProvider } from "@/lib/auth";
 import { registerServiceWorker } from "@/lib/pwa-register";
 import { Toaster } from "@/components/ui/sonner";
 import { useUiTheme } from "@/hooks/use-ui-theme";
+import { queryClient } from "@/lib/queryClient"; // <--- import persistent query client
+
+import { useOnlineManager } from "@/lib/queryClient"; // not needed maybe
+
+// (Optional) expose the queryClient on the context for other routes if needed
+// but already provided via context.
 
 function NotFoundComponent() {
   return (
@@ -115,10 +121,12 @@ function RootShell({ children }: { children: ReactNode }) {
 }
 
 function RootComponent() {
-  const { queryClient } = Route.useRouteContext();
+  // queryClient is already provided via context; we just reuse it
   useEffect(() => {
-    registerServiceWorker();
-  }, []);
+    // Ensure OnlineManager is attached (it's attached in queryClient creation, but keep for safety)
+    // No need to attach again; just optionally refetch on mount
+    queryClient.refetchQueries(); // refetch stale queries on app start
+  }, [queryClient]);
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
