@@ -1,3 +1,5 @@
+import { availableDashboardShortcuts } from "@/lib/dashboard-shortcuts";
+import { SECTIONS } from "@/lib/app-sections";
 import { useCallback, useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Plus, Save, Trash2, Loader2, Move } from "lucide-react";
@@ -10,7 +12,14 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
-import { SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  SelectContent,
+  SelectGroup,
+  SelectLabel,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 
 import { uniqueChannelName } from "@/lib/realtime";
@@ -37,27 +46,6 @@ export const Route = createFileRoute("/home_shortcuts")({
 
 type HomeShortcut = Tables<"home_shortcuts">;
 
-const SHORTCUT_PAGES: { value: string; label: string }[] = [
-  { value: "/sales", label: "المبيعات" },
-  { value: "/inventory", label: "الأصناف والمخزون" },
-  { value: "/purchases", label: "فاتورة مشتريات" },
-  { value: "/purchase_orders", label: "أوامر الشراء" },
-  { value: "/suppliers", label: "الموردون" },
-  { value: "/customers", label: "العملاء" },
-  { value: "/account_statements", label: "كشوفات الحسابات" },
-  { value: "/cash", label: "الصندوق والإقفال" },
-  { value: "/expenses", label: "المصروفات العامة" },
-  { value: "/returns", label: "المرتجعات والمردودات" },
-  { value: "/reports", label: "التقارير" },
-  { value: "/stocktake", label: "الجرد والإدخال" },
-  { value: "/transfers", label: "التحويلات" },
-  { value: "/reorders", label: "التوريد" },
-  { value: "/alerts", label: "تنبيهات المخزون" },
-  { value: "/labels", label: "ملصقات الباركود" },
-  { value: "/catalog", label: "كتالوج PDF" },
-  { value: "/settings", label: "الإعدادات" },
-];
-
 const SHORTCUT_ICONS: { value: string; label: string }[] = [
   { value: "ShoppingCart", label: "عربة تسوق" },
   { value: "Boxes", label: "صناديق" },
@@ -72,11 +60,15 @@ const SHORTCUT_ICONS: { value: string; label: string }[] = [
 ];
 
 function HomeShortcutsPage() {
-  const { session, canAction } = useAuth();
+  const { session, canAction, canPage, can } = useAuth();
+  const shortcutPages = availableDashboardShortcuts(canPage, can("admin")).filter(
+    (item) => !item.search?.voucher,
+  );
   const userId = session?.user.id;
   const [shortcuts, setShortcuts] = useState<HomeShortcut[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Partial<HomeShortcut>>({});
 
   const loadData = useCallback(async () => {
@@ -122,6 +114,10 @@ function HomeShortcutsPage() {
       toast.error("اختر الصفحة");
       return;
     }
+    if (!draft.id && !shortcutPages.some((item) => item.to === pagePath)) {
+      toast.error("اختر صفحة متاحة لحسابك");
+      return;
+    }
     if (!label) {
       toast.error("أدخل عنوان الاختصار");
       return;
@@ -150,6 +146,7 @@ function HomeShortcutsPage() {
         toast.success("تم إضافة الاختصار");
       }
       setDraft({});
+      setEditing(false);
       void loadData();
     } catch (error) {
       toast.error(`تعذر الحفظ: ${error instanceof Error ? error.message : String(error)}`);
@@ -185,7 +182,13 @@ function HomeShortcutsPage() {
               إدارة اختصارات الصفحات المفضلة التي تظهر في الشاشة الرئيسية لحسابك الحالي.
             </p>
           </div>
-          <Button onClick={() => setDraft({})} disabled={busy || !canAction("settings.manage")}>
+          <Button
+            onClick={() => {
+              setDraft({});
+              setEditing(true);
+            }}
+            disabled={busy || !canAction("settings.manage")}
+          >
             <Plus className="size-4 mr-2" /> إضافة اختصار
           </Button>
         </div>
@@ -196,39 +199,52 @@ function HomeShortcutsPage() {
           </div>
         ) : (
           <div className="rounded-xl bg-card p-6 shadow-card space-y-4">
-            {draft.id && (
+            {editing && (
               <div className="space-y-2 rounded-lg border p-4">
-                <h4 className="font-semibold">تعديل اختصار</h4>
+                <h4 className="font-semibold">{draft.id ? "تعديل اختصار" : "إضافة اختصار"}</h4>
                 <div className="grid gap-3 md:grid-cols-4">
                   <div className="space-y-1">
-                    <Label>الصفحة</Label>
-                    <Select value={draft.page_path || ""} disabled>
-                      <SelectTrigger>
-                        <SelectValue />
+                    <Label htmlFor="shortcut-page">الصفحة</Label>
+                    <Select
+                      value={draft.page_path || ""}
+                      disabled={Boolean(draft.id)}
+                      onValueChange={(value) => setDraft({ ...draft, page_path: value })}
+                    >
+                      <SelectTrigger id="shortcut-page">
+                        <SelectValue placeholder="اختر الصفحة" />
                       </SelectTrigger>
                       <SelectContent>
-                        {SHORTCUT_PAGES.map((p) => (
-                          <SelectItem key={p.value} value={p.value}>
-                            {p.label}
-                          </SelectItem>
-                        ))}
+                        {SECTIONS.map((section) => {
+                          const pages = shortcutPages.filter((item) => item.group === section.id);
+                          return pages.length ? (
+                            <SelectGroup key={section.id}>
+                              <SelectLabel>{section.label}</SelectLabel>
+                              {pages.map((item) => (
+                                <SelectItem key={item.id} value={item.to}>
+                                  {item.label}
+                                </SelectItem>
+                              ))}
+                            </SelectGroup>
+                          ) : null;
+                        })}
                       </SelectContent>
                     </Select>
                   </div>
                   <div className="space-y-1">
-                    <Label>العنوان</Label>
+                    <Label htmlFor="shortcut-title">العنوان</Label>
                     <Input
+                      id="shortcut-title"
                       value={draft.label || ""}
                       onChange={(e) => setDraft({ ...draft, label: e.target.value })}
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label>الأيقونة</Label>
+                    <Label htmlFor="shortcut-icon">الأيقونة</Label>
                     <Select
                       value={draft.icon || "LayoutDashboard"}
                       onValueChange={(v) => setDraft({ ...draft, icon: v })}
                     >
-                      <SelectTrigger>
+                      <SelectTrigger id="shortcut-icon">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -241,8 +257,9 @@ function HomeShortcutsPage() {
                     </Select>
                   </div>
                   <div className="space-y-1">
-                    <Label>ترتيب العرض</Label>
+                    <Label htmlFor="shortcut-order">ترتيب العرض</Label>
                     <Input
+                      id="shortcut-order"
                       type="number"
                       step="1"
                       value={String(draft.sort_order || 0)}
@@ -274,14 +291,21 @@ function HomeShortcutsPage() {
                     )}
                     حفظ
                   </Button>
-                  <Button variant="outline" onClick={() => setDraft({})} disabled={busy}>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setDraft({});
+                      setEditing(false);
+                    }}
+                    disabled={busy}
+                  >
                     إلغاء
                   </Button>
                 </div>
               </div>
             )}
 
-            {!draft.id && (
+            {!editing && (
               <div className="space-y-2">
                 <h4 className="font-semibold">الاختصارات الحالية</h4>
                 {shortcuts.length === 0 ? (
@@ -309,7 +333,8 @@ function HomeShortcutsPage() {
                           <Button
                             size="icon"
                             variant="outline"
-                            onClick={() =>
+                            onClick={() => {
+                              setEditing(true);
                               setDraft({
                                 id: s.id,
                                 page_path: s.page_path,
@@ -317,8 +342,8 @@ function HomeShortcutsPage() {
                                 icon: s.icon,
                                 sort_order: s.sort_order,
                                 is_visible: s.is_visible,
-                              })
-                            }
+                              });
+                            }}
                             disabled={busy || !canAction("settings.manage")}
                           >
                             <Move className="size-4" />

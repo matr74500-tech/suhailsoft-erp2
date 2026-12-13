@@ -1,3 +1,7 @@
+import { catalogMatcher } from "@/lib/catalog-search";
+import { useHeldCarts } from "@/hooks/use-held-carts";
+import { availableProductsFirst } from "@/lib/sales-product-order";
+import { useSalesCustomers, type SalesCustomer as Customer } from "@/hooks/use-sales-customers";
 import { useState, useEffect, useRef, useCallback, useMemo, useEffectEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -37,12 +41,9 @@ import { AppShell } from "@/components/AppShell";
 import { useInventory, type Product } from "@/hooks/use-inventory";
 import { useAuth } from "@/lib/use-auth";
 import { findByCode, PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
-import { supabase } from "@/integrations/supabase/client";
-import type { Tables } from "@/integrations/supabase/types";
-import { postSaleDocument, saveSaleDraft } from "@/lib/sales-documents";
+import { postSaleDocument, queueNewSale, saveSaleDraft } from "@/lib/sales-documents";
 import { buildWhatsAppUrl } from "@/lib/share";
 import { shareInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
-import { enqueueRpc } from "@/lib/offline/rpc-queue";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -77,7 +78,7 @@ import {
 } from "@/components/ui/table";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { formatCurrency, formatNumber, matchesSearch } from "@/lib/arabic";
+import { formatCurrency, formatNumber } from "@/lib/arabic";
 
 export const Route = createFileRoute("/sales/quick")({
   head: () => ({
@@ -97,9 +98,12 @@ export const Route = createFileRoute("/sales/quick")({
   component: QuickSalePage,
 });
 
+<<<<<<< HEAD
 type ViewMode = "grid" | "list";
 
 type Customer = Tables<"customers">;
+=======
+>>>>>>> origin/main
 type CartItem = {
   id: string;
   product: Product;
@@ -135,9 +139,9 @@ function escapeReceiptText(value: string): string {
 }
 
 export function QuickSalePage() {
-  const { canAction, canField } = useAuth();
-  const { products, qty, settings, warehouses } = useInventory();
-  const [customers, setCustomers] = useState<Customer[]>([]);
+  const { canAction, canField, session } = useAuth();
+  const { products, qty, settings, warehouses, exchangeRates } = useInventory();
+  const { customers, offline, missingOffline } = useSalesCustomers();
   const [cart, setCart] = useState<CartItem[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [customerQuery, setCustomerQuery] = useState("");
@@ -166,22 +170,20 @@ export function QuickSalePage() {
     pdf: InvoicePdfData;
   } | null>(null);
   const [sharingPdf, setSharingPdf] = useState(false);
-  const [heldCarts, setHeldCarts] = useState<
-    {
-      id: string;
-      cart: CartItem[];
-      customer: Customer | null;
-      total: number;
-      createdAt: string;
-      taxEnabled: boolean;
-      taxRate: number;
-      discountMode: "percent" | "amount";
-      invoiceDiscountPct: number;
-      invoiceDiscountYER: number;
-      notes: string;
-      referenceNo: string;
-    }[]
-  >([]);
+  const [heldCarts, setHeldCarts] = useHeldCarts<{
+    id: string;
+    cart: CartItem[];
+    customer: Customer | null;
+    total: number;
+    createdAt: string;
+    taxEnabled: boolean;
+    taxRate: number;
+    discountMode: "percent" | "amount";
+    invoiceDiscountPct: number;
+    invoiceDiscountYER: number;
+    notes: string;
+    referenceNo: string;
+  }>(session?.user.id, "quick");
   const [showHoldDialog, setShowHoldDialog] = useState(false);
   const [highContrast, setHighContrast] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">("light");
@@ -192,27 +194,18 @@ export function QuickSalePage() {
   const postingRef = useRef(false);
 
   const matchingProducts = useMemo(
-    () =>
-      products.filter((product) =>
-        matchesSearch(
-          [product.name, product.code, product.barcode, product.custom_barcode],
-          searchQuery,
-        ),
-      ),
+    () => products.filter(catalogMatcher(products, searchQuery)),
     [products, searchQuery],
   );
 
-  useEffect(() => {
-    if (!navigator.onLine) return;
-    void supabase
-      .from("customers")
-      .select("*")
-      .eq("active", true)
-      .order("name")
-      .then(({ data }) => {
-        setCustomers(data ?? []);
-      });
-  }, []);
+  const orderedProducts = useMemo(
+    () =>
+      availableProductsFirst(
+        matchingProducts,
+        (product) => Boolean(selectedWarehouse) && qty(product.id, selectedWarehouse) > 0,
+      ),
+    [matchingProducts, qty, selectedWarehouse],
+  );
 
   const postSaleEvent = useEffectEvent(postSale);
   useEffect(() => {
@@ -407,7 +400,7 @@ export function QuickSalePage() {
     postingRef.current = true;
     setIsPosting(true);
     try {
-      const invoice = await saveSaleDraft({
+      const draft = {
         customerId: selectedCustomer?.id ?? null,
         customerName: selectedCustomer?.name ?? "نقدي",
         warehouseId: selectedWarehouse,
@@ -428,7 +421,15 @@ export function QuickSalePage() {
           lineDiscountYer: item.lineDiscountYER,
           note: item.note,
         })),
-      });
+      };
+      if (!navigator.onLine) {
+        const rate = Number(exchangeRates.find((row) => row.currency_code === "YER")?.rate_to_yer);
+        await queueNewSale(draft, rate);
+        toast.info("حُفظ البيع على هذا الجهاز؛ سيُرحّل عند عودة الاتصال");
+        clearAll(true);
+        return;
+      }
+      const invoice = await saveSaleDraft(draft);
       const invoiceNumber = invoice.number;
       const posted = await postSaleDocument(invoice.id);
       if (posted === "queued") toast.info("لا يوجد اتصال؛ سيُرحَّل البيع عند عودة الاتصال");
@@ -473,11 +474,7 @@ export function QuickSalePage() {
       if (posted === "posted") toast.success(`تم البيع السريع #${invoiceNumber}`);
       clearAll(true);
     } catch (e: unknown) {
-      if (typeof navigator !== "undefined" && !navigator.onLine) {
-        toast.error("تعذر إتمام الفاتورة دون اتصال. أعد الاتصال وتحقق من المسودات قبل المحاولة.");
-      } else {
-        toast.error(e instanceof Error ? e.message : String(e));
-      }
+      toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       postingRef.current = false;
       setIsPosting(false);
@@ -563,25 +560,29 @@ export function QuickSalePage() {
   }
 
   function holdCart() {
+    if (postingRef.current) return;
     if (!cart.length) return;
     const id = crypto.randomUUID();
-    setHeldCarts((prev) => [
-      ...prev,
-      {
-        id,
-        cart: [...cart],
-        customer: selectedCustomer,
-        total: totals.total,
-        createdAt: new Date().toISOString(),
-        taxEnabled,
-        taxRate,
-        discountMode,
-        invoiceDiscountPct,
-        invoiceDiscountYER,
-        notes,
-        referenceNo,
-      },
-    ]);
+    if (
+      !setHeldCarts([
+        ...heldCarts,
+        {
+          id,
+          cart: [...cart],
+          customer: selectedCustomer,
+          total: totals.total,
+          createdAt: new Date().toISOString(),
+          taxEnabled,
+          taxRate,
+          discountMode,
+          invoiceDiscountPct,
+          invoiceDiscountYER,
+          notes,
+          referenceNo,
+        },
+      ])
+    )
+      return;
     clearAll(true);
     toast.success("تم تعليق الفاتورة");
   }
@@ -593,8 +594,26 @@ export function QuickSalePage() {
     }
     const held = heldCarts.find((h) => h.id === id);
     if (!held) return false;
-    setCart(held.cart);
-    setSelectedCustomer(held.customer);
+    if (postingRef.current) {
+      toast.error("علّق الفاتورة الحالية أو امسحها قبل الاسترجاع");
+      return false;
+    }
+    const customer = customers.find((c) => c.id === held.customer?.id) ?? null;
+    const catalog = new Map(products.map((p) => [p.id, p]));
+    if (
+      (held.customer && !customer) ||
+      held.cart.some(
+        (line) =>
+          !catalog.has(line.product.id) || !warehouses.some((w) => w.id === line.warehouseId),
+      )
+    ) {
+      toast.error("تعذّر استرجاع بيانات الصنف أو المستودع أو العميل. بقيت الفاتورة معلقة.");
+      return false;
+    }
+    if (!setHeldCarts(heldCarts.filter((h) => h.id !== held.id))) return false;
+    setCart(held.cart.map((line) => ({ ...line, product: catalog.get(line.product.id)! })));
+    setSelectedWarehouse(held.cart[0]!.warehouseId);
+    setSelectedCustomer(customer);
     setTaxEnabled(held.taxEnabled);
     setTaxRate(held.taxRate);
     setDiscountMode(held.discountMode);
@@ -602,13 +621,13 @@ export function QuickSalePage() {
     setInvoiceDiscountYER(held.invoiceDiscountYER);
     setNotes(held.notes);
     setReferenceNo(held.referenceNo);
-    setHeldCarts((prev) => prev.filter((h) => h.id !== id));
+
     toast.success("تم استرجاع الفاتورة المعلقة");
     return true;
   }
 
   function deleteHeld(id: string) {
-    setHeldCarts((prev) => prev.filter((h) => h.id !== id));
+    setHeldCarts(heldCarts.filter((h) => h.id !== id));
   }
 
   function addCalculatorValue(val: string) {
@@ -724,7 +743,7 @@ export function QuickSalePage() {
                 className="max-h-[40vh] overflow-auto border rounded-lg divide-y lg:max-h-[65vh]"
                 aria-label="نتائج بحث الأصناف"
               >
-                {matchingProducts.slice(0, 50).map((p) => (
+                {orderedProducts.slice(0, 50).map((p) => (
                   <Button
                     key={p.id}
                     variant="ghost"
@@ -1198,6 +1217,13 @@ export function QuickSalePage() {
               >
                 <User className="h-4 w-4 mr-2" /> نقدي (بدون عميل)
               </Button>
+              {offline && (
+                <p className="text-sm text-muted-foreground">
+                  {missingOffline
+                    ? "افتح شاشة المبيعات مع اتصال لحفظ قائمة العملاء."
+                    : "الأرصدة من آخر تحديث على هذا الجهاز."}
+                </p>
+              )}
               {customers
                 .filter((c) => c.name.toLowerCase().includes(customerQuery.toLowerCase()))
                 .map((c) => (
@@ -1244,7 +1270,7 @@ export function QuickSalePage() {
               autoFocus
             />
             <div className="max-h-96 overflow-y-auto grid gap-2 sm:grid-cols-2">
-              {matchingProducts.slice(0, 50).map((p) => (
+              {orderedProducts.slice(0, 50).map((p) => (
                 <Button
                   key={p.id}
                   variant="outline"
@@ -1339,7 +1365,8 @@ export function QuickSalePage() {
                   <div>
                     <div className="font-medium">#{h.id.slice(0, 8)}</div>
                     <div className="text-sm text-muted-foreground">
-                      {h.customer?.name || "نقدي"} • {formatNumber(h.total)} ر.ي
+                      {customers.find((c) => c.id === h.customer?.id)?.name || "نقدي"} •{" "}
+                      {formatNumber(h.total)} ر.ي
                     </div>
                     <div className="text-xs text-muted-foreground">
                       {new Date(h.createdAt).toLocaleString("ar-SA")}

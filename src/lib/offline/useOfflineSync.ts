@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { syncPending } from "./sync";
 import { getQueue } from "./store";
-import { getRpcQueue, rpcBackoffDelayMs, rpcShouldAutoRetry, type QueuedRpc } from "./rpc-queue";
+import {
+  getRpcQueue,
+  rpcBackoffDelayMs,
+  rpcShouldAutoRetry,
+  RPC_QUEUE_CHANGED,
+  type QueuedRpc,
+} from "./rpc-queue";
 import { syncQueuedRpc } from "./rpc-sync";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
@@ -13,6 +19,7 @@ export function useOfflineSync() {
   const [online, setOnline] = useState(true);
   const [pendingCount, setPendingCount] = useState(0);
   const [syncError, setSyncError] = useState("");
+  const [sales, setSales] = useState<QueuedRpc[]>([]);
   const [conflicts, setConflicts] = useState<QueuedRpc[]>([]);
   const [manuals, setManuals] = useState<QueuedRpc[]>([]);
   // منع تكرار تنبيهات العمليات الفاشلة: مفتاح = رقم العملية (rpc:<id>) أو رسالة الطابور الرئيسي (main:<msg>)
@@ -29,6 +36,19 @@ export function useOfflineSync() {
       // A corrupted local queue must never break the app shell.
       console.error("offline queue unreadable", error);
     }
+    const invoices = new Map<string, QueuedRpc>();
+    for (const item of queue) {
+      if (
+        !["save_sale_draft_offline", "post_sale_offline", "post_sale_with_payments"].includes(
+          item.name,
+        )
+      )
+        continue;
+      const key = `${item.ownerId}:${item.args["_id"] ?? item.id}`;
+      if (!invoices.has(key) || item.name === "save_sale_draft_offline") invoices.set(key, item);
+    }
+    setSales([...invoices.values()]);
+    if (!queue.length && !legacyCount) setSyncError("");
     setPendingCount(legacyCount + queue.length);
     setConflicts(queue.filter((item) => item.conflict));
     setManuals(queue.filter((item) => item.status === "manual"));
@@ -71,6 +91,7 @@ export function useOfflineSync() {
       await update();
     };
     window.addEventListener("offline", update);
+    window.addEventListener(RPC_QUEUE_CHANGED, update);
     window.addEventListener("online", handleOnline);
     // شيك كل 10 ثواني لو فيه بيانات معلقة — مع تراجع تدريجي للعمليات المتأخرة
     const t = setInterval(async () => {
@@ -83,7 +104,12 @@ export function useOfflineSync() {
       const now = Date.now();
       // توقف المحاولة التلقائية بعد الحد الأقصى من الفشل، وانتظر backoff تدريجي بناءً على attempts
       const dueRpc = rpcQueue.filter((item) => {
-        if (item.status === "manual" || item.conflict || !rpcShouldAutoRetry(item.attempts))
+        if (
+          item.stockConflict ||
+          item.status === "manual" ||
+          item.conflict ||
+          !rpcShouldAutoRetry(item.attempts)
+        )
           return false;
         const last = lastAttemptedAt.get(item.id) ?? item.createdAt;
         return now - last >= rpcBackoffDelayMs(item.attempts);
@@ -124,9 +150,10 @@ export function useOfflineSync() {
     return () => {
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", update);
+      window.removeEventListener(RPC_QUEUE_CHANGED, update);
       clearInterval(t);
     };
   }, [update]);
 
-  return { online, pendingCount, syncError, conflicts, manuals, update };
+  return { sales, online, pendingCount, syncError, conflicts, manuals, update };
 }

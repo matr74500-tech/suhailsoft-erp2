@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 
@@ -43,6 +43,7 @@ const fixtures = vi.hoisted(() => ({
   ],
   errors: vi.fn(),
   save: vi.fn(),
+  queue: vi.fn(),
   post: vi.fn(),
   sharePdf: vi.fn(),
 }));
@@ -62,16 +63,23 @@ vi.mock("@/hooks/use-inventory", () => ({
   useInventory: () => ({
     products: fixtures.products,
     warehouses: [{ id: "w1", name: "الرئيسي" }],
+    exchangeRates: [{ currency_code: "YER", rate_to_yer: 1 }],
     qty: (id: string) => (id === "empty" ? 0 : 10),
   }),
 }));
 vi.mock("@/lib/use-auth", () => ({
-  useAuth: () => ({ canAction: () => true, canField: () => true }),
+  useAuth: () => ({
+    session: { user: { id: "test" } },
+    canAction: () => true,
+    canField: () => true,
+    canPage: () => true,
+  }),
 }));
 vi.mock("sonner", () => ({ toast: { error: fixtures.errors, success: vi.fn(), info: vi.fn() } }));
 vi.mock("@/lib/sales-documents", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/sales-documents")>()),
   saveSaleDraft: fixtures.save,
+  queueNewSale: fixtures.queue,
   postSaleDocument: fixtures.post,
 }));
 vi.mock("@/lib/invoice-pdf", () => ({ shareInvoicePdf: fixtures.sharePdf }));
@@ -149,6 +157,27 @@ describe("quick sale product search", () => {
     fireEvent.keyDown(barcode, { key: "Enter" });
     expect(within(screen.getByLabelText("أصناف البيع")).getByText("أرز")).toBeInTheDocument();
     expect(barcode.value).toBe("");
+  });
+
+  it("shows available matches before unavailable matches while exact barcodes still identify the correct item", async () => {
+    const items = fixtures.products;
+    const unavailable = items.pop()!;
+    items.unshift(unavailable);
+    try {
+      await openPage();
+      const results = within(screen.getByLabelText("نتائج بحث الأصناف"));
+      const names = results.getAllByRole("button").map((button) => button.textContent);
+      expect(names.at(-1)).toContain("سكر");
+      fireEvent.change(screen.getByLabelText("الباركود"), { target: { value: "444" } });
+      fireEvent.keyDown(screen.getByLabelText("الباركود"), { key: "Enter" });
+      expect(fixtures.errors).toHaveBeenCalledWith("غير متوفر في المخزن المحدد: سكر");
+      expect(
+        within(screen.getByLabelText("أصناف البيع")).queryByText("سكر"),
+      ).not.toBeInTheDocument();
+    } finally {
+      items.shift();
+      items.push(unavailable);
+    }
   });
 
   it("finds an item by code in the product dialog and adds it with Enter", async () => {
@@ -244,7 +273,7 @@ describe("quick sale checkout", () => {
 
   it("retains the cart and explains a failed offline draft", async () => {
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-    fixtures.save.mockRejectedValue(new TypeError("Failed to fetch"));
+    fixtures.queue.mockRejectedValueOnce(new Error("تعذّر الحفظ على الجهاز"));
     try {
       await openPage();
       fireEvent.click(
@@ -252,11 +281,7 @@ describe("quick sale checkout", () => {
       );
       fireEvent.click(screen.getByRole("button", { name: "المبلغ كاملًا" }));
       fireEvent.click(screen.getByRole("button", { name: "ترحيل الفاتورة بدون طباعة" }));
-      await waitFor(() =>
-        expect(fixtures.errors).toHaveBeenCalledWith(
-          "تعذر إتمام الفاتورة دون اتصال. أعد الاتصال وتحقق من المسودات قبل المحاولة.",
-        ),
-      );
+      await waitFor(() => expect(fixtures.errors).toHaveBeenCalledWith("تعذّر الحفظ على الجهاز"));
       expect(within(screen.getByLabelText("أصناف البيع")).getByText("أرز")).toBeInTheDocument();
       expect(fixtures.post).not.toHaveBeenCalled();
     } finally {
@@ -273,6 +298,8 @@ describe("quick sale checkout", () => {
     fireEvent.change(screen.getByLabelText("نسبة الضريبة (%)"), { target: { value: "15" } });
     fireEvent.click(screen.getByRole("button", { name: "تعليق الفاتورة" }));
     expect(screen.getByRole("checkbox", { name: "إضافة ضريبة اختيارية" })).not.toBeChecked();
+    cleanup();
+    render(<QuickSalePage />);
     fireEvent.click(screen.getByRole("button", { name: "الفواتير المعلقة (1)" }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "استرجاع" }));

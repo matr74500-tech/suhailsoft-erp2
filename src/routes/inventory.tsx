@@ -1,3 +1,11 @@
+import {
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { catalogMatcher } from "@/lib/catalog-search";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
@@ -21,7 +29,7 @@ import { BarcodeScanner } from "@/components/BarcodeScanner";
 import { ProductDialog } from "@/components/ProductDialog";
 import { useInventory, type Product } from "@/hooks/use-inventory";
 import { useAuth } from "@/lib/use-auth";
-import { matchesSearch } from "@/lib/arabic";
+
 import { PRICE_TIERS, findByCode, num, str, writeSheet } from "@/lib/inventory-utils";
 import {
   matchesImportValue,
@@ -95,6 +103,17 @@ function InventoryPage() {
   const [importProgress, setImportProgress] = useState<ImportProgress | null>(null);
   const [importError, setImportError] = useState("");
   const [unchangedCount, setUnchangedCount] = useState(0);
+  const [preview, setPreview] = useState<{
+    catalog: Product[];
+    entries: {
+      rowNumber: number;
+      productId: string | undefined;
+      values: TablesInsert<"products">;
+      quantity: string;
+      unchanged: boolean;
+    }[];
+    warnings: string[];
+  } | null>(null);
   const importBusy = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -105,20 +124,16 @@ function InventoryPage() {
   const hasMissingData = (p: Product) =>
     !p.barcode || !p.cost || !p.price || !p.category_id || !p.supplier;
 
-  const filtered = useMemo(
-    () =>
-      products.filter(
-        (p) =>
-          (!missingOnly || hasMissingData(p)) &&
-          (cat === ALL || p.category_id === cat) &&
-          (wh === ALL || qty(p.id, wh) > 0 || p.warehouse_id === wh) &&
-          matchesSearch(
-            [p.name, p.barcode, p.custom_barcode, p.code, p.model_no, p.description],
-            q,
-          ),
-      ),
-    [products, q, cat, wh, missingOnly, qty],
-  );
+  const filtered = useMemo(() => {
+    const match = catalogMatcher(products, q, true);
+    return products.filter(
+      (p) =>
+        (!missingOnly || hasMissingData(p)) &&
+        (cat === ALL || p.category_id === cat) &&
+        (wh === ALL || qty(p.id, wh) > 0 || p.warehouse_id === wh) &&
+        match(p),
+    );
+  }, [products, q, cat, wh, missingOnly, qty]);
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
@@ -198,7 +213,7 @@ function InventoryPage() {
     setImportProgress(null);
     setImportError("");
     setUnchangedCount(0);
-    let finishProductImport: (() => void) | undefined;
+
     try {
       const rows = await readInventorySheet(file);
       if (rows.length > MAX_IMPORT_ROWS)
@@ -208,11 +223,23 @@ function InventoryPage() {
       const categoryIds = new Map(categories.map((category) => [category.name, category.id]));
       const barcodeIndex = new Map(products.filter((p) => p.barcode).map((p) => [p.barcode, p]));
       const codeIndex = new Map(products.map((p) => [p.code, p]));
+      const seenCodes = new Set<string>();
+      const targets = new Set<string>();
+      const warnings: string[] = [];
       const seenBarcodes = new Set<string>();
       let unchanged = 0;
       const prepared = rows.flatMap((r, index) => {
         const name = str(r["الاسم"]);
-        if (!name) return [];
+        if (!name) {
+          warnings.push(`الصف ${index + 2}: تم تجاهله لغياب الاسم`);
+          return [];
+        }
+        const numeric = (label: string) => {
+          const value = str(r[label]).replace(/,/g, "");
+          if (value && (!Number.isFinite(Number(value)) || Number(value) < 0))
+            throw new Error(`الصف ${index + 2}: قيمة ${label} غير صالحة`);
+          return num(value);
+        };
         const catName = str(r["الفئة"]);
         const row = {
           name,
@@ -223,10 +250,10 @@ function InventoryPage() {
           shelf: str(r["الرف"]) || null,
           unit: str(r["الوحدة"]) || "حبة",
           major_unit: str(r["الوحدة الكبرى"]) || null,
-          pack_capacity: num(r["سعة العبوة"]) || 1,
-          cost: num(r["التكلفة"]),
+          pack_capacity: numeric("سعة العبوة") || 1,
+          cost: numeric("التكلفة"),
           supplier: str(r["المورد"]) || null,
-          ...Object.fromEntries(PRICE_TIERS.map((t) => [t.key, num(r[t.label])])),
+          ...Object.fromEntries(PRICE_TIERS.map((t) => [t.key, numeric(t.label)])),
         };
         if (row.barcode) {
           if (seenBarcodes.has(row.barcode))
@@ -238,15 +265,27 @@ function InventoryPage() {
         const byBarcode = row.barcode ? barcodeIndex.get(row.barcode) : undefined;
         const code = str(r["الكود"]);
         const byCode = code ? codeIndex.get(code) : undefined;
-        const existing =
-          byBarcode && byCode
-            ? products.indexOf(byBarcode) < products.indexOf(byCode)
-              ? byBarcode
-              : byCode
-            : (byBarcode ?? byCode);
+        if (code && seenCodes.has(code)) throw new Error(`الكود ${code} مكرر في الصف ${index + 2}`);
+        if (code) seenCodes.add(code);
+        if (byCode && byBarcode && byCode.id !== byBarcode.id)
+          throw new Error(`الصف ${index + 2}: الكود والباركود يشيران لصنفين مختلفين`);
+        const existing = byBarcode ?? byCode;
+        if (existing && targets.has(existing.id))
+          throw new Error(`الصف ${index + 2}: الصنف نفسه مستهدف مرتين`);
+        if (existing) targets.add(existing.id);
+        if (catName && !row.category_id)
+          warnings.push(`الصف ${index + 2}: فئة غير معروفة (${catName}) لن تُحفظ`);
+        const labels: Record<string, string> = {
+          pack_capacity: "سعة العبوة",
+          unit: "الوحدة",
+          cost: "التكلفة",
+          ...Object.fromEntries(PRICE_TIERS.map((t) => [t.key, t.label])),
+        };
         const allowedRow = Object.fromEntries(
           Object.entries(row).filter(
             ([k]) =>
+              (!existing ||
+                (row[k as keyof typeof row] != null && (!labels[k] || !!str(r[labels[k]])))) &&
               canField(k) &&
               (!["cost", ...PRICE_TIERS.map((t) => t.key)].includes(k) ||
                 canAction("prices.update")),
@@ -254,18 +293,23 @@ function InventoryPage() {
         );
         if (!existing && !allowedRow["name"])
           throw new Error("لا تملك صلاحية استيراد أسماء الأصناف.");
-        if (
-          existing &&
+        const same =
+          !!existing &&
           Object.entries(allowedRow).every(([key, value]) =>
             matchesImportValue(existing[key as keyof Product], value),
-          )
-        ) {
-          unchanged++;
-          return [];
-        }
+          );
+        if (same) unchanged++;
+        const quantity = canField("quantity")
+          ? [...new Set(["الكمية", "الإجمالي", ...warehouses.map((w) => w.name)])]
+              .filter((k) => str(r[k]))
+              .map((k) => `${k}: ${str(r[k])}`)
+              .join("، ")
+          : "";
         return [
           {
             rowNumber: index + 2,
+            quantity,
+            unchanged: same,
             productId: existing?.id,
             values: allowedRow as TablesInsert<"products">,
           },
@@ -274,6 +318,29 @@ function InventoryPage() {
       setUnchangedCount(unchanged);
       if (!prepared.length && !unchanged)
         throw new Error("لم يُعثر على أصناف. تحقق من وجود عمود الاسم في الورقة الأولى.");
+      setPreview({ entries: prepared, catalog: products, warnings });
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : "تعذرت قراءة الملف");
+    } finally {
+      importBusy.current = false;
+      setImporting(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  }
+  async function confirmImport() {
+    if (!preview || importBusy.current || !canAction("inventory.import")) return;
+    if (products !== preview.catalog) {
+      setPreview(null);
+      setImportError("تغيرت بيانات المخزون. اختر الملف مجددًا لمراجعة التغييرات.");
+      return;
+    }
+    const prepared = preview.entries.filter((row) => !row.unchanged);
+    const unchanged = unchangedCount;
+    setPreview(null);
+    importBusy.current = true;
+    setImporting(true);
+    let finishProductImport: (() => void) | undefined;
+    try {
       if (prepared.length) finishProductImport = inv.beginProductImport();
       const { added, updated } = await writeInventoryImport(prepared, {
         insert: (batch, signal) => supabase.from("products").insert(batch).abortSignal(signal),
@@ -299,6 +366,74 @@ function InventoryPage() {
   return (
     <AppShell title="الأصناف والمخزون">
       <div className="space-y-5">
+        {preview && (
+          <Dialog
+            open
+            onOpenChange={(open) => {
+              if (!open) setPreview(null);
+            }}
+          >
+            <DialogContent className="sm:max-w-4xl" dir="rtl">
+              <DialogTitle>مراجعة استيراد الأصناف</DialogTitle>
+              <DialogDescription>
+                جديد: {preview.entries.filter((e) => !e.productId).length} · تحديث:{" "}
+                {preview.entries.filter((e) => e.productId && !e.unchanged).length} · دون تغيير:{" "}
+                {unchangedCount}. الكميات للمعاينة فقط ولا تعدّل أرصدة المستودعات. الخلايا الفارغة
+                لا تمسح البيانات الحالية.
+              </DialogDescription>
+              {!!preview.warnings.length && (
+                <details className="max-h-24 overflow-auto">
+                  <summary>تنبيهات ({preview.warnings.length})</summary>
+                  {preview.warnings.map((w) => (
+                    <p key={w}>{w}</p>
+                  ))}
+                </details>
+              )}
+              <div className="max-h-[45vh] overflow-auto">
+                <table className="w-full text-start text-sm">
+                  <thead className="sticky top-0 bg-card">
+                    <tr>
+                      {["الصف", "الصنف", "الإجراء", "الأسعار في الملف", "الكميات"].map((h) => (
+                        <th key={h} className="p-2 text-start">
+                          {h}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {preview.entries.map((e) => (
+                      <tr className="border-t" key={e.rowNumber}>
+                        <td>{e.rowNumber}</td>
+                        <td>
+                          {e.values.name} <bdi>{e.values.barcode}</bdi>
+                        </td>
+                        <td>{e.unchanged ? "دون تغيير" : e.productId ? "تحديث" : "إضافة"}</td>
+                        <td>
+                          {[{ key: "cost" as const, label: "التكلفة" }, ...PRICE_TIERS]
+                            .filter((t) => e.values[t.key] != null)
+                            .map((t) => `${t.label}: ${e.values[t.key]}`)
+                            .join("، ") || "—"}
+                        </td>
+                        <td>{e.quantity || "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setPreview(null)}>
+                  إلغاء
+                </Button>
+                <Button
+                  onClick={confirmImport}
+                  disabled={loading || importing || !canAction("inventory.import")}
+                >
+                  تأكيد الاستيراد
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        )}
         {importError && (
           <p role="alert" className="text-sm text-destructive">
             {importError}

@@ -1,3 +1,4 @@
+import { catalogPages } from "@/lib/catalog-pages";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
@@ -89,9 +90,22 @@ export function useInventoryData(active: boolean) {
     }
     const loadRemote = async () =>
       Promise.all([
-        supabase.rpc("visible_products"),
+        catalogPages(
+          (start, end) =>
+            supabase.rpc("visible_products", {}, { count: "exact" }).range(start, end),
+          (row) => (row as { id: string }).id,
+        ),
         supabase.from("warehouses").select("*").order("created_at"),
-        supabase.from("stock").select("*"),
+        catalogPages(
+          (start, end) =>
+            supabase
+              .from("stock")
+              .select("*", { count: "exact" })
+              .order("product_id")
+              .order("warehouse_id")
+              .range(start, end),
+          (row) => `${row.product_id}:${row.warehouse_id}`,
+        ),
         supabase.from("reorder_requests").select("*").order("created_at", { ascending: false }),
         supabase.from("categories").select("*").order("name"),
         supabase.from("units").select("*").order("created_at"),
@@ -110,7 +124,10 @@ export function useInventoryData(active: boolean) {
     try {
       queryResults = await loadRemote();
     } catch {
-      if (isCurrent() && !(await restoreSnapshot()) && isCurrent()) setLoading(false);
+      if (isCurrent() && !(await restoreSnapshot()) && isCurrent()) {
+        setLoading(false);
+        toast.error("تعذر تحميل المخزون كاملاً. حدّث الصفحة قبل العمل.");
+      }
       return;
     }
     if (!isCurrent()) return;

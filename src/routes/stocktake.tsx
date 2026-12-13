@@ -12,7 +12,7 @@ import { matchesSearch } from "@/lib/arabic";
 import { supabase } from "@/integrations/supabase/client";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
+import { sendOrQueueRpc } from "@/lib/offline/rpc-queue";
 import {
   Select,
   SelectContent,
@@ -55,7 +55,7 @@ function StocktakePage() {
   const scannedProduct = scannedId ? products.find((p) => p.id === scannedId) : undefined;
 
   async function save(productId: string) {
-    if (!canAction("stocktake.adjust")) return;
+    if (saving || !canAction("stocktake.adjust")) return;
     if (!warehouse) {
       toast.error("الرجاء اختيار المستودع");
       return;
@@ -71,62 +71,27 @@ function StocktakePage() {
       _qty: Number(v),
       _kind: kind,
     };
-    if (!navigator.onLine) {
-      await enqueueRpc({ id: operationId, name: "set_stock_offline", args });
-      setSaving(null);
-      setDrafts((d) => {
-        const n = { ...d };
-        delete n[productId];
-        return n;
-      });
-      toast.success("تم حفظ تسوية الجرد محليًا للمزامنة");
-      return;
-    }
-    let error: { message: string } | null = null;
     try {
-      ({ error } = await supabase.rpc("set_stock_offline", args));
-    } catch (networkError) {
-      if (isTransientNetworkError(networkError)) {
-        await enqueueRpc({ id: operationId, name: "set_stock_offline", args });
-        setSaving(null);
-        setDrafts((d) => {
-          const n = { ...d };
-          delete n[productId];
-          return n;
-        });
-        toast.success("انقطع الاتصال؛ حُفظت تسوية الجرد محليًا");
-        return;
-      }
+      const result = await sendOrQueueRpc(
+        { id: operationId, name: "set_stock_offline", args },
+        () => supabase.rpc("set_stock_offline", args),
+      );
+      setDrafts((current) => {
+        const next = { ...current };
+        delete next[productId];
+        return next;
+      });
+      toast.success(result === "queued" ? "تم حفظ تسوية الجرد محليًا للمزامنة" : "تم تحديث الكمية");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "تعذر حفظ الجرد");
+    } finally {
       setSaving(null);
-      toast.error(networkError instanceof Error ? networkError.message : "تعذر حفظ الجرد");
-      return;
     }
-    setSaving(null);
-    if (error) {
-      if (/network|fetch|offline|failed/i.test(error.message)) {
-        await enqueueRpc({ id: operationId, name: "set_stock_offline", args });
-        setDrafts((d) => {
-          const n = { ...d };
-          delete n[productId];
-          return n;
-        });
-        toast.success("تعذر الاتصال؛ حُفظت تسوية الجرد محليًا");
-        return;
-      }
-      toast.error(error.message);
-      return;
-    }
-    setDrafts((d) => {
-      const n = { ...d };
-      delete n[productId];
-      return n;
-    });
-    toast.success("تم تحديث الكمية");
   }
 
   const pending = Object.entries(drafts).filter(([, v]) => v !== "");
   async function approveAll() {
-    if (!canAction("stocktake.adjust")) return;
+    if (saving || !canAction("stocktake.adjust")) return;
     if (!warehouse) {
       toast.error("الرجاء اختيار المستودع");
       return;
@@ -140,40 +105,20 @@ function StocktakePage() {
       _kind: kind,
       _items: pending.map(([product_id, quantity]) => ({ product_id, quantity: Number(quantity) })),
     };
-    if (!navigator.onLine) {
-      await enqueueRpc({ id: operationId, name: "set_stock_batch_offline", args });
-    } else {
-      let error: { message: string } | null = null;
-      try {
-        ({ error } = await supabase.rpc("set_stock_batch_offline", args));
-      } catch (networkError) {
-        if (isTransientNetworkError(networkError)) {
-          await enqueueRpc({ id: operationId, name: "set_stock_batch_offline", args });
-        } else {
-          toast.error(networkError instanceof Error ? networkError.message : "تعذر اعتماد الجرد");
-          setSaving(null);
-          return;
-        }
-        setSaving(null);
-        setDrafts({});
-        toast.success("تم اعتماد الجرد أو حفظه للمزامنة");
-        return;
-      }
-      if (error) {
-        if (/network|fetch|offline|failed/i.test(error.message)) {
-          await enqueueRpc({ id: operationId, name: "set_stock_batch_offline", args });
-        } else {
-          toast.error(error.message);
-          setSaving(null);
-          return;
-        }
-      }
+    try {
+      const result = await sendOrQueueRpc(
+        { id: operationId, name: "set_stock_batch_offline", args },
+        () => supabase.rpc("set_stock_batch_offline", args),
+      );
+      setDrafts({});
+      setScannedId(null);
+      scannedRef.current = null;
+      toast.success(result === "queued" ? "تم حفظ الجرد محليًا للمزامنة" : "تم اعتماد الجرد");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "تعذر اعتماد الجرد");
+    } finally {
+      setSaving(null);
     }
-    setSaving(null);
-    setDrafts({});
-    setScannedId(null);
-    scannedRef.current = null;
-    toast.success("تم اعتماد الجرد أو حفظه للمزامنة");
   }
 
   function handleDetected(rawCode: string) {
