@@ -105,11 +105,23 @@ export async function syncQueuedRpc(options?: { forceIds?: string[] }): Promise<
 async function runQueuedRpc(options?: { forceIds?: string[] }): Promise<SyncResult> {
   const queue = await getRpcQueue();
   const { data: authData } = await supabase.auth.getSession();
-  const allowedRpcNames = await getAllowedRpcNames();
+  if (!queue.length) return { synced: 0, remaining: 0, errors: [], failedIds: [] };
+  let allowedRpcNames: Set<string>;
+  try {
+    allowedRpcNames = await getAllowedRpcNames();
+  } catch {
+    return {
+      synced: 0,
+      remaining: queue.length,
+      errors: ["تعذّر التحقق من الصلاحيات؛ بقيت العمليات محفوظة للمزامنة"],
+      failedIds: [],
+    };
+  }
   let synced = 0;
   const errors: string[] = [];
   const failedIds: string[] = [];
   const force = new Set(options?.forceIds ?? []);
+  const pending = new Set(queue.map((item) => item.id));
   const fail = async (id: string, message: string) => {
     errors.push(message);
     failedIds.push(id);
@@ -117,6 +129,7 @@ async function runQueuedRpc(options?: { forceIds?: string[] }): Promise<SyncResu
   };
   for (const item of queue) {
     if (item.status === "manual") continue;
+    if (item.after && pending.has(item.after)) continue;
     if (!allowedRpcNames.has(item.name)) {
       errors.push(`RPC محظور على طابور الأوفلاين: ${item.name}`);
       await recordRpcFailure(item.id);
@@ -175,16 +188,19 @@ async function runQueuedRpc(options?: { forceIds?: string[] }): Promise<SyncResu
           continue;
         }
       }
-      const rpc = supabase.rpc as unknown as (
-        name: string,
-        args: Record<string, unknown>,
-      ) => Promise<{ error: { message: string } | null }>;
-      const { error } = await rpc(item.name, item.args);
+      const client = supabase as unknown as {
+        rpc: (
+          name: string,
+          args: Record<string, unknown>,
+        ) => Promise<{ error: { message: string } | null }>;
+      };
+      const { error } = await client.rpc(item.name, item.args);
       if (error) {
         await fail(item.id, `${item.name}: ${error.message}`);
         continue;
       }
       await removeRpc(item.id);
+      pending.delete(item.id);
       synced++;
     } catch (error) {
       await fail(

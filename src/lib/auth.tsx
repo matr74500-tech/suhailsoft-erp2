@@ -13,6 +13,7 @@ import {
   savePrivateSnapshot,
   wipeInventoryCache,
 } from "@/lib/offline/inventory-cache";
+import { prepareRpcPermissions } from "@/lib/offline/rpc-queue";
 
 export type Role = "admin" | "storekeeper" | "cashier";
 
@@ -127,6 +128,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         };
         apply(snapshot);
         void savePrivateSnapshot(userId, ACCESS_CACHE_KEY, snapshot);
+        void prepareRpcPermissions(userId, signal);
       } catch {
         apply(null);
       } finally {

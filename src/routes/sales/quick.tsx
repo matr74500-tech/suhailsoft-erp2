@@ -1,3 +1,4 @@
+import { useSalesCustomers, type SalesCustomer as Customer } from "@/hooks/use-sales-customers";
 import { useState, useEffect, useRef, useCallback, useMemo, useEffectEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -37,12 +38,9 @@ import { AppShell } from "@/components/AppShell";
 import { useInventory, type Product } from "@/hooks/use-inventory";
 import { useAuth } from "@/lib/use-auth";
 import { findByCode, PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
-import { supabase } from "@/integrations/supabase/client";
-import type { Tables } from "@/integrations/supabase/types";
-import { postSaleDocument, saveSaleDraft } from "@/lib/sales-documents";
+import { postSaleDocument, queueNewSale, saveSaleDraft } from "@/lib/sales-documents";
 import { buildWhatsAppUrl } from "@/lib/share";
 import { shareInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
-import { enqueueRpc } from "@/lib/offline/rpc-queue";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -97,7 +95,6 @@ export const Route = createFileRoute("/sales/quick")({
   component: QuickSalePage,
 });
 
-type Customer = Tables<"customers">;
 type CartItem = {
   id: string;
   product: Product;
@@ -134,8 +131,8 @@ function escapeReceiptText(value: string): string {
 
 export function QuickSalePage() {
   const { canAction, canField } = useAuth();
-  const { products, qty, settings, warehouses } = useInventory();
-  const [customers, setCustomers] = useState<Customer[]>([]);
+  const { products, qty, settings, warehouses, exchangeRates } = useInventory();
+  const { customers, offline, missingOffline } = useSalesCustomers();
   const [cart, setCart] = useState<CartItem[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [customerQuery, setCustomerQuery] = useState("");
@@ -199,18 +196,6 @@ export function QuickSalePage() {
       ),
     [products, searchQuery],
   );
-
-  useEffect(() => {
-    if (!navigator.onLine) return;
-    void supabase
-      .from("customers")
-      .select("*")
-      .eq("active", true)
-      .order("name")
-      .then(({ data }) => {
-        setCustomers(data ?? []);
-      });
-  }, []);
 
   const postSaleEvent = useEffectEvent(postSale);
   useEffect(() => {
@@ -405,7 +390,7 @@ export function QuickSalePage() {
     postingRef.current = true;
     setIsPosting(true);
     try {
-      const invoice = await saveSaleDraft({
+      const draft = {
         customerId: selectedCustomer?.id ?? null,
         customerName: selectedCustomer?.name ?? "نقدي",
         warehouseId: selectedWarehouse,
@@ -426,7 +411,15 @@ export function QuickSalePage() {
           lineDiscountYer: item.lineDiscountYER,
           note: item.note,
         })),
-      });
+      };
+      if (!navigator.onLine) {
+        const rate = Number(exchangeRates.find((row) => row.currency_code === "YER")?.rate_to_yer);
+        await queueNewSale(draft, rate);
+        toast.info("حُفظ البيع على هذا الجهاز؛ سيُرحّل عند عودة الاتصال");
+        clearAll(true);
+        return;
+      }
+      const invoice = await saveSaleDraft(draft);
       const invoiceNumber = invoice.number;
       const posted = await postSaleDocument(invoice.id);
       if (posted === "queued") toast.info("لا يوجد اتصال؛ سيُرحَّل البيع عند عودة الاتصال");
@@ -471,11 +464,7 @@ export function QuickSalePage() {
       if (posted === "posted") toast.success(`تم البيع السريع #${invoiceNumber}`);
       clearAll(true);
     } catch (e: unknown) {
-      if (typeof navigator !== "undefined" && !navigator.onLine) {
-        toast.error("تعذر إتمام الفاتورة دون اتصال. أعد الاتصال وتحقق من المسودات قبل المحاولة.");
-      } else {
-        toast.error(e instanceof Error ? e.message : String(e));
-      }
+      toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       postingRef.current = false;
       setIsPosting(false);
@@ -1196,6 +1185,13 @@ export function QuickSalePage() {
               >
                 <User className="h-4 w-4 mr-2" /> نقدي (بدون عميل)
               </Button>
+              {offline && (
+                <p className="text-sm text-muted-foreground">
+                  {missingOffline
+                    ? "افتح شاشة المبيعات مع اتصال لحفظ قائمة العملاء."
+                    : "الأرصدة من آخر تحديث على هذا الجهاز."}
+                </p>
+              )}
               {customers
                 .filter((c) => c.name.toLowerCase().includes(customerQuery.toLowerCase()))
                 .map((c) => (

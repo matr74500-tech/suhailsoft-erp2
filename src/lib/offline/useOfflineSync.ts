@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { syncPending } from "./sync";
 import { getQueue } from "./store";
-import { getRpcQueue, rpcBackoffDelayMs, rpcShouldAutoRetry, type QueuedRpc } from "./rpc-queue";
+import {
+  getRpcQueue,
+  rpcBackoffDelayMs,
+  rpcShouldAutoRetry,
+  RPC_QUEUE_CHANGED,
+  type QueuedRpc,
+} from "./rpc-queue";
 import { syncQueuedRpc } from "./rpc-sync";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
@@ -71,6 +77,7 @@ export function useOfflineSync() {
       await update();
     };
     window.addEventListener("offline", update);
+    window.addEventListener(RPC_QUEUE_CHANGED, update);
     window.addEventListener("online", handleOnline);
     // شيك كل 10 ثواني لو فيه بيانات معلقة — مع تراجع تدريجي للعمليات المتأخرة
     const t = setInterval(async () => {
@@ -124,6 +131,7 @@ export function useOfflineSync() {
     return () => {
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", update);
+      window.removeEventListener(RPC_QUEUE_CHANGED, update);
       clearInterval(t);
     };
   }, [update]);

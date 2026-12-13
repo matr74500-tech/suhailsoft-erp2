@@ -1,5 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
-import { enqueueRpc } from "@/lib/offline/rpc-queue";
+import { enqueueRpc, enqueueRpcs } from "@/lib/offline/rpc-queue";
 
 /**
  * Sales invoices are written only through the permission-checked database
@@ -90,16 +90,32 @@ export async function saveSaleDraft(
   const rate = Number(rateRow?.rate_to_yer ?? 0);
   if (!(rate > 0)) throw new Error("لا يوجد سعر صرف محدّث لعملة الفاتورة");
 
+  const { data, error } = await supabase.rpc(
+    "save_sale_draft",
+    saleDraftArgs(input, rate) as never,
+  );
+  if (error) throw new Error(error.message);
+  const id = data as unknown as string;
+  if (!id) throw new Error("فشل إنشاء الفاتورة");
+  const { data: saved } = await supabase
+    .from("sales_invoices")
+    .select("number, display_number")
+    .eq("id", id)
+    .maybeSingle();
+  return { id, number: String(saved?.display_number ?? saved?.number ?? "") };
+}
+
+function saleDraftArgs(input: SaleDraftInput, rate: number) {
   const headerDiscount = num(input.headerDiscountYer);
   const headerTax = num(input.headerTaxYer);
   const total = saleTotalYer(input.lines, headerDiscount, headerTax);
 
-  const args = {
+  return {
     _id: input.id ?? null,
     _customer_id: input.customerId,
     _customer_name: input.customerName,
     _warehouse: input.warehouseId,
-    _currency_code: currency,
+    _currency_code: input.currencyCode ?? "YER",
     _rate_to_yer: rate,
     _payment_method: input.paymentMethod,
     _affects_drawer: !input.onCredit,
@@ -124,16 +140,31 @@ export async function saveSaleDraft(
     _backdate_reason: null,
     _manual_number: null,
   };
-  const { data, error } = await supabase.rpc("save_sale_draft", args as never);
-  if (error) throw new Error(error.message);
-  const id = data as unknown as string;
-  if (!id) throw new Error("فشل إنشاء الفاتورة");
-  const { data: saved } = await supabase
-    .from("sales_invoices")
-    .select("number, display_number")
-    .eq("id", id)
-    .maybeSingle();
-  return { id, number: String(saved?.display_number ?? saved?.number ?? "") };
+}
+
+/** Queue a new invoice and its posting together; stock and payment are confirmed by the server. */
+export async function queueNewSale(input: SaleDraftInput, rate: number): Promise<void> {
+  if (input.id) throw new Error("تعديل فاتورة محفوظة يتطلب اتصالًا بالإنترنت");
+  if (!input.lines.length) throw new Error("الفاتورة فارغة");
+  if (!Number.isFinite(rate) || rate <= 0) {
+    throw new Error("اتصل بالإنترنت أولًا لحفظ سعر صرف عملة الفاتورة");
+  }
+  const id = crypto.randomUUID();
+  const postId = crypto.randomUUID();
+  const documentDate = input.documentDate || new Intl.DateTimeFormat("sv-SE").format(new Date());
+  await enqueueRpcs([
+    {
+      id,
+      name: "save_sale_draft_offline",
+      args: saleDraftArgs({ ...input, id, documentDate }, rate),
+    },
+    {
+      id: postId,
+      after: id,
+      name: "post_sale_offline",
+      args: { _id: id, _operation_id: postId },
+    },
+  ]);
 }
 
 /** Posts a saved draft: deducts stock, updates the customer balance and records the cash. */

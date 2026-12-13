@@ -11,6 +11,7 @@ afterEach(() => {
 
 describe("service worker registration", () => {
   it("registers after the page has already finished loading", async () => {
+    window.history.replaceState(null, "", "/sales/quick?view=list");
     vi.stubEnv("PROD", true);
     vi.spyOn(document, "readyState", "get").mockReturnValue("complete");
     const register = vi.fn().mockResolvedValue({ scope: "http://localhost/" });
@@ -32,9 +33,15 @@ describe("service worker registration", () => {
     vi.stubGlobal("caches", { open: vi.fn().mockResolvedValue(cache) });
     Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { register } });
     registerServiceWorker();
-    await vi.waitFor(() => expect(cache.put).toHaveBeenCalledTimes(2));
-    expect(cache.put).toHaveBeenCalledWith("/", shell);
-    expect(cache.put).toHaveBeenCalledWith("/inventory", shell);
+    await vi.waitFor(() => expect(cache.put).toHaveBeenCalledWith("/sales/quick?view=list", shell));
+    expect(cache.put).toHaveBeenCalledWith("/sales/pos?view=pos", shell);
+    expect(cache.put).toHaveBeenCalledWith("/sales/invoice?view=invoice", shell);
+    expect(cache.put).toHaveBeenCalledWith("/purchases", shell);
+    expect(cache.put).toHaveBeenCalledWith("/stocktake", shell);
+    expect(cache.put).toHaveBeenCalledWith("/transfers", shell);
+    expect(cache.put).toHaveBeenCalledWith("/customers", shell);
+    expect(cache.put).toHaveBeenCalledWith("/suppliers", shell);
+    expect(cache.put).toHaveBeenCalledWith("/labels", shell);
     expect(cache.put).not.toHaveBeenCalledWith("/sales/quick?view=pos", expect.anything());
     expect(register).toHaveBeenCalledWith("/sw.js?v=2", { scope: "/", updateViaCache: "none" });
   });

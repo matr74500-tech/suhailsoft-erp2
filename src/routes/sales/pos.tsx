@@ -1,4 +1,5 @@
-import { postSaleDocument, saveSaleDraft } from "@/lib/sales-documents";
+import { useSalesCustomers, type SalesCustomer as Customer } from "@/hooks/use-sales-customers";
+import { postSaleDocument, queueNewSale, saveSaleDraft } from "@/lib/sales-documents";
 import { shareTextOrFile } from "@/lib/share";
 import { useState, useEffect, useRef, useCallback, useMemo, useEffectEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
@@ -121,7 +122,6 @@ type CartItem = {
 
 type SplitPayment = { id: string; method: string; amount: number };
 
-type Customer = Tables<"customers">;
 type SalesInvoice = Tables<"sales_invoices">;
 
 const CATEGORIES = [
@@ -160,6 +160,7 @@ function POSPage() {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const customerLookup = useSalesCustomers();
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<string>("cash");
   const [walletOptions, setWalletOptions] = useState<{ id: string; name: string }[]>([]);
@@ -187,8 +188,9 @@ function POSPage() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const barcodeInputRef = useRef<HTMLInputElement>(null);
   const receivedInputRef = useRef<HTMLInputElement>(null);
+  const postingRef = useRef(false);
 
-  const { products, loading: isLoading, qty, warehouses } = useInventory();
+  const { products, loading: isLoading, qty, warehouses, exchangeRates } = useInventory();
   const selectedWarehouse = warehouses[0]?.id ?? "";
   useEffect(() => {
     const update = () => setOfflineMode(!navigator.onLine);
@@ -381,6 +383,15 @@ function POSPage() {
   }
 
   async function postSale(printAfterPosting = true) {
+    if (postingRef.current) return;
+    if (!canAction("sales.post")) {
+      toast.error("غير مصرح بالترحيل");
+      return;
+    }
+    if (splitMode && !navigator.onLine) {
+      toast.error("الدفع المقسّم يحتاج اتصالًا بالإنترنت. بقيت السلة كما هي.");
+      return;
+    }
     if (cart.length === 0) {
       toast.error("السلة فارغة");
       return;
@@ -403,9 +414,10 @@ function POSPage() {
       if (!confirm("لا يوجد عميل محدد. المتابعة كعميل نقدي؟")) return;
     }
 
+    postingRef.current = true;
     setIsPosting(true);
     try {
-      const invoice = await saveSaleDraft({
+      const draft = {
         customerId: selectedCustomer?.id ?? null,
         customerName: selectedCustomer?.name ?? "نقدي",
         warehouseId: selectedWarehouse,
@@ -425,26 +437,33 @@ function POSPage() {
           lineTaxYer: item.lineTaxYER,
           note: item.note,
         })),
-      });
-      const invoiceNumber = invoice.number;
-      const posted = await postSaleDocument(
-        invoice.id,
-        splitMode
-          ? splitPayments
-              .filter((p) => Number(p.amount) > 0)
-              .map((p) => ({
-                payment_method: p.method,
-                amount: Number(p.amount) || 0,
-                wallet_id: walletOptions.find((w) => w.name === p.method)?.id ?? "",
-              }))
-          : undefined,
-      );
-      if (posted === "queued") {
-        toast.info("لا يوجد اتصال؛ سيُرحَّل البيع عند عودة الاتصال");
+      };
+      if (!navigator.onLine) {
+        const rate = Number(exchangeRates.find((row) => row.currency_code === "YER")?.rate_to_yer);
+        await queueNewSale(draft, rate);
+        toast.info("حُفظ البيع على هذا الجهاز؛ سيُرحّل عند عودة الاتصال");
       } else {
-        toast.success(`تم البيع - فاتورة #${invoiceNumber}`);
-        setLastInvoice({ id: invoice.id, number: String(invoiceNumber), total: totals.total });
-        if (printAfterPosting) printReceipt(invoice.id, invoiceNumber);
+        const invoice = await saveSaleDraft(draft);
+        const invoiceNumber = invoice.number;
+        const posted = await postSaleDocument(
+          invoice.id,
+          splitMode
+            ? splitPayments
+                .filter((p) => Number(p.amount) > 0)
+                .map((p) => ({
+                  payment_method: p.method,
+                  amount: Number(p.amount) || 0,
+                  wallet_id: walletOptions.find((w) => w.name === p.method)?.id ?? "",
+                }))
+            : undefined,
+        );
+        if (posted === "queued") {
+          toast.info("لا يوجد اتصال؛ سيُرحَّل البيع عند عودة الاتصال");
+        } else {
+          toast.success(`تم البيع - فاتورة #${invoiceNumber}`);
+          setLastInvoice({ id: invoice.id, number: String(invoiceNumber), total: totals.total });
+          if (printAfterPosting) printReceipt(invoice.id, invoiceNumber);
+        }
       }
       setCart([]);
       setSelectedCustomer(null);
@@ -456,6 +475,7 @@ function POSPage() {
     } catch (e: unknown) {
       toast.error((e instanceof Error ? e.message : String(e)) || "فشل الترحيل");
     } finally {
+      postingRef.current = false;
       setIsPosting(false);
     }
   }
@@ -1223,6 +1243,7 @@ function POSPage() {
             <DialogTitle>اختر عميل</DialogTitle>
           </DialogHeader>
           <CustomerSelector
+            lookup={customerLookup}
             onSelect={(c) => {
               setSelectedCustomer(c);
               setShowCustomerDialog(false);
@@ -1250,22 +1271,15 @@ function POSPage() {
 
 /* ---------- Helper Components ---------- */
 
-function CustomerSelector({ onSelect }: { onSelect: (c: Customer) => void }) {
-  const [customers, setCustomers] = useState<Customer[]>([]);
+function CustomerSelector({
+  onSelect,
+  lookup,
+}: {
+  onSelect: (c: Customer) => void;
+  lookup: ReturnType<typeof useSalesCustomers>;
+}) {
+  const { customers, loading, offline, missingOffline } = lookup;
   const [search, setSearch] = useState("");
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    supabase
-      .from("customers")
-      .select("*")
-      .eq("active", true)
-      .order("name")
-      .then(({ data }) => {
-        setCustomers(data ?? []);
-        setLoading(false);
-      });
-  }, []);
 
   const filtered = customers.filter(
     (c) =>
@@ -1303,7 +1317,14 @@ function CustomerSelector({ onSelect }: { onSelect: (c: Customer) => void }) {
               </div>
             </Button>
           ))}
-          {filtered.length === 0 && !loading && (
+          {offline && (
+            <p className="text-sm text-muted-foreground">
+              {missingOffline
+                ? "افتح شاشة المبيعات مع اتصال لحفظ قائمة العملاء."
+                : "الأرصدة من آخر تحديث على هذا الجهاز."}
+            </p>
+          )}
+          {filtered.length === 0 && !loading && !offline && (
             <Button
               variant="outline"
               className="w-full"

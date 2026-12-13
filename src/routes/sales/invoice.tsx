@@ -1,3 +1,4 @@
+import { useSalesCustomers, type SalesCustomer as Customer } from "@/hooks/use-sales-customers";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -40,8 +41,7 @@ import { findByCode, PRICE_TIERS, getPriceByKey, type PriceKey } from "@/lib/inv
 import { supabase } from "@/integrations/supabase/client";
 import { shareTextOrFile } from "@/lib/share";
 import type { Tables } from "@/integrations/supabase/types";
-import { postSaleDocument, saveSaleDraft } from "@/lib/sales-documents";
-import { enqueueRpc } from "@/lib/offline/rpc-queue";
+import { postSaleDocument, queueNewSale, saveSaleDraft } from "@/lib/sales-documents";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -127,9 +127,7 @@ type HeldInvoice = {
   taxRate: number;
 };
 
-type Customer = Tables<"customers">;
 type SalesRep = Tables<"sales_representatives">;
-type Warehouse = Tables<"warehouses">;
 
 const PRICE_TIER_LABELS: Record<PriceKey, string> = {
   price: "تجزئة",
@@ -142,15 +140,17 @@ const PRICE_TIER_LABELS: Record<PriceKey, string> = {
 function SalesInvoicePage() {
   const { canAction, session } = useAuth();
   const user = session?.user;
-  const { products: inventoryProducts, qty, units } = useInventory();
+  const { products: inventoryProducts, qty, units, warehouses, exchangeRates } = useInventory();
   const [products, setProducts] = useState<Product[]>([]);
-  const [customers, setCustomers] = useState<Customer[]>([]);
+  const { customers, offline, missingOffline } = useSalesCustomers();
   const [reps, setReps] = useState<SalesRep[]>([]);
-  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [selectedRep, setSelectedRep] = useState<string>("");
-  const [selectedWarehouse, setSelectedWarehouse] = useState<string>("");
+  const [warehouseChoice, setSelectedWarehouse] = useState("");
+  const selectedWarehouse = warehouses.some((warehouse) => warehouse.id === warehouseChoice)
+    ? warehouseChoice
+    : (warehouses[0]?.id ?? "");
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10));
   const [dueDate, setDueDate] = useState("");
   const [paymentTerms, setPaymentTerms] = useState("cash");
@@ -175,16 +175,12 @@ function SalesInvoicePage() {
   }, [inventoryProducts]);
 
   useEffect(() => {
-    Promise.all([
-      supabase.from("customers").select("*").eq("active", true).order("name"),
-      supabase.from("sales_representatives").select("*").eq("active", true).order("name"),
-      supabase.from("warehouses").select("*").order("name"),
-    ]).then(([c, r, w]) => {
-      setCustomers(c.data ?? []);
-      setReps(r.data ?? []);
-      setWarehouses(w.data ?? []);
-      if (w.data?.[0]) setSelectedWarehouse(w.data[0].id);
-    });
+    void supabase
+      .from("sales_representatives")
+      .select("*")
+      .eq("active", true)
+      .order("name")
+      .then(({ data }) => setReps(data ?? []));
   }, []);
 
   useEffect(() => {
@@ -268,8 +264,8 @@ function SalesInvoicePage() {
     setCart((c) => c.filter((i) => i.id !== id));
   }
 
-  async function persistDraft() {
-    const saved = await saveSaleDraft({
+  function draftInput() {
+    return {
       id: invoiceId,
       customerId: selectedCustomer?.id ?? null,
       customerName: selectedCustomer?.name ?? "نقدي",
@@ -297,13 +293,21 @@ function SalesInvoicePage() {
         lineDiscountYer: item.lineDiscountYER,
         note: item.note,
       })),
-    });
+    };
+  }
+
+  async function persistDraft() {
+    const saved = await saveSaleDraft(draftInput());
     setInvoiceId(saved.id);
     setInvoiceNumber(saved.number);
     return saved;
   }
 
   async function saveDraft() {
+    if (!navigator.onLine) {
+      toast.info("حفظ المسودة يتطلب اتصالًا. يمكنك إرسال فاتورة جديدة للمزامنة من زر الترحيل.");
+      return;
+    }
     if (cart.length === 0) {
       toast.error("أضف أصنافاً أولاً");
       return;
@@ -348,6 +352,15 @@ function SalesInvoicePage() {
   }
 
   async function postInvoice(printAfterPosting: boolean) {
+    if (isPosting || isSaving) return;
+    if (!canAction("sales.post")) {
+      toast.error("غير مصرح بالترحيل");
+      return;
+    }
+    if (splitMode && !navigator.onLine) {
+      toast.error("الدفع المقسّم يحتاج اتصالًا بالإنترنت. بقيت السلة كما هي.");
+      return;
+    }
     if (cart.length === 0) {
       toast.error("السلة فارغة");
       return;
@@ -365,6 +378,15 @@ function SalesInvoicePage() {
     }
     setIsPosting(true);
     try {
+      if (!navigator.onLine) {
+        const rate = Number(
+          exchangeRates.find((row) => row.currency_code === currency)?.rate_to_yer,
+        );
+        await queueNewSale(draftInput(), rate);
+        toast.info("حُفظ البيع على هذا الجهاز؛ سيُرحّل عند عودة الاتصال");
+        resetForm();
+        return;
+      }
       const saved = await persistDraft();
       const invId = saved.id;
       const invNum = saved.number;
@@ -380,9 +402,12 @@ function SalesInvoicePage() {
               }))
           : undefined,
       );
-      if (posted === "queued") toast.info("لا يوجد اتصال؛ سيُرحَّل البيع عند عودة الاتصال");
-      toast.success(`تم الترحيل - فاتورة #${invNum}`);
-      if (printAfterPosting) printInvoice(invId!, invNum!);
+      if (posted === "queued") {
+        toast.info("لا يوجد اتصال؛ سيُرحَّل البيع عند عودة الاتصال");
+      } else {
+        toast.success(`تم الترحيل - فاتورة #${invNum}`);
+        if (printAfterPosting) printInvoice(invId, invNum);
+      }
       resetForm();
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -663,7 +688,7 @@ function SalesInvoicePage() {
                   <Label htmlFor="invoice-field-1">العميل</Label>
                   <div className="flex gap-2">
                     <Select
-                      value={selectedCustomer?.id || ""}
+                      value={selectedCustomer?.id || "cash-customer"}
                       onValueChange={(v) =>
                         setSelectedCustomer(customers.find((c) => c.id === v) || null)
                       }
@@ -672,24 +697,35 @@ function SalesInvoicePage() {
                         <SelectValue placeholder="عميل نقدي" />
                       </SelectTrigger>
                       <SelectContent side="bottom">
-                        <SelectItem value="">نقدي (بدون عميل)</SelectItem>
+                        <SelectItem value="cash-customer">نقدي (بدون عميل)</SelectItem>
                         {customers.map((c) => (
                           <SelectItem key={c.id} value={c.id}>
-                            {c.name} — رصيد: {c.balance_yer?.toFixed(2) || "0"} ر.ي
+                            {c.name} — {offline ? "آخر رصيد محفوظ" : "الرصيد"}:{" "}
+                            {c.balance_yer?.toFixed(2) || "0"} ر.ي
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
+                    {missingOffline && (
+                      <p className="text-sm text-muted-foreground">
+                        افتح شاشة المبيعات مع اتصال لحفظ قائمة العملاء.
+                      </p>
+                    )}
                   </div>
                 </div>
                 <div>
                   <Label htmlFor="invoice-field-2">المندوب</Label>
-                  <Select value={selectedRep} onValueChange={setSelectedRep}>
+                  <Select
+                    value={selectedRep || "no-representative"}
+                    onValueChange={(value) =>
+                      setSelectedRep(value === "no-representative" ? "" : value)
+                    }
+                  >
                     <SelectTrigger id="invoice-field-2">
                       <SelectValue placeholder="اختر" />
                     </SelectTrigger>
                     <SelectContent side="bottom">
-                      <SelectItem value="">—</SelectItem>
+                      <SelectItem value="no-representative">—</SelectItem>
                       {reps.map((r) => (
                         <SelectItem key={r.id} value={r.id}>
                           {r.name}

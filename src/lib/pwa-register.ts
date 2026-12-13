@@ -2,6 +2,26 @@ const APP_SW_PATH = "/sw.js";
 // Fetch fresh bytes instead of reusing any truncated script from a prior deployment.
 const APP_SW_URL = `${APP_SW_PATH}?v=2`;
 const PROJECT_ID = "6a184124-d197-4ae0-96e1-bcbd6404ef7e";
+const OFFLINE_ENTRY_POINTS = [
+  "/",
+  "/inventory",
+  "/sales?view=pos",
+  "/sales?view=invoice",
+  "/sales/quick?view=pos",
+  "/sales/pos?view=pos",
+  "/sales/invoice?view=invoice",
+  "/sales/invoice?view=pos",
+  "/purchases",
+  "/stocktake",
+  "/transfers",
+  "/customers",
+  "/suppliers",
+  "/catalog",
+  "/labels",
+  "/expenses",
+  "/purchase_orders",
+  "/returns",
+];
 
 function isLovablePreview(hostname: string): boolean {
   const previewLabel = /^(?:id-preview|preview)(?:-[a-z0-9]+)?--.+$/;
@@ -56,17 +76,27 @@ async function registerAppWorker(): Promise<void> {
   const cache = await caches.open(runtimeCacheName);
   if (!navigator.onLine) return;
   // Warm the public route shells for the screens needed on a cold offline start.
-  const paths = ["/", "/inventory", "/sales/quick?view=pos"];
-  const current = window.location.pathname;
-  if (current !== "/login" && !current.startsWith("/~oauth")) paths.push(current);
-  await Promise.all(
-    [...new Set(paths)].map(async (path) => {
-      if (await cache.match(path)) return;
-      const response = await fetch(path, { redirect: "error" });
-      if (response.ok && response.headers.get("content-type")?.includes("text/html"))
-        await cache.put(path, response);
-    }),
-  );
+  const paths = [...OFFLINE_ENTRY_POINTS];
+  const { pathname, search } = window.location;
+  if (
+    pathname !== "/login" &&
+    !pathname.startsWith("/~oauth") &&
+    !new URLSearchParams(search).has("code")
+  ) {
+    paths.push(pathname + search);
+  }
+  const uniquePaths = [...new Set(paths)];
+  // Leave bandwidth for login and inventory data on slow connections.
+  for (let offset = 0; offset < uniquePaths.length && navigator.onLine; offset += 4) {
+    await Promise.allSettled(
+      uniquePaths.slice(offset, offset + 4).map(async (path) => {
+        if (await cache.match(path)) return;
+        const response = await fetch(path, { redirect: "error" });
+        if (response.ok && response.headers.get("content-type")?.includes("text/html"))
+          await cache.put(path, response);
+      }),
+    );
+  }
 }
 
 /** The app's only service-worker registrar. Preview, development and iframe contexts stay offline-disabled. */
