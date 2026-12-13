@@ -12,6 +12,7 @@ import { useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
+import { InventoryProvider } from "@/hooks/inventory-provider";
 import { AuthProvider } from "@/lib/auth";
 import { registerServiceWorker } from "@/lib/pwa-register";
 import { Toaster } from "@/components/ui/sonner";
@@ -122,9 +123,11 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <UiThemeApplier />
-        <Outlet />
-        <Toaster position="top-center" richColors />
+        <InventoryProvider>
+          <UiThemeApplier />
+          <Outlet />
+          <Toaster position="top-center" richColors />
+        </InventoryProvider>
       </AuthProvider>
     </QueryClientProvider>
   );

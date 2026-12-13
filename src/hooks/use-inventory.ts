@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { useAuth } from "@/lib/use-auth";
+import { InventoryContext } from "./inventory-context";
 import { toast } from "sonner";
 import { peekInventorySnapshot, saveInventorySnapshot } from "@/lib/offline/inventory-cache";
 
@@ -34,7 +35,7 @@ const LIVE_TABLES = [
 ];
 
 /** Loads all inventory data and keeps every screen live via realtime. */
-export function useInventory() {
+export function useInventoryData(active: boolean) {
   const { session, loading: authLoading } = useAuth();
   const [products, setProducts] = useState<Product[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
@@ -51,11 +52,15 @@ export function useInventory() {
   const [loading, setLoading] = useState(true);
   const [cacheError, setCacheError] = useState<string | null>(null);
   const currencyErrorShown = useRef(false);
+  const generation = useRef(0);
 
-  const load = useCallback(async () => {
-    if (!session || authLoading) return;
+  const loadOnce = useCallback(async () => {
+    if (!active || !session || authLoading) return;
+    const requestGeneration = generation.current;
+    const isCurrent = () => generation.current === requestGeneration;
     const restoreSnapshot = async () => {
       const { snapshot, error } = await peekInventorySnapshot(session.user.id);
+      if (!isCurrent()) return false;
       if (error) setCacheError(error);
       if (!snapshot) return false;
       setCacheError(null);
@@ -76,7 +81,7 @@ export function useInventory() {
     };
     if (typeof navigator !== "undefined" && !navigator.onLine) {
       await restoreSnapshot();
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
       return;
     }
     const loadRemote = async () =>
@@ -102,14 +107,16 @@ export function useInventory() {
     try {
       queryResults = await loadRemote();
     } catch {
-      if (!(await restoreSnapshot())) setLoading(false);
+      if (isCurrent() && !(await restoreSnapshot()) && isCurrent()) setLoading(false);
       return;
     }
+    if (!isCurrent()) return;
     const [p, w, s, r, c, u, f, st, mn, sh, cur, rates] = queryResults;
     const queryFailed = [p, w, s, r, c, u, f, st, mn, sh, cur, rates].some(
       (result) => result.error,
     );
     if (queryFailed && (await restoreSnapshot())) return;
+    if (!isCurrent()) return;
     const currencyError = cur.error ?? rates.error;
     if (currencyError && !currencyErrorShown.current) {
       toast.error(`تعذر تحميل العملات وأسعار الصرف: ${currencyError.message}`);
@@ -146,11 +153,34 @@ export function useInventory() {
         savedAt: Date.now(),
       });
     }
-    setLoading(false);
-  }, [session, authLoading]);
+    if (isCurrent()) setLoading(false);
+  }, [session, authLoading, active]);
+
+  // Coalesce bursts of realtime events while retaining one final refresh after a write.
+  const load = useMemo(() => {
+    let inFlight: Promise<void> | undefined;
+    let pending = false;
+    return () => {
+      if (inFlight) {
+        pending = true;
+        return inFlight;
+      }
+      const requestGeneration = generation.current;
+      inFlight = (async () => {
+        do {
+          pending = false;
+          await loadOnce();
+        } while (pending && generation.current === requestGeneration);
+      })().finally(() => {
+        inFlight = undefined;
+      });
+      return inFlight;
+    };
+  }, [loadOnce]);
 
   useEffect(() => {
-    load();
+    if (!active || !session || authLoading) return;
+    void load();
     let t: ReturnType<typeof setTimeout> | undefined;
     const debounced = () => {
       clearTimeout(t);
@@ -159,12 +189,29 @@ export function useInventory() {
     let channel = supabase.channel(`inventory-${Math.random().toString(36).slice(2)}`);
     for (const table of LIVE_TABLES)
       channel = channel.on("postgres_changes", { event: "*", schema: "public", table }, debounced);
-    channel.subscribe();
+    for (const table of ["employee_permissions", "user_roles"])
+      channel = channel.on(
+        "postgres_changes",
+        { event: "*", schema: "public", table, filter: `user_id=eq.${session.user.id}` },
+        debounced,
+      );
+    let subscribed = false;
+    channel.subscribe((status) => {
+      if (status === "SUBSCRIBED") {
+        if (subscribed) debounced();
+        subscribed = true;
+      }
+    });
+    const onOnline = () => debounced();
+    window.addEventListener("online", onOnline);
+    const activeGeneration = generation;
     return () => {
+      activeGeneration.current++;
+      window.removeEventListener("online", onOnline);
       clearTimeout(t);
       supabase.removeChannel(channel);
     };
-  }, [load]);
+  }, [load, active, session, authLoading]);
 
   const qty = useMemo(() => {
     const m = new Map<string, number>();
@@ -201,4 +248,15 @@ export function useInventory() {
     categoryName,
     reload: load,
   };
+}
+
+/** Consumers share one permission-scoped subscription and dataset per session. */
+export function useInventory() {
+  const context = useContext(InventoryContext);
+  if (!context) throw new Error("useInventory requires InventoryProvider");
+  const { activate, inventory } = context;
+  useEffect(() => {
+    activate();
+  }, [activate]);
+  return inventory;
 }

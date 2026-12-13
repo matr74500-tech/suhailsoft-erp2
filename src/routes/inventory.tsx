@@ -74,6 +74,7 @@ export const Route = createFileRoute("/inventory")({
 });
 
 const ALL = "__all";
+const PAGE_SIZE = 50;
 
 function InventoryPage() {
   const inv = useInventory();
@@ -81,6 +82,7 @@ function InventoryPage() {
   const { canAction, canField, canPage } = useAuth();
   const search = Route.useSearch();
   const [q, setQ] = useState(search.q ?? "");
+  const [page, setPage] = useState(1);
   const [cat, setCat] = useState(ALL);
   const [wh, setWh] = useState(ALL);
   const [missingOnly, setMissingOnly] = useState(false);
@@ -118,6 +120,10 @@ function InventoryPage() {
     [products, q, cat, wh, missingOnly, qty],
   );
 
+  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const visibleProducts = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+
   const lowCount = filtered.filter(
     (p) => Number(p.reorder_level) > 0 && qty(p.id) <= Number(p.reorder_level),
   ).length;
@@ -125,6 +131,7 @@ function InventoryPage() {
   const onScan = useCallback(
     (code: string) => {
       setQ(code);
+      setPage(1);
       const found = findByCode(products, code);
       if (!found) {
         if (canAction("inventory.create")) setDialog({ open: true, barcode: code });
@@ -316,7 +323,10 @@ function InventoryPage() {
                 className="pr-10 h-11 bg-card"
                 placeholder="ابحث بالاسم أو الكود أو الباركود…"
                 value={q}
-                onChange={(e) => setQ(e.target.value)}
+                onChange={(e) => {
+                  setQ(e.target.value);
+                  setPage(1);
+                }}
               />
             </div>
             <BarcodeScanner onDetected={onScan} />
@@ -382,7 +392,13 @@ function InventoryPage() {
 
         {/* Filters */}
         <div className="flex flex-wrap items-center gap-3 border-b border-border pb-3">
-          <Select value={cat} onValueChange={setCat}>
+          <Select
+            value={cat}
+            onValueChange={(value) => {
+              setCat(value);
+              setPage(1);
+            }}
+          >
             <SelectTrigger className="w-full sm:w-48 bg-card border-input">
               <SelectValue placeholder="كل الفئات" />
             </SelectTrigger>
@@ -395,7 +411,13 @@ function InventoryPage() {
               ))}
             </SelectContent>
           </Select>
-          <Select value={wh} onValueChange={setWh}>
+          <Select
+            value={wh}
+            onValueChange={(value) => {
+              setWh(value);
+              setPage(1);
+            }}
+          >
             <SelectTrigger className="w-full sm:w-48 bg-card border-input">
               <SelectValue placeholder="كل المستودعات" />
             </SelectTrigger>
@@ -419,7 +441,10 @@ function InventoryPage() {
             <Button
               variant={missingOnly ? "default" : "outline"}
               size="sm"
-              onClick={() => setMissingOnly(!missingOnly)}
+              onClick={() => {
+                setMissingOnly(!missingOnly);
+                setPage(1);
+              }}
               className="flex items-center gap-1 px-3 py-2 text-sm border-amber-200 bg-amber-50/50 text-amber-800 hover:bg-amber-100"
             >
               <AlertTriangle className="size-4" />
@@ -474,7 +499,7 @@ function InventoryPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {filtered.map((p) => {
+                {visibleProducts.map((p) => {
                   const total = qty(p.id);
                   const low = Number(p.reorder_level) > 0 && total <= Number(p.reorder_level);
                   return (
@@ -594,7 +619,14 @@ function InventoryPage() {
                         <Package className="size-12 opacity-30" />
                         <p className="text-sm">لا توجد أصناف مطابقة</p>
                         {q && (
-                          <Button variant="outline" size="sm" onClick={() => setQ("")}>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setQ("");
+                              setPage(1);
+                            }}
+                          >
                             مسح البحث
                           </Button>
                         )}
@@ -604,6 +636,30 @@ function InventoryPage() {
                 )}
               </tbody>
             </table>
+          </div>
+        )}
+        {!loading && filtered.length > PAGE_SIZE && (
+          <div
+            className="flex flex-wrap items-center justify-center gap-3"
+            aria-label="صفحات الأصناف"
+          >
+            <Button
+              variant="outline"
+              disabled={currentPage === 1}
+              onClick={() => setPage(currentPage - 1)}
+            >
+              السابق
+            </Button>
+            <span>
+              صفحة {currentPage} من {pageCount} · {filtered.length} صنف
+            </span>
+            <Button
+              variant="outline"
+              disabled={currentPage === pageCount}
+              onClick={() => setPage(currentPage + 1)}
+            >
+              التالي
+            </Button>
           </div>
         )}
         <p className="mt-3 text-xs text-muted-foreground">
