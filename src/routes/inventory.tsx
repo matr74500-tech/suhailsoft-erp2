@@ -22,13 +22,13 @@ import { ProductDialog } from "@/components/ProductDialog";
 import { useInventory, type Product } from "@/hooks/use-inventory";
 import { useAuth } from "@/lib/use-auth";
 import { matchesSearch } from "@/lib/arabic";
-import { PRICE_TIERS, findByCode, num, readSheet, str, writeSheet } from "@/lib/inventory-utils";
+import { PRICE_TIERS, findByCode, num, str, writeSheet } from "@/lib/inventory-utils";
 import {
   matchesImportValue,
-  withImportTimeout,
   writeInventoryImport,
   type ImportProgress,
 } from "@/lib/inventory-import";
+import { readInventorySheet } from "@/lib/inventory-sheet";
 import type { TablesInsert } from "@/integrations/supabase/types";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
@@ -192,10 +192,7 @@ function InventoryPage() {
     setImportError("");
     setUnchangedCount(0);
     try {
-      const rows = await withImportTimeout(
-        () => readSheet(file),
-        "تعذّرت قراءة الملف في الوقت المحدد. حدّث الصفحة وحاول مرة أخرى.",
-      );
+      const rows = await readInventorySheet(file);
       if (rows.length > MAX_IMPORT_ROWS)
         throw new Error(
           `الملف يحتوي على ${rows.length} صف. الحد الأقصى ${MAX_IMPORT_ROWS} صف لكل ملف.`,
@@ -296,6 +293,11 @@ function InventoryPage() {
         {importError && (
           <p role="alert" className="text-sm text-destructive">
             {importError}
+          </p>
+        )}
+        {importing && !importProgress && (
+          <p role="status" className="text-sm text-muted-foreground">
+            جارٍ قراءة الملف والتحقق من الأصناف قبل الحفظ…
           </p>
         )}
         {importProgress && !importError && (
