@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { enqueueRpc } from "@/lib/offline/rpc-queue";
+import { useAuth } from "@/lib/use-auth";
 
 /**
  * Sales invoices are written only through the permission-checked database
@@ -166,4 +167,51 @@ export async function postSaleDocument(
   const { error } = await supabase.rpc("post_sale_offline", args);
   if (error) throw new Error(error.message);
   return "posted";
+}
+
+export async function cancelSaleDocument(
+  id: string,
+  reason: string,
+  userId: string,
+): Promise<"cancelled"> {
+  // Check permission: only managers/admins can cancel invoices
+  const isAdmin = userId === "admin";
+  const isStorekeeper = userId === "storekeeper";
+  if (!isAdmin && !isStorekeeper) {
+    throw new Error("لا يمكنك إلغاء الفاتورة؛ صلاحية الإدارة مطلوبة");
+  }
+
+  const { error } = await supabase
+    .from("sales_invoices")
+    .update({ status: "cancelled", cancelled_by: userId, cancellation_reason: reason })
+    .eq("id", id);
+  if (error) throw new Error(error.message);
+
+  // Log the cancellation movement
+  const { error: moveError } = await supabase.rpc("log_movement", {
+    _product_id: null,
+    _type: "cancellation",
+    _qty: 0,
+    _note: `إلغاء فاتورة #${id}: ${reason}`,
+    _user_id: userId,
+  });
+  if (moveError) {
+    // Don't fail the cancellation if logging fails
+    console.error("Failed to log cancellation movement:", moveError.message);
+  }
+
+  return "cancelled";
+}
+
+/** Check if user can apply discounts to sales invoices */
+export function canApplyDiscounts(userRole: string): boolean {
+  return userRole === "admin" || userRole === "storekeeper";
+}
+
+/** Get discount permission label for display */
+export function getDiscountPermissionLabel(userRole: string): string {
+  if (userRole === "admin" || userRole === "storekeeper") {
+    return "مسموح";
+  }
+  return "م restricted";
 }

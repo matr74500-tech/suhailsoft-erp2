@@ -1,4 +1,5 @@
 import type { Tables } from "@/integrations/supabase/types";
+import { supabase } from "@/integrations/supabase/client";
 
 export type Product = Tables<"products">;
 
@@ -65,11 +66,34 @@ export function isValidEan13(code: string): boolean {
   return /^\d{13}$/.test(code) && ean13(code.slice(0, 12)) === code;
 }
 
-/** Finds a product by any of its codes (factory barcode, generated barcode, item code). */
+/** Finds a product by any of its codes (factory barcode, generated barcode, item code) - local search. */
 export function findByCode(products: Product[], code: string): Product | undefined {
   const c = code.trim();
   if (!c) return undefined;
   return products.find((p) => p.barcode === c || p.custom_barcode === c || p.code === c);
+}
+
+/** Server-side product search via Supabase - returns products matching the search code. */
+export async function searchProductsByCode(
+  code: string,
+  pageSize = 100,
+): Promise<{ products: Product[]; total: number }> {
+  const c = code.trim().toUpperCase();
+  if (!c) return { products: [], total: 0 };
+
+  // Search in barcode, custom_barcode, and code fields
+  const { data, error, count } = await supabase
+    .from("products")
+    .select("*", { count: "exact" })
+    .or(`barcode.ilike.${c}%,custom_barcode.ilike.${c}%,code.ilike.${c}%`)
+    .limit(pageSize);
+
+  if (error) {
+    console.error("Server product search error:", error.message);
+    return { products: [], total: 0 };
+  }
+
+  return { products: data ?? [], total: count ?? 0 };
 }
 
 /** Converts a quantity entered in a unit to base units. */
@@ -144,3 +168,86 @@ export function countDiff(book: number, actual: number) {
   const diff = actual - book;
   return { diff, label: diff > 0 ? "زيادة" : diff < 0 ? "نقص" : "مطابق" } as const;
 }
+
+/** Validate barcode format (EAN-13 or custom) */
+export function validateBarcode(code: string): {
+  valid: boolean;
+  type: "ean13" | "custom" | "invalid";
+  message: string;
+} {
+  const trimmed = code.trim();
+  if (!trimmed) return { valid: false, type: "invalid", message: "رمز فارغ" };
+  // Check EAN-13 (13 digits with valid check digit)
+  if (/^\d{13}$/.test(trimmed)) {
+    const digits = trimmed.padStart(12, "0");
+    let s = 0;
+    for (let i = 0; i < 12; i++) s += Number(digits[i]) * (i % 2 === 1 ? 3 : 1);
+    const check = (10 - (s % 10)) % 10;
+    if (check === Number(trimmed[12])) {
+      return { valid: true, type: "ean13", message: "باركود صالح" };
+    }
+  }
+  // Check custom barcode (various formats)
+  if (/^[A-Z0-9-]{3,}$/i.test(trimmed)) {
+    return { valid: true, type: "custom", message: "باركود صالح" };
+  }
+  return { valid: false, type: "invalid", message: "رمز باركود غير صالح" };
+}
+
+/** Generate test print data for thermal printer */
+export function generateTestPrintData(
+  customerName: string = "عميل اختباري",
+  invoiceNumber: string = "TEST-001",
+): string {
+  const now = new Date();
+  const formatArabic = (date: Date) =>
+    `${date.getDate().toString().padStart(2, "0")}/${(date.getMonth() + 1).toString().padStart(2, "0")}/${date.getFullYear()}`;
+  const formatTime = (date: Date) =>
+    `${date.getHours().toString().padStart(2, "0")}:${date.getMinutes().toString().padStart(2, "0")}`;
+
+  return `
+<ul style="font-family: Tahoma, Arial, sans-serif; direction: rtl; line-height: 1.4;">
+  <li>فاتورة تجريبية - لا تُسلم للبيع</li>
+  <li>رقم الفاتورة: ${invoiceNumber}</li>
+  <li>تاريخ البيع: ${formatArabic(now)}</li>
+  <li>الوقت: ${formatTime(now)}</li>
+  <li>العميل: ${customerName}</li>
+  <li>----------------------</li>
+  <li>إجمالي الفاتورة: اختبار النظام</li>
+  <li>طريقة الدفع: اختبار</li>
+  <li>الشعار: مختبر</li>
+  <li>اسم المحل: مختبر</li>
+  <li>الهاتف: مختبر</li>
+</ul>
+`;
+}
+
+/** Adjust invoice format settings */
+export interface InvoiceFormatSettings {
+  paperSize: "a4" | "a5" | "receipt_80" | "receipt_58" | "pos_58" | "custom";
+  orientation: "portrait" | "landscape";
+  showLogo: boolean;
+  showShopName: boolean;
+  showShopAddress: boolean;
+  showShopPhone: boolean;
+  showDateTime: boolean;
+  showQrCode: boolean;
+  showBarcode: boolean;
+  fontSize: number;
+  fontFamily: "Tahoma" | "Arial" | "Cairo";
+}
+
+/** Default invoice format settings */
+export const defaultInvoiceFormat: InvoiceFormatSettings = {
+  paperSize: "receipt_58",
+  orientation: "portrait",
+  showLogo: true,
+  showShopName: true,
+  showShopAddress: false,
+  showShopPhone: true,
+  showDateTime: true,
+  showQrCode: false,
+  showBarcode: true,
+  fontSize: 10,
+  fontFamily: "Tahoma",
+};
