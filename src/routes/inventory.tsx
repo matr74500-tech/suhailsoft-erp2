@@ -198,6 +198,7 @@ function InventoryPage() {
     setImportProgress(null);
     setImportError("");
     setUnchangedCount(0);
+    let finishProductImport: (() => void) | undefined;
     try {
       const rows = await readInventorySheet(file);
       if (rows.length > MAX_IMPORT_ROWS)
@@ -273,6 +274,7 @@ function InventoryPage() {
       setUnchangedCount(unchanged);
       if (!prepared.length && !unchanged)
         throw new Error("لم يُعثر على أصناف. تحقق من وجود عمود الاسم في الورقة الأولى.");
+      if (prepared.length) finishProductImport = inv.beginProductImport();
       const { added, updated } = await writeInventoryImport(prepared, {
         insert: (batch, signal) => supabase.from("products").insert(batch).abortSignal(signal),
         update: (id, values, signal) =>
@@ -284,10 +286,10 @@ function InventoryPage() {
         onProgress: setImportProgress,
       });
       toast.success(`تمت إضافة ${added} وتحديث ${updated} صنف، و${unchanged} دون تغيير`);
-      if (added || updated) void inv.reload();
     } catch (error) {
       setImportError(error instanceof Error ? error.message : "تعذّر استيراد الملف.");
     } finally {
+      finishProductImport?.();
       importBusy.current = false;
       setImporting(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -511,22 +513,25 @@ function InventoryPage() {
                       )}
                     >
                       <td className="p-4">
-                        <div className="flex items-center gap-3 min-w-[150px]">
+                        <div className="flex items-start gap-3 min-w-48 max-w-sm">
                           {canField("image_url") &&
                             (p.image_url ? (
                               <img
                                 src={p.image_url}
                                 alt=""
-                                className="size-10 rounded-md object-cover border border-border"
+                                loading="lazy"
+                                className="size-10 shrink-0 rounded-md object-cover border border-border"
                               />
                             ) : (
-                              <div className="size-10 rounded-md bg-muted grid place-items-center border border-border">
+                              <div className="size-10 shrink-0 rounded-md bg-muted grid place-items-center border border-border">
                                 <Package className="size-4.5 text-muted-foreground" />
                               </div>
                             ))}
                           <div className="min-w-0">
                             {canField("name") && (
-                              <div className="font-medium text-foreground truncate">{p.name}</div>
+                              <div className="whitespace-normal [overflow-wrap:anywhere] font-medium leading-relaxed text-foreground">
+                                <bdi>{p.name}</bdi>
+                              </div>
                             )}
                             {canField("expiry_date") && <ExpiryBadge date={p.expiry_date} />}
                             {hasMissingData(p) && (

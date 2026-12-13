@@ -54,6 +54,8 @@ export function useInventoryData(active: boolean) {
   const [cacheError, setCacheError] = useState<string | null>(null);
   const currencyErrorShown = useRef(false);
   const generation = useRef(0);
+  const productImports = useRef(0);
+  const scheduleRefresh = useRef<(() => void) | undefined>(undefined);
 
   const loadOnce = useCallback(async () => {
     if (!active || !userId || authLoading) return;
@@ -179,6 +181,15 @@ export function useInventoryData(active: boolean) {
     };
   }, [loadOnce]);
 
+  const beginProductImport = useCallback(() => {
+    const importGeneration = generation.current;
+    productImports.current++;
+    return () => {
+      if (importGeneration !== generation.current) return;
+      if (--productImports.current === 0) scheduleRefresh.current?.();
+    };
+  }, []);
+
   useEffect(() => {
     if (!active || !userId || authLoading) return;
     void load();
@@ -187,9 +198,12 @@ export function useInventoryData(active: boolean) {
       clearTimeout(t);
       t = setTimeout(load, 250);
     };
+    scheduleRefresh.current = debounced;
     let channel = supabase.channel(`inventory-${Math.random().toString(36).slice(2)}`);
     for (const table of LIVE_TABLES)
-      channel = channel.on("postgres_changes", { event: "*", schema: "public", table }, debounced);
+      channel = channel.on("postgres_changes", { event: "*", schema: "public", table }, () => {
+        if (table !== "products" || productImports.current === 0) debounced();
+      });
     for (const table of ["employee_permissions", "user_roles"])
       channel = channel.on(
         "postgres_changes",
@@ -208,6 +222,8 @@ export function useInventoryData(active: boolean) {
     const activeGeneration = generation;
     return () => {
       activeGeneration.current++;
+      productImports.current = 0;
+      scheduleRefresh.current = undefined;
       window.removeEventListener("online", onOnline);
       clearTimeout(t);
       supabase.removeChannel(channel);
@@ -248,6 +264,7 @@ export function useInventoryData(active: boolean) {
     qty,
     categoryName,
     reload: load,
+    beginProductImport,
   };
 }
 
