@@ -37,6 +37,7 @@ const LIVE_TABLES = [
 /** Loads all inventory data and keeps every screen live via realtime. */
 export function useInventoryData(active: boolean) {
   const { session, loading: authLoading } = useAuth();
+  const userId = session?.user.id;
   const [products, setProducts] = useState<Product[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [stock, setStock] = useState<StockRow[]>([]);
@@ -55,11 +56,11 @@ export function useInventoryData(active: boolean) {
   const generation = useRef(0);
 
   const loadOnce = useCallback(async () => {
-    if (!active || !session || authLoading) return;
+    if (!active || !userId || authLoading) return;
     const requestGeneration = generation.current;
     const isCurrent = () => generation.current === requestGeneration;
     const restoreSnapshot = async () => {
-      const { snapshot, error } = await peekInventorySnapshot(session.user.id);
+      const { snapshot, error } = await peekInventorySnapshot(userId);
       if (!isCurrent()) return false;
       if (error) setCacheError(error);
       if (!snapshot) return false;
@@ -136,8 +137,9 @@ export function useInventoryData(active: boolean) {
     setShelfStock(sh.data ?? []);
     setCurrencies(cur.data ?? []);
     setExchangeRates(rates.data ?? []);
+    setLoading(false);
     if (!queryFailed) {
-      await saveInventorySnapshot(session.user.id, {
+      await saveInventorySnapshot(userId, {
         products: (p.data ?? []) as unknown as Product[],
         warehouses: w.data ?? [],
         stock: s.data ?? [],
@@ -153,8 +155,7 @@ export function useInventoryData(active: boolean) {
         savedAt: Date.now(),
       });
     }
-    if (isCurrent()) setLoading(false);
-  }, [session, authLoading, active]);
+  }, [userId, authLoading, active]);
 
   // Coalesce bursts of realtime events while retaining one final refresh after a write.
   const load = useMemo(() => {
@@ -179,7 +180,7 @@ export function useInventoryData(active: boolean) {
   }, [loadOnce]);
 
   useEffect(() => {
-    if (!active || !session || authLoading) return;
+    if (!active || !userId || authLoading) return;
     void load();
     let t: ReturnType<typeof setTimeout> | undefined;
     const debounced = () => {
@@ -192,7 +193,7 @@ export function useInventoryData(active: boolean) {
     for (const table of ["employee_permissions", "user_roles"])
       channel = channel.on(
         "postgres_changes",
-        { event: "*", schema: "public", table, filter: `user_id=eq.${session.user.id}` },
+        { event: "*", schema: "public", table, filter: `user_id=eq.${userId}` },
         debounced,
       );
     let subscribed = false;
@@ -211,7 +212,7 @@ export function useInventoryData(active: boolean) {
       clearTimeout(t);
       supabase.removeChannel(channel);
     };
-  }, [load, active, session, authLoading]);
+  }, [load, active, userId, authLoading]);
 
   const qty = useMemo(() => {
     const m = new Map<string, number>();

@@ -6,6 +6,9 @@ import { syncQueuedRpc } from "./rpc-sync";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 
+// The banner remounts when navigating; keep retry timing across pages in this tab.
+const lastAttemptedAt = new Map<string, number>();
+
 export function useOfflineSync() {
   const [online, setOnline] = useState(true);
   const [pendingCount, setPendingCount] = useState(0);
@@ -14,7 +17,6 @@ export function useOfflineSync() {
   const [manuals, setManuals] = useState<QueuedRpc[]>([]);
   // منع تكرار تنبيهات العمليات الفاشلة: مفتاح = رقم العملية (rpc:<id>) أو رسالة الطابور الرئيسي (main:<msg>)
   const toastedFailures = useRef(new Set<string>());
-  const lastAttemptedAt = useRef(new Map<string, number>());
 
   const update = useCallback(async () => {
     setOnline(navigator.onLine);
@@ -81,11 +83,12 @@ export function useOfflineSync() {
       const now = Date.now();
       // توقف المحاولة التلقائية بعد الحد الأقصى من الفشل، وانتظر backoff تدريجي بناءً على attempts
       const dueRpc = rpcQueue.filter((item) => {
-        if (!rpcShouldAutoRetry(item.attempts)) return false;
-        const last = lastAttemptedAt.current.get(item.id) ?? item.createdAt;
+        if (item.status === "manual" || item.conflict || !rpcShouldAutoRetry(item.attempts))
+          return false;
+        const last = lastAttemptedAt.get(item.id) ?? item.createdAt;
         return now - last >= rpcBackoffDelayMs(item.attempts);
       });
-      for (const item of rpcQueue) lastAttemptedAt.current.set(item.id, now);
+      if (dueRpc.length) for (const item of rpcQueue) lastAttemptedAt.set(item.id, now);
       const rpcRes =
         dueRpc.length > 0
           ? await syncQueuedRpc()
@@ -99,6 +102,10 @@ export function useOfflineSync() {
         showErrorOnce(`rpc:${id}`, `تعذرت مزامنة بعض العمليات: ${rpcRes.errors[index]}`),
       );
       const remainingIds = (await getRpcQueue()).map((item) => item.id);
+      const remaining = new Set(remainingIds);
+      for (const id of lastAttemptedAt.keys()) {
+        if (!remaining.has(id)) lastAttemptedAt.delete(id);
+      }
       clearFailures(remainingIds);
       if (queue.length > 0) {
         const res = await syncPending();

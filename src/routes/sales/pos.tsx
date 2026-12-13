@@ -156,13 +156,11 @@ function POSPage() {
   const { canPage, canAction, session } = useAuth();
   const user = session?.user;
   const { setting: theme } = useUiTheme();
-  const [products, setProducts] = useState<Product[]>([]);
-  const [filteredProducts, setFilteredProducts] = useState<Product[]>([]);
+  const [productPage, setProductPage] = useState(1);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
-  const [selectedWarehouse, setSelectedWarehouse] = useState<string>("");
   const [paymentMethod, setPaymentMethod] = useState<string>("cash");
   const [walletOptions, setWalletOptions] = useState<{ id: string; name: string }[]>([]);
   const [splitMode, setSplitMode] = useState(false);
@@ -175,7 +173,6 @@ function POSPage() {
   const [taxRate, setTaxRate] = useState(0);
   const [receivedAmount, setReceivedAmount] = useState(0);
   const [showPayment, setShowPayment] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
   const [isPosting, setIsPosting] = useState(false);
   const [offlineMode, setOfflineMode] = useState(false);
   const [heldCarts, setHeldCarts] = useState<
@@ -191,39 +188,42 @@ function POSPage() {
   const barcodeInputRef = useRef<HTMLInputElement>(null);
   const receivedInputRef = useRef<HTMLInputElement>(null);
 
-  const { products: inventoryProducts, loading: invLoading, qty } = useInventory();
-
+  const { products, loading: isLoading, qty, warehouses } = useInventory();
+  const selectedWarehouse = warehouses[0]?.id ?? "";
   useEffect(() => {
-    if (!invLoading) {
-      setProducts(inventoryProducts);
-      setFilteredProducts(inventoryProducts);
-      setIsLoading(false);
-    }
-  }, [inventoryProducts, invLoading]);
+    const update = () => setOfflineMode(!navigator.onLine);
+    update();
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
 
-  useEffect(() => {
-    let result = products;
-    if (selectedCategory !== "all") {
-      result = result.filter(
-        (p) =>
+  const filteredProducts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return products.filter((p) => {
+      const category =
+        p.attributes && typeof p.attributes === "object" && !Array.isArray(p.attributes)
+          ? p.attributes["category"]
+          : undefined;
+      return (
+        (selectedCategory === "all" ||
           p.category_id === selectedCategory ||
-          (typeof p.attributes === "object" && !Array.isArray(p.attributes)
-            ? p.attributes["category"]
-            : undefined) === selectedCategory,
-      );
-    }
-    if (searchQuery.trim()) {
-      const q = searchQuery.trim().toLowerCase();
-      result = result.filter(
-        (p) =>
-          p.name.toLowerCase().includes(q) ||
+          category === selectedCategory) &&
+        (!q ||
+          p.name?.toLowerCase().includes(q) ||
           p.code?.toLowerCase().includes(q) ||
           p.barcode?.includes(q) ||
-          p.custom_barcode?.includes(q),
+          p.custom_barcode?.includes(q))
       );
-    }
-    setFilteredProducts(result);
+    });
   }, [products, selectedCategory, searchQuery]);
+  const pageSize = 48;
+  const pageCount = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
+  const page = Math.min(productPage, pageCount);
+  const visibleProducts = filteredProducts.slice((page - 1) * pageSize, page * pageSize);
 
   const totals = useMemo(() => {
     const subtotal = cart.reduce((s, i) => s + i.qty * i.price, 0);
@@ -253,11 +253,6 @@ function POSPage() {
   const splitRemaining = Math.round((totals.total - splitTotal) * 100) / 100;
   const splitBalanced = Math.abs(splitRemaining) < 0.01;
 
-  async function loadWarehouses() {
-    const { data } = await supabase.from("warehouses").select("id,name");
-    if (data?.[0]) setSelectedWarehouse(data[0].id);
-  }
-
   async function loadWallets() {
     const { data } = await supabase
       .from("wallets_" as never)
@@ -268,7 +263,6 @@ function POSPage() {
   }
 
   useEffect(() => {
-    void loadWarehouses();
     void loadWallets();
   }, []);
 
@@ -445,11 +439,13 @@ function POSPage() {
               }))
           : undefined,
       );
-      if (posted === "queued") toast.info("لا يوجد اتصال؛ سيُرحَّل البيع عند عودة الاتصال");
-
-      toast.success(`تم البيع - فاتورة #${invoiceNumber}`);
-      setLastInvoice({ id: invoice.id, number: String(invoiceNumber), total: totals.total });
-      if (printAfterPosting) printReceipt(invoice.id, invoiceNumber);
+      if (posted === "queued") {
+        toast.info("لا يوجد اتصال؛ سيُرحَّل البيع عند عودة الاتصال");
+      } else {
+        toast.success(`تم البيع - فاتورة #${invoiceNumber}`);
+        setLastInvoice({ id: invoice.id, number: String(invoiceNumber), total: totals.total });
+        if (printAfterPosting) printReceipt(invoice.id, invoiceNumber);
+      }
       setCart([]);
       setSelectedCustomer(null);
       setReceivedAmount(0);
@@ -663,7 +659,10 @@ function POSPage() {
                     key={cat.id}
                     variant={selectedCategory === cat.id ? "default" : "outline"}
                     className="w-full justify-start gap-2 text-sm h-10"
-                    onClick={() => setSelectedCategory(cat.id)}
+                    onClick={() => {
+                      setSelectedCategory(cat.id);
+                      setProductPage(1);
+                    }}
                   >
                     <cat.icon className="h-4 w-4" />
                     {cat.name}
@@ -680,7 +679,11 @@ function POSPage() {
                   ref={searchInputRef}
                   placeholder="بحث صنف..."
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setProductPage(1);
+                    setProductPage(1);
+                  }}
                   className="pl-8"
                 />
               </div>
@@ -707,7 +710,7 @@ function POSPage() {
                 </div>
               ) : (
                 <div className="grid grid-cols-2 gap-2" role="list">
-                  {filteredProducts.map((product) => (
+                  {visibleProducts.map((product) => (
                     <Button
                       key={product.id}
                       variant="outline"
@@ -725,7 +728,7 @@ function POSPage() {
                       <div className="font-medium truncate w-full">{product.name}</div>
                       <div className="text-xs text-muted-foreground">{product.code}</div>
                       <div className="text-xs font-bold text-primary">
-                        {product.price.toFixed(2)} ر.ي
+                        {Number(product.price).toFixed(2)} ر.ي
                       </div>
                       <div
                         className={cn(
@@ -740,6 +743,32 @@ function POSPage() {
                     </Button>
                   ))}
                 </div>
+              )}
+              {pageCount > 1 && (
+                <nav
+                  aria-label="صفحات أصناف البيع"
+                  className="flex flex-wrap items-center justify-center gap-2 py-2"
+                >
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setProductPage(page - 1)}
+                    disabled={page === 1}
+                  >
+                    السابق
+                  </Button>
+                  <span className="text-sm">
+                    صفحة {page} من {pageCount}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setProductPage(page + 1)}
+                    disabled={page === pageCount}
+                  >
+                    التالي
+                  </Button>
+                </nav>
               )}
             </div>
           </aside>

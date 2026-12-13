@@ -80,12 +80,29 @@ async function detectCatalogSettingConflict(item: QueuedRpc): Promise<ConflictIn
   return buildConflictInfo(item, data);
 }
 
-export async function syncQueuedRpc(options?: { forceIds?: string[] }): Promise<{
+type SyncResult = {
   synced: number;
   remaining: number;
   errors: string[];
   failedIds: string[];
-}> {
+};
+
+let currentSync: Promise<SyncResult> | undefined;
+
+export async function syncQueuedRpc(options?: { forceIds?: string[] }): Promise<SyncResult> {
+  // Online events, the timer and route remounts may all request the same replay.
+  if (currentSync) {
+    if (!options?.forceIds?.length) return currentSync;
+    await currentSync.catch(() => undefined);
+    return syncQueuedRpc(options);
+  }
+  currentSync = runQueuedRpc(options).finally(() => {
+    currentSync = undefined;
+  });
+  return currentSync;
+}
+
+async function runQueuedRpc(options?: { forceIds?: string[] }): Promise<SyncResult> {
   const queue = await getRpcQueue();
   const { data: authData } = await supabase.auth.getSession();
   const allowedRpcNames = await getAllowedRpcNames();

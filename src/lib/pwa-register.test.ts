@@ -16,13 +16,27 @@ describe("service worker registration", () => {
     const register = vi.fn().mockResolvedValue({ scope: "http://localhost/" });
     const cache = {
       match: vi.fn().mockResolvedValue(undefined),
-      add: vi.fn().mockResolvedValue(undefined),
+      put: vi.fn().mockResolvedValue(undefined),
     };
+    const shell = new Response("<html></html>", { headers: { "content-type": "text/html" } });
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockImplementation((path: string) =>
+          path === "/sales/quick?view=pos"
+            ? Promise.resolve(new Response("denied", { status: 403 }))
+            : Promise.resolve(shell),
+        ),
+    );
     vi.stubGlobal("caches", { open: vi.fn().mockResolvedValue(cache) });
     Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { register } });
     registerServiceWorker();
-    await vi.waitFor(() => expect(cache.add).toHaveBeenCalledWith(window.location.pathname));
-    expect(register).toHaveBeenCalledWith("/sw.js", { scope: "/" });
+    await vi.waitFor(() => expect(cache.put).toHaveBeenCalledTimes(2));
+    expect(cache.put).toHaveBeenCalledWith("/", shell);
+    expect(cache.put).toHaveBeenCalledWith("/inventory", shell);
+    expect(cache.put).not.toHaveBeenCalledWith("/sales/quick?view=pos", expect.anything());
+    expect(register).toHaveBeenCalledWith("/sw.js?v=2", { scope: "/", updateViaCache: "none" });
   });
 
   it("registers once when the load event occurs later", async () => {
@@ -47,7 +61,7 @@ describe("service worker registration", () => {
     const unregister = vi.fn().mockResolvedValue(true);
     const otherUnregister = vi.fn();
     const getRegistrations = vi.fn().mockResolvedValue([
-      { active: { scriptURL: new URL("/sw.js", window.location.origin).href }, unregister },
+      { active: { scriptURL: new URL("/sw.js?v=2", window.location.origin).href }, unregister },
       {
         active: { scriptURL: new URL("/other.js", window.location.origin).href },
         unregister: otherUnregister,

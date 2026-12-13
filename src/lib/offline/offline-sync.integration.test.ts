@@ -105,6 +105,16 @@ beforeEach(() => {
 });
 
 describe("offline sync integration", () => {
+  it("replays an operation once when two screens request sync simultaneously", async () => {
+    sessionUserId = "sync-user";
+    await enqueueRpc({ id: "shared-sync", name: "post_sale_offline", args: {} });
+    const [first, second] = await Promise.all([syncQueuedRpc(), syncQueuedRpc()]);
+    expect(first.synced).toBe(1);
+    expect(second.synced).toBe(1);
+    expect(rpcCalls.filter((call) => call.name === "post_sale_offline")).toHaveLength(1);
+    expect(await getRpcQueue()).toHaveLength(0);
+  });
+
   it("keeps an empty account operation permission list empty", async () => {
     const original = [...allowedRpcNames];
     await enqueueRpc({ id: "previously-allowed-sale", name: "post_sale_offline", args: {} });

@@ -61,6 +61,7 @@ vi.mock("@/components/SalesWorkspace", () => ({
 vi.mock("@/hooks/use-inventory", () => ({
   useInventory: () => ({
     products: fixtures.products,
+    warehouses: [{ id: "w1", name: "الرئيسي" }],
     qty: (id: string) => (id === "empty" ? 0 : 10),
   }),
 }));

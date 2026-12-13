@@ -134,15 +134,16 @@ function escapeReceiptText(value: string): string {
 
 export function QuickSalePage() {
   const { canAction, canField } = useAuth();
-  const { products: inventoryProducts, qty, settings } = useInventory();
-  const [products, setProducts] = useState<Product[]>([]);
+  const { products, qty, settings, warehouses } = useInventory();
   const [customers, setCustomers] = useState<Customer[]>([]);
-  const [warehouses, setWarehouses] = useState<{ id: string; name: string }[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [customerQuery, setCustomerQuery] = useState("");
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
-  const [selectedWarehouse, setSelectedWarehouse] = useState<string>("");
+  const [warehouseChoice, setSelectedWarehouse] = useState("");
+  const selectedWarehouse = warehouses.some((w) => w.id === warehouseChoice)
+    ? warehouseChoice
+    : (warehouses[0]?.id ?? "");
   const [paymentMethod, setPaymentMethod] = useState<"cash" | "card" | "wallet" | "credit">("cash");
   const [receivedAmount, setReceivedAmount] = useState(0);
   const [isPosting, setIsPosting] = useState(false);
@@ -188,10 +189,6 @@ export function QuickSalePage() {
   const receivedInputRef = useRef<HTMLInputElement>(null);
   const postingRef = useRef(false);
 
-  useEffect(() => {
-    setProducts(inventoryProducts);
-  }, [inventoryProducts]);
-
   const matchingProducts = useMemo(
     () =>
       products.filter((product) =>
@@ -204,14 +201,15 @@ export function QuickSalePage() {
   );
 
   useEffect(() => {
-    Promise.all([
-      supabase.from("customers").select("*").eq("active", true).order("name"),
-      supabase.from("warehouses").select("id,name").order("name"),
-    ]).then(([c, w]) => {
-      setCustomers(c.data ?? []);
-      setWarehouses(w.data ?? []);
-      if (w.data?.[0]) setSelectedWarehouse(w.data[0].id);
-    });
+    if (!navigator.onLine) return;
+    void supabase
+      .from("customers")
+      .select("*")
+      .eq("active", true)
+      .order("name")
+      .then(({ data }) => {
+        setCustomers(data ?? []);
+      });
   }, []);
 
   const postSaleEvent = useEffectEvent(postSale);
@@ -469,7 +467,7 @@ export function QuickSalePage() {
         });
       }
 
-      if (printAfterPosting) printReceipt(invoice.id, invoiceNumber);
+      if (printAfterPosting && posted === "posted") printReceipt(invoice.id, invoiceNumber);
       if (posted === "posted") toast.success(`تم البيع السريع #${invoiceNumber}`);
       clearAll(true);
     } catch (e: unknown) {
