@@ -1,3 +1,6 @@
+import { catalogMatcher } from "@/lib/catalog-search";
+import { useHeldCarts } from "@/hooks/use-held-carts";
+import { availableProductsFirst } from "@/lib/sales-product-order";
 import { useSalesCustomers, type SalesCustomer as Customer } from "@/hooks/use-sales-customers";
 import { useState, useEffect, useRef, useCallback, useMemo, useEffectEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
@@ -75,7 +78,7 @@ import {
 } from "@/components/ui/table";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { formatCurrency, formatNumber, matchesSearch } from "@/lib/arabic";
+import { formatCurrency, formatNumber } from "@/lib/arabic";
 
 export const Route = createFileRoute("/sales/quick")({
   head: () => ({
@@ -130,7 +133,7 @@ function escapeReceiptText(value: string): string {
 }
 
 export function QuickSalePage() {
-  const { canAction, canField } = useAuth();
+  const { canAction, canField, session } = useAuth();
   const { products, qty, settings, warehouses, exchangeRates } = useInventory();
   const { customers, offline, missingOffline } = useSalesCustomers();
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -161,22 +164,20 @@ export function QuickSalePage() {
     pdf: InvoicePdfData;
   } | null>(null);
   const [sharingPdf, setSharingPdf] = useState(false);
-  const [heldCarts, setHeldCarts] = useState<
-    {
-      id: string;
-      cart: CartItem[];
-      customer: Customer | null;
-      total: number;
-      createdAt: string;
-      taxEnabled: boolean;
-      taxRate: number;
-      discountMode: "percent" | "amount";
-      invoiceDiscountPct: number;
-      invoiceDiscountYER: number;
-      notes: string;
-      referenceNo: string;
-    }[]
-  >([]);
+  const [heldCarts, setHeldCarts] = useHeldCarts<{
+    id: string;
+    cart: CartItem[];
+    customer: Customer | null;
+    total: number;
+    createdAt: string;
+    taxEnabled: boolean;
+    taxRate: number;
+    discountMode: "percent" | "amount";
+    invoiceDiscountPct: number;
+    invoiceDiscountYER: number;
+    notes: string;
+    referenceNo: string;
+  }>(session?.user.id, "quick");
   const [showHoldDialog, setShowHoldDialog] = useState(false);
   const [highContrast, setHighContrast] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">("light");
@@ -187,14 +188,17 @@ export function QuickSalePage() {
   const postingRef = useRef(false);
 
   const matchingProducts = useMemo(
-    () =>
-      products.filter((product) =>
-        matchesSearch(
-          [product.name, product.code, product.barcode, product.custom_barcode],
-          searchQuery,
-        ),
-      ),
+    () => products.filter(catalogMatcher(products, searchQuery)),
     [products, searchQuery],
+  );
+
+  const orderedProducts = useMemo(
+    () =>
+      availableProductsFirst(
+        matchingProducts,
+        (product) => Boolean(selectedWarehouse) && qty(product.id, selectedWarehouse) > 0,
+      ),
+    [matchingProducts, qty, selectedWarehouse],
   );
 
   const postSaleEvent = useEffectEvent(postSale);
@@ -550,25 +554,29 @@ export function QuickSalePage() {
   }
 
   function holdCart() {
+    if (postingRef.current) return;
     if (!cart.length) return;
     const id = crypto.randomUUID();
-    setHeldCarts((prev) => [
-      ...prev,
-      {
-        id,
-        cart: [...cart],
-        customer: selectedCustomer,
-        total: totals.total,
-        createdAt: new Date().toISOString(),
-        taxEnabled,
-        taxRate,
-        discountMode,
-        invoiceDiscountPct,
-        invoiceDiscountYER,
-        notes,
-        referenceNo,
-      },
-    ]);
+    if (
+      !setHeldCarts([
+        ...heldCarts,
+        {
+          id,
+          cart: [...cart],
+          customer: selectedCustomer,
+          total: totals.total,
+          createdAt: new Date().toISOString(),
+          taxEnabled,
+          taxRate,
+          discountMode,
+          invoiceDiscountPct,
+          invoiceDiscountYER,
+          notes,
+          referenceNo,
+        },
+      ])
+    )
+      return;
     clearAll(true);
     toast.success("تم تعليق الفاتورة");
   }
@@ -580,8 +588,26 @@ export function QuickSalePage() {
     }
     const held = heldCarts.find((h) => h.id === id);
     if (!held) return false;
-    setCart(held.cart);
-    setSelectedCustomer(held.customer);
+    if (postingRef.current) {
+      toast.error("علّق الفاتورة الحالية أو امسحها قبل الاسترجاع");
+      return false;
+    }
+    const customer = customers.find((c) => c.id === held.customer?.id) ?? null;
+    const catalog = new Map(products.map((p) => [p.id, p]));
+    if (
+      (held.customer && !customer) ||
+      held.cart.some(
+        (line) =>
+          !catalog.has(line.product.id) || !warehouses.some((w) => w.id === line.warehouseId),
+      )
+    ) {
+      toast.error("تعذّر استرجاع بيانات الصنف أو المستودع أو العميل. بقيت الفاتورة معلقة.");
+      return false;
+    }
+    if (!setHeldCarts(heldCarts.filter((h) => h.id !== held.id))) return false;
+    setCart(held.cart.map((line) => ({ ...line, product: catalog.get(line.product.id)! })));
+    setSelectedWarehouse(held.cart[0]!.warehouseId);
+    setSelectedCustomer(customer);
     setTaxEnabled(held.taxEnabled);
     setTaxRate(held.taxRate);
     setDiscountMode(held.discountMode);
@@ -589,13 +615,13 @@ export function QuickSalePage() {
     setInvoiceDiscountYER(held.invoiceDiscountYER);
     setNotes(held.notes);
     setReferenceNo(held.referenceNo);
-    setHeldCarts((prev) => prev.filter((h) => h.id !== id));
+
     toast.success("تم استرجاع الفاتورة المعلقة");
     return true;
   }
 
   function deleteHeld(id: string) {
-    setHeldCarts((prev) => prev.filter((h) => h.id !== id));
+    setHeldCarts(heldCarts.filter((h) => h.id !== id));
   }
 
   function addCalculatorValue(val: string) {
@@ -711,7 +737,7 @@ export function QuickSalePage() {
                 className="max-h-[40vh] overflow-auto border rounded-lg divide-y lg:max-h-[65vh]"
                 aria-label="نتائج بحث الأصناف"
               >
-                {matchingProducts.slice(0, 50).map((p) => (
+                {orderedProducts.slice(0, 50).map((p) => (
                   <Button
                     key={p.id}
                     variant="ghost"
@@ -1238,7 +1264,7 @@ export function QuickSalePage() {
               autoFocus
             />
             <div className="max-h-96 overflow-y-auto grid gap-2 sm:grid-cols-2">
-              {matchingProducts.slice(0, 50).map((p) => (
+              {orderedProducts.slice(0, 50).map((p) => (
                 <Button
                   key={p.id}
                   variant="outline"
@@ -1333,7 +1359,8 @@ export function QuickSalePage() {
                   <div>
                     <div className="font-medium">#{h.id.slice(0, 8)}</div>
                     <div className="text-sm text-muted-foreground">
-                      {h.customer?.name || "نقدي"} • {formatNumber(h.total)} ر.ي
+                      {customers.find((c) => c.id === h.customer?.id)?.name || "نقدي"} •{" "}
+                      {formatNumber(h.total)} ر.ي
                     </div>
                     <div className="text-xs text-muted-foreground">
                       {new Date(h.createdAt).toLocaleString("ar-SA")}

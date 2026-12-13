@@ -3,6 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import {
   getAllowedRpcNames,
   getRpcQueue,
+  pauseStockConflict,
   recordRpcFailure,
   removeRpc,
   setRpcConflict,
@@ -128,6 +129,8 @@ async function runQueuedRpc(options?: { forceIds?: string[] }): Promise<SyncResu
     await recordRpcFailure(id);
   };
   for (const item of queue) {
+    if (options?.forceIds?.length && !force.has(item.id)) continue;
+    if (item.stockConflict && !force.has(item.id)) continue;
     if (item.status === "manual") continue;
     if (item.after && pending.has(item.after)) continue;
     if (!allowedRpcNames.has(item.name)) {
@@ -196,6 +199,15 @@ async function runQueuedRpc(options?: { forceIds?: string[] }): Promise<SyncResu
       };
       const { error } = await client.rpc(item.name, item.args);
       if (error) {
+        if (
+          (item.name === "post_sale_offline" || item.name === "post_sale_with_payments") &&
+          /الرصيد غير كاف|المخزون غير كاف|insufficient stock/i.test(error.message)
+        ) {
+          await pauseStockConflict(item.id);
+          errors.push("الرصيد غير كافٍ؛ راجع مخزون الفاتورة ثم أعد المزامنة");
+          failedIds.push(item.id);
+          continue;
+        }
         await fail(item.id, `${item.name}: ${error.message}`);
         continue;
       }

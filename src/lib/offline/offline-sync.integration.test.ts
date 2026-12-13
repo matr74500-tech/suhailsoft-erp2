@@ -23,6 +23,7 @@ const allowedRpcNames = new Set([
 let sessionUserId: string | null = null;
 let serverProduct: Record<string, unknown> | null = null;
 let rejectSaleDraft = false;
+let shortage = false;
 
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
@@ -56,6 +57,8 @@ vi.mock("@/integrations/supabase/client", () => ({
         return { data: serverProduct ? [serverProduct] : [], error: null };
       }
       rpcCalls.push({ name, args });
+      if (shortage && name === "post_sale_offline")
+        return { error: { message: "الرصيد غير كافٍ للصنف" } };
       if (name === "save_sale_draft_offline" && rejectSaleDraft) {
         return { error: { message: "Stock changed" } };
       }
@@ -109,6 +112,7 @@ beforeEach(() => {
   serverProduct = null;
   sessionUserId = "user-1";
   rejectSaleDraft = false;
+  shortage = false;
   vi.unstubAllGlobals();
 });
 
@@ -123,6 +127,20 @@ describe("offline sync integration", () => {
     lines: [{ productId: "product", quantity: 2, unitPriceYer: 100 }],
   };
 
+  it("pauses a rejected sale until explicit retry without resending the saved draft", async () => {
+    await queueNewSale(sale, 1);
+    shortage = true;
+    await syncQueuedRpc();
+    const [item] = await getRpcQueue();
+    expect(item?.stockConflict).toBe(true);
+    shortage = false;
+    await syncQueuedRpc();
+    expect(rpcCalls).toHaveLength(2);
+    await syncQueuedRpc({ forceIds: [item!.id] });
+    expect(rpcCalls).toHaveLength(3);
+    expect(rpcCalls[1]).toEqual(rpcCalls[2]);
+    expect(await getRpcQueue()).toHaveLength(0);
+  });
   it("queues both sale steps together, and posts only after the queued draft succeeds", async () => {
     await queueNewSale(sale, 1);
     const [draft, post] = await getRpcQueue();

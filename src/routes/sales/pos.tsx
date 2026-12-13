@@ -1,3 +1,7 @@
+import { catalogMatcher } from "@/lib/catalog-search";
+import { useHeldCarts } from "@/hooks/use-held-carts";
+import { availableProductsFirst } from "@/lib/sales-product-order";
+
 import { useSalesCustomers, type SalesCustomer as Customer } from "@/hooks/use-sales-customers";
 import { postSaleDocument, queueNewSale, saveSaleDraft } from "@/lib/sales-documents";
 import { shareTextOrFile } from "@/lib/share";
@@ -124,15 +128,6 @@ type SplitPayment = { id: string; method: string; amount: number };
 
 type SalesInvoice = Tables<"sales_invoices">;
 
-const CATEGORIES = [
-  { id: "all", name: "الكل", icon: Grid },
-  { id: "bakery", name: "مخبوزات", icon: Package },
-  { id: "dairy", name: "ألبان", icon: Smartphone },
-  { id: "meat", name: "لحوم", icon: Tag },
-  { id: "veg", name: "خضروات", icon: Package },
-  { id: "other", name: "أخرى", icon: Package },
-];
-
 const PAYMENT_METHODS = [
   { id: "cash", name: "نقدي", icon: Wallet, color: "bg-success", text: "text-success" },
   { id: "card", name: "بطاقة", icon: CreditCard, color: "bg-primary", text: "text-primary" },
@@ -152,6 +147,14 @@ const PAYMENT_METHODS = [
   },
 ] as const;
 
+function escapeReceiptText(value: string): string {
+  return value.replace(
+    /[&<>"']/g,
+    (character) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]!,
+  );
+}
+
 function POSPage() {
   const { canPage, canAction, session } = useAuth();
   const user = session?.user;
@@ -159,6 +162,7 @@ function POSPage() {
   const [productPage, setProductPage] = useState(1);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [selectedCategory, setSelectedCategory] = useState("all");
+  const [warehouseChoice, setWarehouseChoice] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const customerLookup = useSalesCustomers();
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
@@ -176,9 +180,13 @@ function POSPage() {
   const [showPayment, setShowPayment] = useState(false);
   const [isPosting, setIsPosting] = useState(false);
   const [offlineMode, setOfflineMode] = useState(false);
-  const [heldCarts, setHeldCarts] = useState<
-    { id: string; cart: CartItem[]; customer: Customer | null; createdAt: string }[]
-  >([]);
+  const [heldCarts, setHeldCarts] = useHeldCarts<{
+    id: string;
+    cart: CartItem[];
+    customer: Customer | null;
+    createdAt: string;
+    taxRate: number;
+  }>(session?.user.id, "pos");
   const [showHoldDialog, setShowHoldDialog] = useState(false);
   const [showCustomerDialog, setShowCustomerDialog] = useState(false);
   const [showCalculator, setShowCalculator] = useState(false);
@@ -190,8 +198,18 @@ function POSPage() {
   const receivedInputRef = useRef<HTMLInputElement>(null);
   const postingRef = useRef(false);
 
-  const { products, loading: isLoading, qty, warehouses, exchangeRates } = useInventory();
-  const selectedWarehouse = warehouses[0]?.id ?? "";
+  const {
+    products,
+    categories,
+    settings,
+    loading: isLoading,
+    qty,
+    warehouses,
+    exchangeRates,
+  } = useInventory();
+  const selectedWarehouse = warehouses.some((warehouse) => warehouse.id === warehouseChoice)
+    ? warehouseChoice
+    : (warehouses[0]?.id ?? "");
   useEffect(() => {
     const update = () => setOfflineMode(!navigator.onLine);
     update();
@@ -204,24 +222,15 @@ function POSPage() {
   }, []);
 
   const filteredProducts = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return products.filter((p) => {
-      const category =
-        p.attributes && typeof p.attributes === "object" && !Array.isArray(p.attributes)
-          ? p.attributes["category"]
-          : undefined;
-      return (
-        (selectedCategory === "all" ||
-          p.category_id === selectedCategory ||
-          category === selectedCategory) &&
-        (!q ||
-          p.name?.toLowerCase().includes(q) ||
-          p.code?.toLowerCase().includes(q) ||
-          p.barcode?.includes(q) ||
-          p.custom_barcode?.includes(q))
-      );
-    });
-  }, [products, selectedCategory, searchQuery]);
+    const match = catalogMatcher(products, searchQuery);
+    const matches = products.filter(
+      (p) => (selectedCategory === "all" || p.category_id === selectedCategory) && match(p),
+    );
+    return availableProductsFirst(
+      matches,
+      (product) => Boolean(selectedWarehouse) && qty(product.id, selectedWarehouse) > 0,
+    );
+  }, [products, selectedCategory, searchQuery, qty, selectedWarehouse]);
   const pageSize = 48;
   const pageCount = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
   const page = Math.min(productPage, pageCount);
@@ -270,6 +279,10 @@ function POSPage() {
 
   function addToCart(product: Product, quantity = 1, priceOverride?: number) {
     const warehouseId = selectedWarehouse;
+    if (!warehouseId) {
+      toast.error("اختر مستودعاً أولاً");
+      return;
+    }
     const stock = qty(product.id, warehouseId);
     if (stock < quantity) {
       toast.error(`مخزون غير كافٍ لـ ${product.name} (متاح: ${stock})`);
@@ -343,6 +356,7 @@ function POSPage() {
   }
 
   function holdCart() {
+    if (postingRef.current) return;
     if (cart.length === 0) {
       toast.error("السلة فارغة");
       return;
@@ -353,7 +367,10 @@ function POSPage() {
       customer: selectedCustomer,
       createdAt: new Date().toISOString(),
     };
-    setHeldCarts((prev) => [held, ...prev].slice(0, 10));
+    if (!setHeldCarts([{ ...held, taxRate }, ...heldCarts])) return;
+    setSplitMode(false);
+    setSplitPayments([]);
+    setPaymentMethod("cash");
     setCart([]);
     setSelectedCustomer(null);
     setReceivedAmount(0);
@@ -362,10 +379,30 @@ function POSPage() {
   }
 
   function recallCart(held: (typeof heldCarts)[0]) {
-    setCart(held.cart);
-    setSelectedCustomer(held.customer);
-    setHeldCarts((prev) => prev.filter((h) => h.id !== held.id));
+    if (cart.length || postingRef.current) {
+      toast.error("علّق الفاتورة الحالية أو امسحها قبل الاسترجاع");
+      return false;
+    }
+    const customer = customerLookup.customers.find((c) => c.id === held.customer?.id) ?? null;
+    const catalog = new Map(products.map((p) => [p.id, p]));
+    if (
+      (held.customer && !customer) ||
+      held.cart.some(
+        (line) =>
+          !catalog.has(line.product.id) || !warehouses.some((w) => w.id === line.warehouseId),
+      )
+    ) {
+      toast.error("تعذّر استرجاع بيانات الصنف أو المستودع أو العميل. بقيت الفاتورة معلقة.");
+      return false;
+    }
+    if (!setHeldCarts(heldCarts.filter((h) => h.id !== held.id))) return false;
+    setCart(held.cart.map((line) => ({ ...line, product: catalog.get(line.product.id)! })));
+    setTaxRate(held.taxRate);
+    setWarehouseChoice(held.cart[0]?.warehouseId ?? "");
+    setSelectedCustomer(customer);
+
     toast.success("تم استرجاع الفاتورة المعلقة");
+    return true;
   }
 
   async function shareLastInvoice() {
@@ -494,24 +531,24 @@ function POSPage() {
         hr{border:none;border-top:1px dashed #000;margin:8px 0}
         @media print{body{width:280px}.no-print{display:none}}
       </style></head><body>
-        <div class="center bold">متجر المثال</div>
-        <div class="center">فاتورة مبيعات #${number}</div>
+        <div class="center bold">${escapeReceiptText(settings?.business_name || settings?.shop_name || "فاتورة مبيعات")}</div>
+        <div class="center">فاتورة مبيعات #${escapeReceiptText(number)}</div>
         <div class="center">${new Date().toLocaleString("ar-SA")}</div>
         <hr>
-        ${cart.map((i) => `<div class="line">${i.product.name} x${i.qty}<span>${(i.price * i.qty).toFixed(2)}</span></div>`).join("")}
+        ${cart.map((i) => `<div class="line">${escapeReceiptText(i.product.name)} x${i.qty}<span>${(i.price * i.qty).toFixed(2)}</span></div>`).join("")}
         <hr>
         <div class="line">المجموع<span>${totals.subtotal.toFixed(2)}</span></div>
         <div class="line">الخصم<span>-${totals.discount.toFixed(2)}</span></div>
         <div class="line">ضريبة ({taxRate}%)<span>${totals.tax.toFixed(2)}</span></div>
         <div class="line bold">الإجمالي<span>${totals.total.toFixed(2)}</span></div>
-        <div class="line">${paymentMethod === "cash" ? "نقدي" : paymentMethod}<span>${paymentMethod === "credit" ? "0.00" : totals.total.toFixed(2)}</span></div>
+        <div class="line">${escapeReceiptText(paymentMethod === "cash" ? "نقدي" : paymentMethod)}<span>${paymentMethod === "credit" ? "0.00" : totals.total.toFixed(2)}</span></div>
         ${
           splitMode
             ? `<div class="line bold">الدفع المتعدد</div>${splitPayments
                 .filter((p) => Number(p.amount) > 0)
                 .map(
                   (p) =>
-                    `<div class="line"><span>${p.method}</span><span>${(Number(p.amount) || 0).toFixed(2)}</span></div>`,
+                    `<div class="line"><span>${escapeReceiptText(p.method)}</span><span>${(Number(p.amount) || 0).toFixed(2)}</span></div>`,
                 )
                 .join("")}`
             : paymentMethod === "cash"
@@ -618,8 +655,7 @@ function POSPage() {
       >
         {/* Header */}
         <header className="flex flex-wrap items-center gap-3 p-3 bg-card border-b sticky top-0 z-10">
-          <h1 className="font-bold text-xl flex-1">نقطة البيع</h1>
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <div className="flex flex-1 flex-wrap items-center gap-2 text-sm text-muted-foreground">
             <span className="flex items-center gap-1">
               <User className="h-4 w-4" />
               {user?.email?.split("@")[0] || "كاشير"}
@@ -667,25 +703,51 @@ function POSPage() {
         </header>
 
         {/* Main Content */}
-        <main className="flex-1 flex flex-col lg:flex-row">
+        <main className="flex-1 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(22rem,30rem)]">
           {/* Left: Categories + Product Grid */}
-          <aside className="w-full lg:w-80 border-b lg:border-b-0 lg:border-l flex flex-col shrink-0">
-            {/* Categories */}
-            <div className="p-2 border-b">
-              <Label className="block text-xs font-medium mb-1">الأقسام</Label>
-              <div className="flex flex-col gap-1">
-                {CATEGORIES.map((cat) => (
+          <aside className="min-w-0 border-b lg:border-b-0 lg:border-l flex flex-col">
+            <div className="flex flex-wrap items-center gap-2 border-b p-3">
+              <Label htmlFor="pos-warehouse" className="text-sm">
+                المستودع
+              </Label>
+              <Select
+                value={selectedWarehouse}
+                onValueChange={(id) => {
+                  setWarehouseChoice(id);
+                  setProductPage(1);
+                }}
+                disabled={cart.length > 0}
+              >
+                <SelectTrigger id="pos-warehouse" className="w-52 max-w-full">
+                  <SelectValue placeholder="اختر المستودع" />
+                </SelectTrigger>
+                <SelectContent>
+                  {warehouses.map((warehouse) => (
+                    <SelectItem key={warehouse.id} value={warehouse.id}>
+                      {warehouse.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {cart.length > 0 && (
+                <span className="text-xs text-muted-foreground">أفرغ السلة لتغيير المستودع</span>
+              )}
+            </div>
+
+            <div className="p-3 border-b">
+              <Label className="block text-xs font-medium mb-2">الفئات</Label>
+              <div className="flex gap-2 overflow-x-auto pb-1">
+                {[{ id: "all", name: "كل الأصناف" }, ...categories].map((category) => (
                   <Button
-                    key={cat.id}
-                    variant={selectedCategory === cat.id ? "default" : "outline"}
-                    className="w-full justify-start gap-2 text-sm h-10"
+                    key={category.id}
+                    variant={selectedCategory === category.id ? "default" : "outline"}
+                    className="shrink-0"
                     onClick={() => {
-                      setSelectedCategory(cat.id);
+                      setSelectedCategory(category.id);
                       setProductPage(1);
                     }}
                   >
-                    <cat.icon className="h-4 w-4" />
-                    {cat.name}
+                    {category.name}
                   </Button>
                 ))}
               </div>
@@ -701,7 +763,6 @@ function POSPage() {
                   value={searchQuery}
                   onChange={(e) => {
                     setSearchQuery(e.target.value);
-                    setProductPage(1);
                     setProductPage(1);
                   }}
                   className="pl-8"
@@ -722,30 +783,33 @@ function POSPage() {
             </div>
 
             {/* Product Grid */}
-            <div className="flex-1 overflow-y-auto p-2" role="list">
+            <div className="min-h-36 max-h-[45vh] flex-1 overflow-y-auto p-2 lg:max-h-[60vh]">
               {filteredProducts.length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-full text-muted-foreground">
                   <Package className="h-12 w-12 mb-2 opacity-50" />
                   <p className="text-sm">لا توجد أصناف</p>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-2" role="list">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4" role="list">
                   {visibleProducts.map((product) => (
                     <Button
                       key={product.id}
                       variant="outline"
                       className={cn(
                         buttonSize[density],
-                        "flex flex-col items-center gap-1 text-start",
-                        !qty(product.id, selectedWarehouse) && "opacity-50",
+                        "h-auto flex flex-col items-center gap-1 py-3 text-start",
+                        (!selectedWarehouse || qty(product.id, selectedWarehouse) <= 0) &&
+                          "opacity-50",
                       )}
                       onClick={() => addToCart(product)}
                       onContextMenu={(e) => {
                         e.preventDefault(); /* could open detail */
                       }}
-                      disabled={qty(product.id, selectedWarehouse) <= 0}
+                      disabled={!selectedWarehouse || qty(product.id, selectedWarehouse) <= 0}
                     >
-                      <div className="font-medium truncate w-full">{product.name}</div>
+                      <div className="font-medium whitespace-normal [overflow-wrap:anywhere] w-full leading-snug">
+                        <bdi>{product.name}</bdi>
+                      </div>
                       <div className="text-xs text-muted-foreground">{product.code}</div>
                       <div className="text-xs font-bold text-primary">
                         {Number(product.price).toFixed(2)} ر.ي
@@ -758,7 +822,11 @@ function POSPage() {
                             : "text-destructive",
                         )}
                       >
-                        مخزن: {qty(product.id, selectedWarehouse) || 0}
+                        {!selectedWarehouse
+                          ? "اختر المستودع"
+                          : qty(product.id, selectedWarehouse) > 0
+                            ? `المتوفر: ${qty(product.id, selectedWarehouse)}`
+                            : "نافد"}
                       </div>
                     </Button>
                   ))}
@@ -920,8 +988,9 @@ function POSPage() {
                             {h.cart.reduce((s, i) => s + i.price * i.qty, 0).toFixed(2)} ر.ي
                           </div>
                           <div className="text-xs text-muted-foreground">
-                            {h.customer?.name || "نقدي"} •{" "}
-                            {new Date(h.createdAt).toLocaleTimeString("ar-SA")}
+                            {customerLookup.customers.find((c) => c.id === h.customer?.id)?.name ||
+                              "نقدي"}{" "}
+                            • {new Date(h.createdAt).toLocaleTimeString("ar-SA")}
                           </div>
                         </div>
                       </Button>
@@ -933,9 +1002,9 @@ function POSPage() {
 
             {/* Totals + Payment - Sticky Bottom */}
             <div className="border-t bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/80">
-              <div className="grid md:grid-cols-3 gap-3 p-3">
+              <div className="flex flex-col gap-3 p-3">
                 {/* Totals */}
-                <div className="md:col-span-2 space-y-2">
+                <div className="space-y-2">
                   <div className="flex justify-between text-sm">
                     <span>المجموع</span>
                     <span>{totals.subtotal.toFixed(2)}</span>
@@ -1006,22 +1075,24 @@ function POSPage() {
                   </div>
                 </div>
 
-                <Button
-                  variant="outline"
-                  className="w-full"
-                  onClick={holdCart}
-                  disabled={!cart.length || isPosting}
-                >
-                  تعليق الفاتورة
-                </Button>
-                <Button
-                  variant="outline"
-                  className="w-full"
-                  onClick={shareLastInvoice}
-                  disabled={!lastInvoice}
-                >
-                  مشاركة الفاتورة
-                </Button>
+                <div className="grid grid-cols-2 gap-2">
+                  <Button
+                    variant="outline"
+                    className="w-full"
+                    onClick={holdCart}
+                    disabled={!cart.length || isPosting}
+                  >
+                    تعليق الفاتورة
+                  </Button>
+                  <Button
+                    variant="outline"
+                    className="w-full"
+                    onClick={shareLastInvoice}
+                    disabled={!lastInvoice}
+                  >
+                    مشاركة الفاتورة
+                  </Button>
+                </div>
 
                 {/* Payment */}
                 <div className="space-y-3">

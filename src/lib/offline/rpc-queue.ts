@@ -44,6 +44,7 @@ export type QueuedRpc = {
   ownerId?: string;
   after?: string;
   conflict?: ConflictInfo;
+  stockConflict?: boolean;
   status?: "manual";
 };
 
@@ -320,4 +321,9 @@ export async function markRpcManual(id: string): Promise<void> {
   if (!item) return;
   const { conflict, ...rest } = item;
   await persistRpcItem({ ...rest, status: "manual" });
+}
+
+export async function pauseStockConflict(id: string) {
+  const item = (await getRpcQueue()).find((entry) => entry.id === id);
+  if (item) await persistRpcItem({ ...item, stockConflict: true });
 }
