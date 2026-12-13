@@ -171,8 +171,6 @@ function PurchasesPage() {
   async function post() {
     if (postingRef.current || !canAction("purchases.post")) return;
     if (!warehouse || warehouse === "undefined" || warehouse === "null" || !lines.length) return;
-<<<<<<< HEAD
-
     // Show price change suggestions
     const priceChanges = lines
       .filter((l) => l.cost && l.cost !== Number(l.product.cost))
@@ -190,9 +188,7 @@ function PurchasesPage() {
       toast.warning(`ملاحظات تغير الأسعار قبل الترحيل:\n${changesText}`);
     }
 
-=======
     postingRef.current = true;
->>>>>>> origin/main
     setBusy(true);
     const items = lines.map((l) => ({
       product_id: l.product.id,

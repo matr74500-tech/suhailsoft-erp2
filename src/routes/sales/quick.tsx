@@ -98,12 +98,9 @@ export const Route = createFileRoute("/sales/quick")({
   component: QuickSalePage,
 });
 
-<<<<<<< HEAD
 type ViewMode = "grid" | "list";
 
 type Customer = Tables<"customers">;
-=======
->>>>>>> origin/main
 type CartItem = {
   id: string;
   product: Product;
