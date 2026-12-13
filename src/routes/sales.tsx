@@ -129,9 +129,12 @@ function SalesPage() {
   const { setting: uiSetting } = useUiTheme();
   const { products, warehouses, qty, reload, currencies, exchangeRates, settings } = useInventory();
   const { view } = Route.useSearch();
+  const navigateSales = Route.useNavigate();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [drafts, setDrafts] = useState<SalesInvoice[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
+  const cartRef = useRef(cart);
+  cartRef.current = cart;
   const [q, setQ] = useState("");
   const [searchResults, setSearchResults] = useState<Product[]>([]);
   const [showSearchDropdown, setShowSearchDropdown] = useState(false);
@@ -382,7 +385,8 @@ function SalesPage() {
   }, [salesSettings, view, warehouses, customerId, currencies, paymentMethods]);
 
   useEffect(() => {
-    if (!salesDefault) return;
+    // A mode change may load different defaults; never replace an active invoice's values.
+    if (!salesDefault || cartRef.current.length > 0) return;
     if (salesDefault.default_tier) setDefaultTier(salesDefault.default_tier as PriceKey);
     if (
       salesDefault.default_currency_code &&
@@ -1173,8 +1177,29 @@ function SalesPage() {
   const storeInfo =
     "مكتبة ومحلات الإخوة - ذمار، جولة رداع، سوق عنس، أمام فندق الأهرام، ت: 777758043 - 771508085";
 
-  // Auto-save draft to localStorage on every change, restore on mount
+  // Restore before writing, so navigation or a refresh cannot erase the existing draft.
+  const [localDraftRestored, setLocalDraftRestored] = useState(false);
   useEffect(() => {
+    try {
+      const raw = localStorage.getItem("sales_draft_v1");
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (saved.cart?.length) setCart(saved.cart);
+        if (saved.customerId) setCustomerId(saved.customerId);
+        if (saved.warehouse) setWarehouse(saved.warehouse);
+        if (saved.currency) setCurrency(saved.currency);
+        if (saved.paymentMethod) setPaymentMethod(saved.paymentMethod);
+        if (saved.discount !== undefined) setDiscount(String(saved.discount));
+        if (saved.tax !== undefined) setTax(String(saved.tax));
+      }
+    } catch {
+      // Ignore unreadable local drafts.
+    }
+    setLocalDraftRestored(true);
+  }, []);
+
+  useEffect(() => {
+    if (!localDraftRestored) return;
     const key = "sales_draft_v1";
     const save = () => {
       try {
@@ -1210,32 +1235,15 @@ function SalesPage() {
     window.addEventListener("pagehide", handlePageHide);
     window.addEventListener("visibilitychange", handleVisibilityChange);
 
-    // Restore on mount
-    try {
-      const raw = localStorage.getItem(key);
-      if (raw) {
-        const saved = JSON.parse(raw);
-        if (saved.cart?.length) setCart(saved.cart);
-        if (saved.customerId) setCustomerId(saved.customerId);
-        if (saved.warehouse) setWarehouse(saved.warehouse);
-        if (saved.currency) setCurrency(saved.currency);
-        if (saved.paymentMethod) setPaymentMethod(saved.paymentMethod);
-        if (saved.discount !== undefined) setDiscount(String(saved.discount));
-        if (saved.tax !== undefined) setTax(String(saved.tax));
-      }
-    } catch {
-      // ignore restore errors
-    }
-
     return () => {
       window.removeEventListener("beforeunload", handleBeforeUnload);
       window.removeEventListener("pagehide", handlePageHide);
       window.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [cart, customerId, warehouse, currency, paymentMethod, discount, tax]);
+  }, [localDraftRestored, cart, customerId, warehouse, currency, paymentMethod, discount, tax]);
 
   return (
-    <AppShell title="وحدة المبيعات والفواتير (POS & NewInvoice)">
+    <AppShell title="وحدة المبيعات والمسودات">
       {drafts.length > 0 && (
         <section className="mb-4 rounded-xl bg-card p-4 shadow-card">
           <h2 className="mb-3 font-bold">المسودات المحفوظة</h2>
@@ -1255,10 +1263,19 @@ function SalesPage() {
           </div>
         </section>
       )}
-      <Tabs defaultValue={view} dir="rtl" className="space-y-4">
+      <Tabs
+        value={view}
+        onValueChange={(next) => {
+          if (next === "pos" || next === "invoice") {
+            void navigateSales({ search: { view: next }, replace: true });
+          }
+        }}
+        dir="rtl"
+        className="space-y-4"
+      >
         <TabsList className="grid w-full grid-cols-2 max-w-md">
-          <TabsTrigger value="pos">نقطة البيع السريع (FastPOS)</TabsTrigger>
-          <TabsTrigger value="invoice">فاتورة مبيعات تفصيلية (NewInvoice)</TabsTrigger>
+          <TabsTrigger value="pos">بيع سريع</TabsTrigger>
+          <TabsTrigger value="invoice">فاتورة مفصّلة</TabsTrigger>
         </TabsList>
 
         <TabsContent value="pos" className="space-y-4">
@@ -1636,9 +1653,7 @@ function SalesPage() {
           <div className="rounded-xl bg-card shadow-card p-6 space-y-4 max-w-4xl mx-auto">
             <div className="border-b pb-4 text-center">
               <h2 className="font-bold text-xl">{storeInfo}</h2>
-              <p className="text-xs text-muted-foreground mt-1">
-                فاتورة مبيعات تفصيلية (NewInvoice)
-              </p>
+              <p className="text-xs text-muted-foreground mt-1">فاتورة مفصّلة</p>
             </div>
 
             <div className="grid sm:grid-cols-3 gap-3">

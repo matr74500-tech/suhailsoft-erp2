@@ -119,60 +119,95 @@ const NAV: {
     group: "المشتريات",
   },
   {
-    to: "/sales",
-    label: "المبيعات",
-    icon: ShoppingCart,
-    roles: ["storekeeper", "cashier"],
-    group: "المبيعات",
-  },
-  {
     to: "/sales/pos",
-    label: "نقطة البيع (POS)",
+    label: "نقطة البيع",
     icon: ShoppingCart,
-    roles: ["storekeeper", "cashier"],
     group: "المبيعات",
+    subgroup: "البيع والفواتير",
   },
   {
     to: "/sales/quick",
     label: "بيع سريع",
     icon: Zap,
-    roles: ["storekeeper", "cashier"],
     group: "المبيعات",
+    subgroup: "البيع والفواتير",
   },
   {
     to: "/sales/invoice",
-    label: "فاتورة مفصلة",
+    label: "فاتورة مبيعات مفصّلة",
     icon: FileText,
-    roles: ["storekeeper", "cashier"],
     group: "المبيعات",
+    subgroup: "البيع والفواتير",
   },
   {
-    to: "/customers",
-    label: "العملاء",
-    icon: Users,
-    roles: ["storekeeper", "cashier"],
+    to: "/sales",
+    label: "وحدة المبيعات والمسودات",
+    icon: ClipboardList,
     group: "المبيعات",
+    subgroup: "البيع والفواتير",
   },
   {
-    to: "/account_statements",
-    label: "كشوفات الحسابات",
-    icon: BookOpen,
-    roles: ["storekeeper", "cashier"],
+    to: "/sales/quotations",
+    label: "عروض الأسعار",
+    icon: Tags,
     group: "المبيعات",
+    subgroup: "مستندات المبيعات",
+  },
+  {
+    to: "/sales/orders",
+    label: "طلبات البيع",
+    icon: ClipboardCheck,
+    group: "المبيعات",
+    subgroup: "مستندات المبيعات",
+  },
+  {
+    to: "/sales/delivery",
+    label: "أذونات التسليم",
+    icon: Truck,
+    group: "المبيعات",
+    subgroup: "مستندات المبيعات",
+  },
+  {
+    to: "/sales/returns",
+    label: "مرتجعات المبيعات",
+    icon: RotateCcw,
+    group: "المبيعات",
+    subgroup: "مستندات المبيعات",
   },
   {
     to: "/documents_review",
     label: "مراجعة الفواتير والسندات",
     icon: FileSearch,
-    roles: ["storekeeper", "cashier"],
     group: "المبيعات",
+    subgroup: "المتابعة والعملاء",
+  },
+  {
+    to: "/sales/reports",
+    label: "تقارير المبيعات",
+    icon: BarChart,
+    group: "المبيعات",
+    subgroup: "المتابعة والعملاء",
+  },
+  {
+    to: "/customers",
+    label: "العملاء",
+    icon: Users,
+    group: "المبيعات",
+    subgroup: "المتابعة والعملاء",
+  },
+  {
+    to: "/account_statements",
+    label: "كشوفات الحسابات",
+    icon: BookOpen,
+    group: "المبيعات",
+    subgroup: "المتابعة والعملاء",
   },
   {
     to: "/cash",
     label: "الصندوق والإقفال",
     icon: Wallet,
-    roles: ["storekeeper", "cashier"],
     group: "المبيعات",
+    subgroup: "المتابعة والعملاء",
   },
   { to: "/returns", label: "المرتجعات والمردودات", icon: RotateCcw, group: "الأدوات" },
   {
@@ -605,7 +640,7 @@ export function AppShellFn(props: AppShellProps) {
                       <Link
                         key={n.to}
                         to={n.to}
-                        activeOptions={{ exact: n.to === "/" }}
+                        activeOptions={{ exact: true }}
                         className={cn(
                           "flex items-center gap-3 rounded-lg px-3 py-3 text-sm font-semibold whitespace-normal transition-colors",
                           sidebarCollapsed && "justify-center px-2",
@@ -613,6 +648,7 @@ export function AppShellFn(props: AppShellProps) {
                             ? "bg-blue-50 text-blue-700 shadow-control"
                             : "hover:bg-slate-100 text-slate-700",
                         )}
+                        aria-current={location.pathname === n.to ? "page" : undefined}
                         title={sidebarCollapsed ? n.label : undefined}
                       >
                         <n.icon className="size-5 shrink-0" />
