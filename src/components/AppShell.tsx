@@ -6,60 +6,27 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { CommandPalette } from "@/components/CommandPalette";
 import {
-  LayoutDashboard,
-  Boxes,
-  ClipboardCheck,
-  ArrowLeftRight,
-  Truck,
-  Users,
   LogOut,
   Loader2,
   ShieldAlert,
-  ShoppingCart,
-  BadgeDollarSign,
-  Tags,
-  FileText,
-  Bell,
-  Settings,
-  Building2,
-  FileSearch,
   Search,
-  DatabaseBackup,
-  Trash2,
-  Wallet,
   Menu,
   X,
-  RotateCcw,
-  Activity,
-  CreditCard,
-  Barcode,
-  Palette,
-  Tag,
-  BarChart,
-  Move,
-  Share2,
-  Clock,
-  ChevronRight,
-  User,
-  BookOpen,
-  ChevronLeft,
   Grid,
   List,
   Maximize,
   Minimize,
   HelpCircle,
   Keyboard,
-  Zap,
-  TrendingUp,
-  Calendar,
-  Calculator,
-  Target,
-  Warehouse,
-  Lock,
-  Flag,
-  ClipboardList,
-  Package,
+  ChevronDown,
 } from "lucide-react";
+import { APP_NAV as NAV, ADMIN_ONLY } from "@/components/app-navigation";
+import {
+  SECTIONS,
+  sectionForPath,
+  accountingSubgroup,
+  accountingSubgroupOrder,
+} from "@/lib/app-sections";
 import { cn } from "@/lib/utils";
 import { GlobalSearch } from "@/components/GlobalSearch";
 import { LowStockWatcher } from "@/components/LowStockWatcher";
@@ -76,431 +43,6 @@ interface AppShellProps {
   children: ReactNode;
 }
 
-const NAV: {
-  to: string;
-  label: string;
-  icon: typeof Boxes;
-  roles?: Role[];
-  group?: string;
-  subgroup?: string;
-}[] = [
-  { to: "/", label: "الرئيسية", icon: LayoutDashboard, group: "الرئيسية" },
-  { to: "/inventory", label: "الأصناف والمخزون", icon: Boxes, group: "المخزون" },
-  {
-    to: "/stocktake",
-    label: "الجرد والإدخال",
-    icon: ClipboardCheck,
-    roles: ["storekeeper"],
-    group: "المخزون",
-  },
-  {
-    to: "/transfers",
-    label: "التحويلات",
-    icon: ArrowLeftRight,
-    roles: ["storekeeper"],
-    group: "المخزون",
-  },
-  { to: "/reorders", label: "التوريد", icon: Truck, roles: ["storekeeper"], group: "المخزون" },
-  { to: "/labels", label: "ملصقات الباركود", icon: Tags, group: "المخزون" },
-  { to: "/catalog", label: "كتالوج PDF", icon: FileText, group: "المخزون" },
-  {
-    to: "/purchases",
-    label: "فاتورة مشتريات",
-    icon: ShoppingCart,
-    roles: ["storekeeper"],
-    group: "المشتريات",
-  },
-  { to: "/suppliers", label: "الموردون", icon: Truck, roles: ["storekeeper"], group: "المشتريات" },
-  {
-    to: "/purchase_orders",
-    label: "أوامر الشراء",
-    icon: ShoppingCart,
-    roles: ["storekeeper"],
-    group: "المشتريات",
-  },
-  {
-    to: "/sales/pos",
-    label: "نقطة البيع",
-    icon: ShoppingCart,
-    group: "المبيعات",
-    subgroup: "البيع والفواتير",
-  },
-  {
-    to: "/sales/quick",
-    label: "بيع سريع",
-    icon: Zap,
-    group: "المبيعات",
-    subgroup: "البيع والفواتير",
-  },
-  {
-    to: "/sales/invoice",
-    label: "فاتورة مبيعات مفصّلة",
-    icon: FileText,
-    group: "المبيعات",
-    subgroup: "البيع والفواتير",
-  },
-  {
-    to: "/sales",
-    label: "وحدة المبيعات والمسودات",
-    icon: ClipboardList,
-    group: "المبيعات",
-    subgroup: "البيع والفواتير",
-  },
-  {
-    to: "/sales/quotations",
-    label: "عروض الأسعار",
-    icon: Tags,
-    group: "المبيعات",
-    subgroup: "مستندات المبيعات",
-  },
-  {
-    to: "/sales/orders",
-    label: "طلبات البيع",
-    icon: ClipboardCheck,
-    group: "المبيعات",
-    subgroup: "مستندات المبيعات",
-  },
-  {
-    to: "/sales/delivery",
-    label: "أذونات التسليم",
-    icon: Truck,
-    group: "المبيعات",
-    subgroup: "مستندات المبيعات",
-  },
-  {
-    to: "/sales/returns",
-    label: "مرتجعات المبيعات",
-    icon: RotateCcw,
-    group: "المبيعات",
-    subgroup: "مستندات المبيعات",
-  },
-  {
-    to: "/documents_review",
-    label: "مراجعة الفواتير والسندات",
-    icon: FileSearch,
-    group: "المبيعات",
-    subgroup: "المتابعة والعملاء",
-  },
-  {
-    to: "/sales/reports",
-    label: "تقارير المبيعات",
-    icon: BarChart,
-    group: "المبيعات",
-    subgroup: "المتابعة والعملاء",
-  },
-  {
-    to: "/customers",
-    label: "العملاء",
-    icon: Users,
-    group: "المبيعات",
-    subgroup: "المتابعة والعملاء",
-  },
-  {
-    to: "/account_statements",
-    label: "كشوفات الحسابات",
-    icon: BookOpen,
-    group: "المبيعات",
-    subgroup: "المتابعة والعملاء",
-  },
-  {
-    to: "/cash",
-    label: "الصندوق والإقفال",
-    icon: Wallet,
-    group: "المبيعات",
-    subgroup: "المتابعة والعملاء",
-  },
-  { to: "/returns", label: "المرتجعات والمردودات", icon: RotateCcw, group: "الأدوات" },
-  {
-    to: "/expenses",
-    label: "المصروفات العامة",
-    icon: CreditCard,
-    roles: ["storekeeper"],
-    group: "الأدوات",
-  },
-  { to: "/reports", label: "التقارير", icon: FileText, roles: ["storekeeper"], group: "التقارير" },
-  { to: "/alerts", label: "تنبيهات المخزون", icon: Bell, group: "التقارير" },
-
-  {
-    to: "/wallets",
-    label: "المحافظ الإلكترونية",
-    icon: Wallet,
-    roles: ["admin"],
-    group: "المحاسبة",
-  },
-  {
-    to: "/accounting/dashboard",
-    label: "لوحة تحكم المحاسبة",
-    icon: LayoutDashboard,
-    group: "المحاسبة",
-    subgroup: "التقارير المالية",
-  },
-  {
-    to: "/accounting/trial-balance",
-    label: "ميزان المراجعة",
-    icon: BookOpen,
-    group: "المحاسبة",
-    subgroup: "التقارير المالية",
-  },
-  {
-    to: "/accounting/general-ledger",
-    label: "دفتر الأستاذ",
-    icon: BookOpen,
-    group: "المحاسبة",
-    subgroup: "التقارير المالية",
-  },
-  {
-    to: "/accounting/balance-sheet",
-    label: "قائمة المركز المالي",
-    icon: FileText,
-    group: "المحاسبة",
-    subgroup: "التقارير المالية",
-  },
-  {
-    to: "/accounting/income-statement",
-    label: "قائمة الدخل",
-    icon: TrendingUp,
-    group: "المحاسبة",
-    subgroup: "التقارير المالية",
-  },
-  {
-    to: "/accounting/cash-flow",
-    label: "التدفقات النقدية",
-    icon: ArrowLeftRight,
-    group: "المحاسبة",
-    subgroup: "التقارير المالية",
-  },
-  {
-    to: "/accounting/aging",
-    label: "أعمار الديون",
-    icon: Calendar,
-    group: "المحاسبة",
-    subgroup: "الذمم",
-  },
-  {
-    to: "/accounting/customer-statement",
-    label: "كشف حساب عميل",
-    icon: Users,
-    group: "المحاسبة",
-    subgroup: "الذمم",
-  },
-  {
-    to: "/accounting/vat-return",
-    label: "إقرار ضريبة القيمة المضافة",
-    icon: Calculator,
-    group: "المحاسبة",
-    subgroup: "الضرائب",
-  },
-  {
-    to: "/accounting/tax-codes",
-    label: "أكواد الضرائب",
-    icon: Tag,
-    group: "المحاسبة",
-    subgroup: "الضرائب",
-  },
-  {
-    to: "/accounting/vat-report",
-    label: "تقرير ضريبة القيمة المضافة",
-    icon: BarChart,
-    group: "المحاسبة",
-    subgroup: "الضرائب",
-  },
-  {
-    to: "/accounting/accounts",
-    label: "دليل الحسابات",
-    icon: BookOpen,
-    group: "المحاسبة",
-    subgroup: "الإعدادات",
-  },
-  {
-    to: "/accounting/journal-entry",
-    label: "قيد يومية يدوي",
-    icon: FileText,
-    group: "المحاسبة",
-    subgroup: "الإعدادات",
-  },
-  {
-    to: "/accounting/recurring-journals",
-    label: "القيود المتكررة",
-    icon: RotateCcw,
-    group: "المحاسبة",
-    subgroup: "الإعدادات",
-  },
-  {
-    to: "/accounting/exchange-rates",
-    label: "أسعار الصرف",
-    icon: ArrowLeftRight,
-    group: "المحاسبة",
-    subgroup: "الإعدادات",
-  },
-  {
-    to: "/accounting/budgets",
-    label: "الموازنات",
-    icon: Target,
-    group: "المحاسبة",
-    subgroup: "الإعدادات",
-  },
-  {
-    to: "/accounting/budget-vs-actual",
-    label: "الموازنة مقابل الفعلي",
-    icon: BarChart,
-    group: "المحاسبة",
-    subgroup: "الإعدادات",
-  },
-  {
-    to: "/accounting/cost-centers",
-    label: "مراكز التكلفة",
-    icon: Building2,
-    group: "المحاسبة",
-    subgroup: "الإعدادات",
-  },
-  {
-    to: "/accounting/projects",
-    label: "المشاريع",
-    icon: Flag,
-    group: "المحاسبة",
-    subgroup: "الإعدادات",
-  },
-  {
-    to: "/accounting/bank-reconciliation",
-    label: "مطابقة البنك",
-    icon: Wallet,
-    group: "المحاسبة",
-    subgroup: "الأصول والبنك",
-  },
-  {
-    to: "/accounting/fixed-assets",
-    label: "الأصول الثابتة",
-    icon: Package,
-    group: "المحاسبة",
-    subgroup: "الأصول والبنك",
-  },
-  {
-    to: "/accounting/audit-log",
-    label: "سجل التدقيق",
-    icon: ClipboardList,
-    group: "المحاسبة",
-    subgroup: "الإعدادات",
-  },
-  {
-    to: "/accounting/period-locks",
-    label: "قفل الفترات",
-    icon: Lock,
-    group: "المحاسبة",
-    subgroup: "الإعدادات",
-  },
-  {
-    to: "/accounting/fx-revaluation",
-    label: "إعادة تقييم العملات",
-    icon: RotateCcw,
-    group: "المحاسبة",
-    subgroup: "الإعدادات",
-  },
-
-  {
-    to: "/sales_reps",
-    label: "المناديب والعمولات",
-    icon: Users,
-    roles: ["storekeeper"],
-    group: "الإعدادات",
-  },
-  {
-    to: "/activity_log",
-    label: "سجل تحركات النظام",
-    icon: Activity,
-    roles: ["storekeeper"],
-    group: "الإعدادات",
-  },
-  {
-    to: "/scanner_settings",
-    label: "إعدادات ماسح الباركود",
-    icon: Barcode,
-    roles: ["storekeeper"],
-    group: "الإعدادات",
-  },
-  {
-    to: "/barcode_labels",
-    label: "إعدادات ملصقات الباركود",
-    icon: Tags,
-    roles: ["storekeeper"],
-    group: "الإعدادات",
-  },
-  {
-    to: "/ui_theme",
-    label: "التخصيص والشكل",
-    icon: Palette,
-    roles: ["storekeeper"],
-    group: "الإعدادات",
-  },
-  {
-    to: "/home_shortcuts",
-    label: "اختصارات الصفحة الرئيسية",
-    icon: Move,
-    roles: ["storekeeper"],
-    group: "الإعدادات",
-  },
-  {
-    to: "/share_settings",
-    label: "إعدادات المشاركة",
-    icon: Share2,
-    roles: ["storekeeper"],
-    group: "الإعدادات",
-  },
-  {
-    to: "/settings_establishment",
-    label: "بيانات المنشأة والتسويق",
-    icon: Building2,
-    roles: ["storekeeper"],
-    group: "الإعدادات",
-  },
-  {
-    to: "/system_timezone",
-    label: "التوقيت الزمني",
-    icon: Clock,
-    roles: ["storekeeper"],
-    group: "الإعدادات",
-  },
-  {
-    to: "/settings_sales",
-    label: "إعدادات البيع الافتراضية",
-    icon: Settings,
-    roles: ["storekeeper"],
-    group: "الإعدادات",
-  },
-  {
-    to: "/settings",
-    label: "الإعدادات العامة",
-    icon: Settings,
-    roles: ["storekeeper"],
-    group: "الإعدادات",
-  },
-
-  {
-    to: "/admin/inventory",
-    label: "إدارة بيانات المخزون",
-    icon: Warehouse,
-    roles: ["admin"],
-    group: "إدارة النظام",
-  },
-
-  { to: "/profile", label: "ملفي الشخصي", icon: User },
-  {
-    to: "/backup",
-    label: "النسخ الاحتياطي",
-    icon: DatabaseBackup,
-    roles: ["admin"],
-    group: "إدارة النظام",
-  },
-  { to: "/users", label: "المستخدمون", icon: Users, roles: ["admin"], group: "إدارة النظام" },
-  {
-    to: "/cleanup",
-    label: "حذف وتنظيف البيانات",
-    icon: Trash2,
-    roles: ["admin"],
-    group: "إدارة النظام",
-  },
-];
-const ADMIN_ONLY = ["/users", "/backup", "/cleanup"];
-
 export function AppShellFn(props: AppShellProps) {
   const { title, requiredRoles, children } = props;
   const { session, loading, username, roles: myRoles, canPage, can, signOut } = useAuth();
@@ -511,7 +53,9 @@ export function AppShellFn(props: AppShellProps) {
   const [wipeLocal, setWipeLocal] = useState(true);
   const [navOpen, setNavOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [expandedGroups, setExpandedGroups] = useState<string[]>(() => [
+    sectionForPath(location.pathname),
+  ]);
 
   useEffect(() => {
     if (!loading && !session) navigate({ to: "/login" });
@@ -526,6 +70,7 @@ export function AppShellFn(props: AppShellProps) {
     if (prevPath.current !== location.pathname) {
       prevPath.current = location.pathname;
       setNavOpen(false);
+      setExpandedGroups((current) => [...new Set([...current, sectionForPath(location.pathname)])]);
     }
   }, [location.pathname]);
 
@@ -550,31 +95,19 @@ export function AppShellFn(props: AppShellProps) {
     canPage(pageForPath(location.pathname)) &&
     (!ADMIN_ONLY.includes(location.pathname) || can("admin"));
 
-  // Group nav items by group, then by subgroup
-  const groups = NAV.reduce<Record<string, Record<string, typeof NAV>>>((acc, n) => {
-    if (!canPage(pageForPath(n.to))) return acc;
-    if (ADMIN_ONLY.includes(n.to) && !can("admin")) return acc;
-    const g = n.group || "الأدوات";
-    const sg = n.subgroup || "عام";
-    if (!acc[g]) acc[g] = {};
-    if (!acc[g][sg]) acc[g][sg] = [];
-    acc[g][sg].push(n);
-    return acc;
-  }, {});
-  const groupOrder = [
-    "الرئيسية",
-    "المخزون",
-    "المشتريات",
-    "المبيعات",
-    "التقارير",
-    "الأدوات",
-    "المحاسبة",
-    "الإعدادات",
-    "إدارة النظام",
-  ];
-  const sortedGroups = groupOrder.filter((g) => groups[g]);
-
-  const toggleSidebar = () => setSidebarCollapsed((c) => !c);
+  const groups = SECTIONS.map((section) => ({
+    ...section,
+    items: NAV.filter(
+      (item) =>
+        sectionForPath(item.to) === section.id &&
+        canPage(pageForPath(item.to)) &&
+        (!ADMIN_ONLY.includes(item.to) || can("admin")),
+    ).sort((a, b) =>
+      section.id === "accounting"
+        ? accountingSubgroupOrder(a.to) - accountingSubgroupOrder(b.to)
+        : 0,
+    ),
+  })).filter((section) => section.items.length > 0);
 
   return (
     <div dir="rtl" className="min-h-screen bg-background print:block">
@@ -589,7 +122,7 @@ export function AppShellFn(props: AppShellProps) {
       <aside
         className={`no-print fixed inset-y-0 right-0 z-50 flex flex-col bg-white text-slate-900 shadow-2xl transition-all duration-300 ease-out print:hidden ${
           navOpen ? "translate-x-0" : "translate-x-full"
-        } ${sidebarCollapsed ? "w-20" : "w-80 max-w-[calc(100vw-2rem)]"}`}
+        } w-80 max-w-[calc(100vw-2rem)]`}
         aria-hidden={!navOpen}
         inert={!navOpen}
       >
@@ -602,18 +135,6 @@ export function AppShellFn(props: AppShellProps) {
               </div>
               <div className="text-xs text-slate-500 font-medium">نقاط البيع وإدارة المخزون</div>
             </div>
-            {!sidebarCollapsed && (
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={toggleSidebar}
-                className="rounded-lg p-2 hover:bg-accent"
-                aria-label="طي القائمة"
-                title="طي القائمة"
-              >
-                <ChevronLeft className="size-5" />
-              </Button>
-            )}
             <Button
               variant="ghost"
               size="icon"
@@ -628,48 +149,83 @@ export function AppShellFn(props: AppShellProps) {
             aria-label="صفحات التطبيق"
             className="app-navigation flex-1 overflow-y-auto p-3 flex flex-col gap-1"
           >
-            {sortedGroups.map((g) => (
-              <div key={g} className="mb-2">
-                <h3 className="text-xs font-semibold  text-slate-500 px-3 mb-2">{g}</h3>
-                {Object.entries(groups[g] ?? {}).map(([sg, items]) => (
-                  <div key={sg} className="mb-1">
-                    {sg !== "عام" && (
-                      <h4 className="text-xs font-medium text-slate-400 px-3 mb-1">{sg}</h4>
-                    )}
-                    {items.map((n) => (
-                      <Link
-                        key={n.to}
-                        to={n.to}
-                        activeOptions={{ exact: true }}
-                        className={cn(
-                          "flex items-center gap-3 rounded-lg px-3 py-3 text-sm font-semibold whitespace-normal transition-colors",
-                          sidebarCollapsed && "justify-center px-2",
-                          location.pathname === n.to
-                            ? "bg-blue-50 text-blue-700 shadow-control"
-                            : "hover:bg-slate-100 text-slate-700",
-                        )}
-                        aria-current={location.pathname === n.to ? "page" : undefined}
-                        title={sidebarCollapsed ? n.label : undefined}
-                      >
-                        <n.icon className="size-5 shrink-0" />
-                        {!sidebarCollapsed && <span>{n.label}</span>}
-                      </Link>
-                    ))}
-                  </div>
-                ))}
-              </div>
-            ))}
+            {groups.map((group) => {
+              const expanded = group.id === "home" || expandedGroups.includes(group.id);
+              return (
+                <section key={group.id} className="mb-1">
+                  {group.id !== "home" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedGroups((current) =>
+                          current.includes(group.id)
+                            ? current.filter((id) => id !== group.id)
+                            : [...current, group.id],
+                        )
+                      }
+                      aria-expanded={expanded}
+                      className="flex w-full items-center justify-between rounded-lg px-3 py-3 text-start text-sm font-bold text-slate-700 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                    >
+                      <span>{group.label}</span>
+                      <ChevronDown
+                        className={cn("size-4 transition-transform", expanded && "rotate-180")}
+                      />
+                    </button>
+                  )}
+                  {expanded && (
+                    <div className="space-y-0.5">
+                      {group.items.map((item, index) => (
+                        <div key={item.to}>
+                          {(() => {
+                            const subgroup =
+                              group.id === "accounting"
+                                ? accountingSubgroup(item.to)
+                                : group.id === "sales"
+                                  ? item.subgroup
+                                  : undefined;
+                            const previous = group.items[index - 1];
+                            const previousGroup =
+                              previous &&
+                              (group.id === "accounting"
+                                ? accountingSubgroup(previous.to)
+                                : group.id === "sales"
+                                  ? previous.subgroup
+                                  : undefined);
+                            return subgroup && subgroup !== previousGroup ? (
+                              <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-slate-500">
+                                {subgroup}
+                              </h3>
+                            ) : null;
+                          })()}
+                          <Link
+                            key={item.to}
+                            to={item.to}
+                            activeOptions={{ exact: true }}
+                            className={cn(
+                              "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium whitespace-normal transition-colors",
+                              location.pathname === item.to
+                                ? "bg-blue-50 text-blue-700 shadow-control"
+                                : "hover:bg-slate-100 text-slate-700",
+                            )}
+                            aria-current={location.pathname === item.to ? "page" : undefined}
+                          >
+                            <item.icon className="size-5 shrink-0" />
+                            <span>{item.label}</span>
+                          </Link>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              );
+            })}
           </nav>
           <div className="p-4 border-t border-slate-200 bg-slate-50/80 backdrop-blur">
             <div className="flex-1 min-w-0">
-              {!sidebarCollapsed && (
-                <>
-                  <div className="font-semibold text-sm truncate text-slate-900">{username}</div>
-                  <div className="text-xs text-slate-500 font-medium truncate">
-                    {myRoles.map((r) => ROLE_LABELS[r]).join("، ")}
-                  </div>
-                </>
-              )}
+              <div className="font-semibold text-sm truncate text-slate-900">{username}</div>
+              <div className="text-xs text-slate-500 font-medium truncate">
+                {myRoles.map((r) => ROLE_LABELS[r]).join("، ")}
+              </div>
             </div>
             <Button
               variant="ghost"
@@ -680,18 +236,6 @@ export function AppShellFn(props: AppShellProps) {
             >
               <LogOut className="size-5" />
             </Button>
-            {!sidebarCollapsed && (
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={toggleSidebar}
-                className="rounded-lg p-2 hover:bg-accent ml-2"
-                aria-label="توسيع القائمة"
-                title="توسيع القائمة"
-              >
-                <ChevronRight className="size-5" />
-              </Button>
-            )}
           </div>
         </div>
       </aside>
