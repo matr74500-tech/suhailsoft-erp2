@@ -12,19 +12,35 @@ vi.mock("@/integrations/supabase/client", () => ({
         api.writes.push({ table, rows, options });
         return { error: api.failTable === table ? { message: "write failed" } : null };
       },
-      select: () => ({ range: async () => ({ data: [], error: null }) }),
+      select: () => {
+        const query = {
+          order: () => query,
+          range: async (start: number) => {
+            if (table !== "stock") return { data: [], error: null, count: 0 };
+            return {
+              data: [{ product_id: "product", warehouse_id: start === 0 ? "first" : "second" }],
+              count: 2,
+              error: null,
+            };
+          },
+        };
+        return query;
+      },
     }),
-    rpc: () => ({
-      order: () => ({
+    rpc: () => {
+      const query = {
+        order: () => query,
         range: async (from: number) => {
           api.productRanges.push(from);
           return {
-            data: from === 0 ? Array.from({ length: 1000 }, (_, id) => ({ id })) : [{ id: 1000 }],
+            data: from === 0 ? [{ id: "first" }, { id: "second" }] : [{ id: "last" }],
             error: null,
+            count: 3,
           };
         },
-      }),
-    }),
+      };
+      return query;
+    },
   },
 }));
 
@@ -40,9 +56,13 @@ beforeEach(() => {
 describe("backup and restore", () => {
   it("collects all permission-filtered products across pages", async () => {
     const backup = await collect();
-    expect(api.productRanges).toEqual([0, 1000]);
-    expect(backup.tables["products"]).toHaveLength(1001);
-    expect(backup.row_counts["products"]).toBe(1001);
+    expect(api.productRanges).toEqual([0, 2]);
+    expect(backup.tables["products"]).toHaveLength(3);
+    expect(backup.row_counts["products"]).toBe(3);
+    expect(backup.tables["stock"]).toEqual([
+      { product_id: "product", warehouse_id: "first" },
+      { product_id: "product", warehouse_id: "second" },
+    ]);
   });
 
   it("rejects malformed, foreign and future files before restore", async () => {

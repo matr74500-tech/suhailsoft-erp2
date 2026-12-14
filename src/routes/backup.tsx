@@ -1,3 +1,5 @@
+import { catalogPages } from "@/lib/catalog-pages";
+import { loadVisibleProducts } from "@/lib/visible-products";
 import { SettingsNav } from "@/components/SettingsNav";
 import { type ChangeEvent, useEffect, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
@@ -197,33 +199,24 @@ export async function collect() {
   const rowCounts: Record<string, number> = {};
   for (const t of TABLES) {
     if (t === "products") {
-      const rows: unknown[] = [];
-      const pageSize = 1000;
-      for (let from = 0; ; from += pageSize) {
-        const { data, error } = await supabase
-          .rpc("visible_products")
-          .order("id")
-          .range(from, from + pageSize - 1);
-        if (error) throw error;
-        rows.push(...(data ?? []));
-        if (!data || data.length < pageSize) break;
-      }
+      const { data: rows } = await loadVisibleProducts();
       out[t] = rows;
       rowCounts[t] = rows.length;
       continue;
     }
 
-    const rows: unknown[] = [];
-    const pageSize = 1000;
-    for (let from = 0; ; from += pageSize) {
-      const { data, error } = await supabase
-        .from(t)
-        .select("*")
-        .range(from, from + pageSize - 1);
-      if (error) throw error;
-      rows.push(...(data ?? []));
-      if (!data || data.length < pageSize) break;
-    }
+    const columns = (RESTORE_KEYS[t] ?? "id").split(",");
+    const { data: rows } = await catalogPages(
+      (from, to) => {
+        let query = supabase.from(t).select("*", { count: "exact" });
+        for (const column of columns) query = query.order(column);
+        return query.range(from, to);
+      },
+      (row) => {
+        const values = columns.map((column) => (row as Record<string, unknown>)[column]);
+        return values.some((value) => value == null) ? "" : JSON.stringify(values);
+      },
+    );
     out[t] = rows;
     rowCounts[t] = rows.length;
   }

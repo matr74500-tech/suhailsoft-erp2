@@ -1,3 +1,4 @@
+import { loadVisibleProducts } from "./visible-products";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -62,7 +63,7 @@ export const analyzeReorders = createServerFn({ method: "POST" })
       const since = new Date(Date.now() - data.days * 86_400_000).toISOString().slice(0, 10);
       // Every read runs as the signed-in employee, so field and page permissions apply.
       const [products, stock, sales, pending] = await Promise.all([
-        supabase.rpc("visible_products"),
+        loadVisibleProducts(supabase).catch(() => null),
         readAll((from, to) =>
           supabase.from("stock").select("product_id, quantity").range(from, to),
         ),
@@ -83,7 +84,7 @@ export const analyzeReorders = createServerFn({ method: "POST" })
             .range(from, to),
         ),
       ]);
-      if (products.error || !stock) return { ok: false, error: "تعذّر قراءة بيانات المخزون." };
+      if (!products || !stock) return { ok: false, error: "تعذّر قراءة بيانات المخزون." };
       const list = (Array.isArray(products.data) ? products.data : []).flatMap((p) => {
         if (!p || typeof p !== "object" || Array.isArray(p)) return [];
         const id = str(p["id"]);

@@ -23,6 +23,7 @@ const allowedRpcNames = new Set([
 let sessionUserId: string | null = null;
 let serverProduct: Record<string, unknown> | null = null;
 let rejectSaleDraft = false;
+let rejectProductLookup = false;
 let shortage = false;
 
 vi.mock("@/integrations/supabase/client", () => ({
@@ -39,7 +40,7 @@ vi.mock("@/integrations/supabase/client", () => ({
             table === "offline_rpc_allowlist"
               ? [...allowedRpcNames].map((rpc_name) => ({ rpc_name }))
               : null,
-          maybeSingle: async () => ({ data: table === "products" ? serverProduct : null }),
+          maybeSingle: async () => ({ data: null, error: null }),
           single: async () => ({
             data:
               table === "offline_rpc_allowlist"
@@ -50,11 +51,18 @@ vi.mock("@/integrations/supabase/client", () => ({
       }),
       upsert: async () => ({}),
     }),
-    async rpc(name: string, args: unknown) {
+    rpc(name: string, args: unknown) {
       if (!this.auth) throw new Error("Supabase RPC must retain its client");
       // Products are read through the permission-aware lookup, not the table.
       if (name === "visible_products") {
-        return { data: serverProduct ? [serverProduct] : [], error: null };
+        return {
+          eq: async (column: string, id: string) => {
+            expect(column).toBe("pgrst_scalar->>id");
+            return rejectProductLookup
+              ? { data: null, error: { message: "Server unavailable" } }
+              : { data: serverProduct?.["id"] === id ? [serverProduct] : [], error: null };
+          },
+        };
       }
       rpcCalls.push({ name, args });
       if (shortage && name === "post_sale_offline")
@@ -112,6 +120,7 @@ beforeEach(() => {
   serverProduct = null;
   sessionUserId = "user-1";
   rejectSaleDraft = false;
+  rejectProductLookup = false;
   shortage = false;
   vi.unstubAllGlobals();
 });
@@ -152,6 +161,7 @@ describe("offline sync integration", () => {
     expect(rpcCalls.map(({ name }) => name)).toEqual(["save_sale_draft_offline"]);
     expect(await getRpcQueue()).toHaveLength(2);
     rejectSaleDraft = false;
+    rejectProductLookup = false;
     expect((await syncQueuedRpc()).synced).toBe(2);
     expect(rpcCalls.map(({ name }) => name)).toEqual([
       "save_sale_draft_offline",
@@ -218,6 +228,24 @@ describe("offline sync integration", () => {
     const res2 = await syncQueuedRpc();
     expect(rpcCalls.filter((c) => c.name === "post_sale_offline")).toHaveLength(1);
     expect(res2.synced).toBe(0);
+  });
+
+  it("keeps edits queued when the server version cannot be checked", async () => {
+    const id = "failed-product-lookup";
+    await enqueueRpc({
+      id,
+      name: "save_product_offline",
+      args: { _id: "p1", _product: { updated_at: "2026-01-01T00:00:00Z", price: 10 } },
+    });
+    rejectProductLookup = true;
+
+    const result = await syncQueuedRpc();
+    expect(result).toMatchObject({ synced: 0, remaining: 1, failedIds: [id] });
+    expect(result.errors.join(" ")).toContain("Server unavailable");
+    expect(rpcCalls).toHaveLength(0);
+
+    rejectProductLookup = false;
+    expect(await syncQueuedRpc()).toMatchObject({ synced: 1, remaining: 0 });
   });
 
   it("product price/quantity conflict: server newer → conflict saved, no silent overwrite; accept local → apply; accept server → removed", async () => {

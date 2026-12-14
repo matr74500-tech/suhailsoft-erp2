@@ -27,13 +27,15 @@ vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     rpc: () => {
       fixture.requests++;
-      return {
+      const query = {
+        order: () => query,
         range: async (from: number, to: number) => {
           const data = (await fixture.pending)?.data ?? fixture.nextProducts;
           if (!Array.isArray(data)) throw new Error();
           return { data: data.slice(from, to + 1), count: data.length, error: null };
         },
       };
+      return query;
     },
     from: () => {
       const query = {

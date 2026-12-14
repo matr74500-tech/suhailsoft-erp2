@@ -1,3 +1,4 @@
+import { findVisibleProduct } from "@/lib/visible-products";
 import { useEffect } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
@@ -24,13 +25,10 @@ export function LowStockWatcher() {
         const min = Number(m?.min_qty ?? 0);
         const q = Number(row.quantity ?? 0);
         if (!min || q >= min || (old?.quantity !== undefined && Number(old.quantity) < min)) return;
-        const [{ data: p }, { data: w }] = await Promise.all([
-          supabase.rpc("visible_products"),
+        const [product, { data: w }] = await Promise.all([
+          findVisibleProduct(row.product_id).catch(() => null),
           supabase.from("warehouses").select("name").eq("id", row.warehouse_id).maybeSingle(),
         ]);
-        const product = (p as unknown as { id: string; name?: string }[] | null)?.find(
-          (x) => x.id === row.product_id,
-        );
         toast.warning(
           `رصيد "${product?.name ?? "صنف"}" في ${w?.name ?? "المستودع"} نزل عن الحد الأدنى`,
           { description: `الرصيد ${q} / الحد ${min}`, duration: 8000 },

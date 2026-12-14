@@ -1,3 +1,4 @@
+import { loadVisibleProducts } from "@/lib/visible-products";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
@@ -40,6 +41,7 @@ import {
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/use-auth";
+import { useInventory } from "@/hooks/use-inventory";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { Input } from "@/components/ui/input";
@@ -76,6 +78,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { withImportTimeout } from "@/lib/inventory-import";
 import { formatNumber } from "@/lib/arabic";
+import { catalogMatcher } from "@/lib/catalog-search";
 
 export const Route = createFileRoute("/admin/inventory")({
   head: () => ({
@@ -125,7 +128,9 @@ function AdminInventoryPage() {
   const [csvStatus, setCsvStatus] = useState("");
   const [csvError, setCsvError] = useState("");
   const [csvImporting, setCsvImporting] = useState(false);
-  const { canAction, session } = useAuth();
+  const { canAction, canField, session } = useAuth();
+  const { qty, loading: inventoryLoading } = useInventory();
+  const canSeeQuantity = canField("quantity");
   const user = session?.user;
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -134,11 +139,9 @@ function AdminInventoryPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [filterCategory, setFilterCategory] = useState<string>("all");
   const [filterWarehouse, setFilterWarehouse] = useState<string>("all");
-  const [filterStock, setFilterStock] = useState<string>("all"); // all, zero, low, has
   const [showMissingOnly, setShowMissingOnly] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize] = useState(50);
-  const [totalCount, setTotalCount] = useState(0);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [bulkAction, setBulkAction] = useState<
@@ -151,50 +154,58 @@ function AdminInventoryPage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [cats, whs] = await Promise.all([
+      const [cats, whs, catalog] = await Promise.all([
         supabase.from("categories").select("*").order("name"),
         supabase.from("warehouses").select("*").order("name"),
+        loadVisibleProducts(),
       ]);
+      if (cats.error || whs.error) throw cats.error ?? whs.error;
       setCategories(cats.data ?? []);
       setWarehouses(whs.data ?? []);
-
-      // Products are read through the permission-aware lookup; direct table reads are denied.
-      const { data: visible, error } = await supabase.rpc("visible_products");
-      const q = searchQuery.trim().toLowerCase();
-      const all = ((visible ?? []) as unknown as Product[])
-        .filter((p) => !q || (p.name ?? "").toLowerCase().includes(q))
-        .filter((p) => filterCategory === "all" || p.category_id === filterCategory)
-        .filter((p) => filterWarehouse === "all" || p.warehouse_id === filterWarehouse)
-        .filter(
-          (p) =>
-            !showMissingOnly ||
-            !p.code ||
-            !p.barcode ||
-            !p.custom_barcode ||
-            !p.category_id ||
-            !p.warehouse_id ||
-            (p.price || 0) <= 0 ||
-            (p.cost || 0) <= 0,
-        )
-        .sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
-      const count = all.length;
-      const data = all.slice((page - 1) * pageSize, page * pageSize);
-
-      if (error) throw error;
-      setProducts(data ?? []);
-      setTotalCount(count ?? 0);
-    } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      setProducts(catalog.data);
+    } catch (error) {
+      toast.error(
+        "تعذّر تحميل المخزون: " + (error instanceof Error ? error.message : String(error)),
+      );
     } finally {
       setLoading(false);
     }
-  }, [searchQuery, filterCategory, filterWarehouse, showMissingOnly, page, pageSize]);
+  }, []);
 
   useEffect(() => {
-    loadData();
+    void loadData();
   }, [loadData]);
 
-  const filteredProducts = useMemo(() => products, [products]);
+  const matchingProducts = useMemo(() => {
+    return products
+      .filter(catalogMatcher(products, searchQuery))
+      .filter((p) => filterCategory === "all" || p.category_id === filterCategory)
+      .filter((p) => filterWarehouse === "all" || p.warehouse_id === filterWarehouse)
+      .filter(
+        (p) =>
+          !showMissingOnly ||
+          !p.code ||
+          !p.barcode ||
+          !p.custom_barcode ||
+          !p.category_id ||
+          !p.warehouse_id ||
+          (p.price || 0) <= 0 ||
+          (p.cost || 0) <= 0,
+      )
+      .sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
+  }, [products, searchQuery, filterCategory, filterWarehouse, showMissingOnly]);
+
+  const totalCount = matchingProducts.length;
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const filteredProducts = matchingProducts.slice(
+    (currentPage - 1) * pageSize,
+    currentPage * pageSize,
+  );
+
+  useEffect(() => {
+    setPage(1);
+  }, [searchQuery, filterCategory, filterWarehouse, showMissingOnly]);
 
   const stats = useMemo(() => {
     const withMissing = products.filter(
@@ -207,16 +218,12 @@ function AdminInventoryPage() {
         (p.price || 0) <= 0 ||
         (p.cost || 0) <= 0,
     ).length;
-    const zeroStock = products.filter((p) => {
-      const attrs = p.attributes as { stock?: number };
-      return (attrs?.stock || 0) <= 0;
-    }).length;
-    const lowStock = products.filter((p) => {
-      const attrs = p.attributes as { stock?: number };
-      return (attrs?.stock || 0) > 0 && (attrs?.stock || 0) <= (p.reorder_level || 10);
-    }).length;
+    const zeroStock = products.filter((p) => qty(p.id) <= 0).length;
+    const lowStock = products.filter(
+      (p) => qty(p.id) > 0 && qty(p.id) <= (p.reorder_level || 10),
+    ).length;
     return { total: products.length, missing: withMissing, zeroStock, lowStock };
-  }, [products]);
+  }, [products, qty]);
 
   function checkMissing(product: Product) {
     const missing: string[] = [];
@@ -295,7 +302,12 @@ function AdminInventoryPage() {
         attributes: editingProduct.attributes,
       };
 
-      await supabase.from("products").update(payload).eq("id", editingProduct.id);
+      const { count, error } = await supabase
+        .from("products")
+        .update(payload, { count: "exact" })
+        .eq("id", editingProduct.id);
+      if (error) throw new Error(error.message);
+      if (count !== 1) throw new Error("لم يُحدّث الصنف؛ تحقق من الصلاحيات وحدّث القائمة.");
       toast.success("تم تحديث الصنف");
       closeEdit();
       loadData();
@@ -309,7 +321,12 @@ function AdminInventoryPage() {
   async function deleteProduct(id: string) {
     if (!confirm("حذف الصنف؟ لا يمكن التراجع.")) return;
     try {
-      await supabase.from("products").delete().eq("id", id);
+      const { count, error } = await supabase
+        .from("products")
+        .delete({ count: "exact" })
+        .eq("id", id);
+      if (error) throw new Error(error.message);
+      if (count !== 1) throw new Error("لم يُحذف الصنف؛ تحقق من الصلاحيات وحدّث القائمة.");
       toast.success("تم الحذف");
       loadData();
     } catch (e: unknown) {
@@ -323,20 +340,20 @@ function AdminInventoryPage() {
       return;
     }
     try {
-      if (bulkAction === "update_warehouse" && bulkWarehouseId) {
-        await supabase
-          .from("products")
-          .update({ warehouse_id: bulkWarehouseId })
-          .in("id", Array.from(selectedIds));
-        toast.success(`تم تحديث مستودع ${selectedIds.size} صنف`);
-      }
-      if (bulkAction === "update_category" && bulkCategoryId) {
-        await supabase
-          .from("products")
-          .update({ category_id: bulkCategoryId })
-          .in("id", Array.from(selectedIds));
-        toast.success(`تم تحديث فئة ${selectedIds.size} صنف`);
-      }
+      const changes =
+        bulkAction === "update_warehouse" && bulkWarehouseId
+          ? { warehouse_id: bulkWarehouseId }
+          : bulkAction === "update_category" && bulkCategoryId
+            ? { category_id: bulkCategoryId }
+            : null;
+      if (!changes) return;
+      const { count, error } = await supabase
+        .from("products")
+        .update(changes, { count: "exact" })
+        .in("id", Array.from(selectedIds));
+      if (error) throw new Error(error.message);
+      if (count === selectedIds.size) toast.success(`تم تحديث ${count} صنف`);
+      else toast.error(`تم تحديث ${count ?? 0} من أصل ${selectedIds.size} صنف`);
       setSelectedIds(new Set());
       setBulkAction("none");
       loadData();
@@ -346,11 +363,12 @@ function AdminInventoryPage() {
   }
 
   async function exportCSV() {
-    const { data: visible } = await supabase.rpc("visible_products");
-    if (!visible) return;
-    const data = (visible as unknown as Product[])
-      .slice()
-      .sort((a, b) => (a.name ?? "").localeCompare(b.name ?? "", "ar"));
+    const { data } = await loadVisibleProducts().catch(() => {
+      toast.error("تعذّر تحميل جميع الأصناف للتصدير");
+      return { data: null };
+    });
+    if (!data) return;
+    data.sort((a, b) => (a.name ?? "").localeCompare(b.name ?? "", "ar"));
     const headers = [
       "id",
       "name",
@@ -370,7 +388,6 @@ function AdminInventoryPage() {
       "stock",
     ];
     const rows = data.map((p) => {
-      const attrs = p.attributes as { stock?: number };
       return [
         p.id,
         p.name,
@@ -387,7 +404,7 @@ function AdminInventoryPage() {
         p.warehouse_id || "",
         p.reorder_level || 0,
         p.reorder_qty || 0,
-        attrs?.stock || 0,
+        canSeeQuantity ? qty(p.id) : "",
       ]
         .map((v) => `"${v}"`)
         .join(",");
@@ -431,15 +448,12 @@ function AdminInventoryPage() {
       let success = 0,
         errors = 0;
       let firstError = "";
-      const { data: visible, error: lookupError } = await withImportTimeout(
-        (signal) => supabase.rpc("visible_products").abortSignal(signal),
+      const { data: visible } = await withImportTimeout(
+        (signal) => loadVisibleProducts(supabase, signal),
         "تعذّر تحميل قائمة الأصناف للمطابقة في الوقت المحدد.",
       );
-      if (lookupError) throw new Error(lookupError.message);
       const productIdsByCode = new Map(
-        ((visible ?? []) as unknown as Product[]).flatMap((product) =>
-          product.code ? [[product.code, product.id] as const] : [],
-        ),
+        visible.flatMap((product) => (product.code ? [[product.code, product.id] as const] : [])),
       );
       const insertedCodes = new Set<string>();
       const progress = () => `إجمالي ${lines.length - 1} صف: حُفظ ${success}، وفشل ${errors}.`;
@@ -526,8 +540,6 @@ function AdminInventoryPage() {
     e.target.value = "";
   }
 
-  const totalPages = Math.ceil(totalCount / pageSize);
-
   return (
     <AppShell title="إدارة بيانات المخزون">
       <div className="h-full flex flex-col">
@@ -542,22 +554,28 @@ function AdminInventoryPage() {
             >
               ناقصة: {stats.missing}
             </Badge>
-            <Badge
-              className={
-                stats.zeroStock > 0
-                  ? "bg-orange-100 text-orange-700"
-                  : "bg-green-100 text-green-700"
-              }
-            >
-              صفر مخزون: {stats.zeroStock}
-            </Badge>
-            <Badge
-              className={
-                stats.lowStock > 0 ? "bg-yellow-100 text-yellow-700" : "bg-green-100 text-green-700"
-              }
-            >
-              مخزون منخفض: {stats.lowStock}
-            </Badge>
+            {canSeeQuantity && !inventoryLoading && (
+              <>
+                <Badge
+                  className={
+                    stats.zeroStock > 0
+                      ? "bg-orange-100 text-orange-700"
+                      : "bg-green-100 text-green-700"
+                  }
+                >
+                  صفر مخزون: {stats.zeroStock}
+                </Badge>
+                <Badge
+                  className={
+                    stats.lowStock > 0
+                      ? "bg-yellow-100 text-yellow-700"
+                      : "bg-green-100 text-green-700"
+                  }
+                >
+                  مخزون منخفض: {stats.lowStock}
+                </Badge>
+              </>
+            )}
           </div>
           <div className="flex-1" />
           {csvStatus && (
@@ -571,7 +589,11 @@ function AdminInventoryPage() {
             </span>
           )}
           <div className="flex items-center gap-2">
-            <Button variant="outline" onClick={exportCSV}>
+            <Button
+              variant="outline"
+              onClick={exportCSV}
+              disabled={canSeeQuantity && inventoryLoading}
+            >
               <Download className="h-4 w-4 mr-1" /> تصدير CSV
             </Button>
             {canAction("inventory.import") && (
@@ -598,14 +620,13 @@ function AdminInventoryPage() {
                 </Button>
               </>
             )}
-            <Button
-              className="bg-primary text-primary-foreground"
-              onClick={() => {
-                /* create new product */ toast.info("استخدم استيراد CSV أو أضف من قاعدة البيانات");
-              }}
-            >
-              <Plus className="h-4 w-4 mr-1" /> صنف جديد
-            </Button>
+            {canAction("inventory.create") && (
+              <Button asChild>
+                <Link to="/inventory" search={{ q: undefined }}>
+                  <Plus className="h-4 w-4 mr-1" /> إضافة صنف من شاشة المخزون
+                </Link>
+              </Button>
+            )}
           </div>
         </header>
 
@@ -786,7 +807,7 @@ function AdminInventoryPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {loading ? (
+                    {loading || (canSeeQuantity && inventoryLoading) ? (
                       <TableRow>
                         <TableCell colSpan={12} className="text-center py-8">
                           <Loader2 className="h-8 w-8 animate-spin mx-auto" />
@@ -800,17 +821,17 @@ function AdminInventoryPage() {
                       </TableRow>
                     ) : (
                       filteredProducts.map((p, idx) => {
-                        const attrs = p.attributes as { stock?: number };
-                        const stock = attrs?.stock || 0;
+                        const stock = canSeeQuantity ? qty(p.id) : null;
                         const missing = checkMissing(p);
-                        const isLow = stock > 0 && stock <= (p.reorder_level || 10);
+                        const isLow =
+                          stock !== null && stock > 0 && stock <= (p.reorder_level || 10);
                         const isSelected = selectedIds.has(p.id);
                         return (
                           <TableRow
                             key={p.id}
                             className={cn(
                               isSelected && "bg-primary/5",
-                              stock <= 0 && "bg-red-50",
+                              stock !== null && stock <= 0 && "bg-red-50",
                               isLow && "bg-yellow-50",
                             )}
                           >
@@ -830,7 +851,7 @@ function AdminInventoryPage() {
                               />
                             </TableCell>
                             <TableCell className="font-medium">
-                              {(page - 1) * pageSize + idx + 1}
+                              {(currentPage - 1) * pageSize + idx + 1}
                             </TableCell>
                             <TableCell className="font-medium">{p.name}</TableCell>
                             <TableCell className="font-mono text-sm">
@@ -850,14 +871,14 @@ function AdminInventoryPage() {
                             <TableCell
                               className={cn(
                                 "font-bold",
-                                stock <= 0
+                                stock !== null && stock <= 0
                                   ? "text-red-600"
                                   : isLow
                                     ? "text-orange-600"
                                     : "text-green-600",
                               )}
                             >
-                              {stock}
+                              {stock ?? "—"}
                             </TableCell>
                             <TableCell className="text-sm">
                               {categories.find((c) => c.id === p.category_id)?.name || (
@@ -912,19 +933,19 @@ function AdminInventoryPage() {
                           <Button
                             variant="outline"
                             size="sm"
-                            onClick={() => setPage((p) => Math.max(1, p - 1))}
-                            disabled={page === 1}
+                            onClick={() => setPage(currentPage - 1)}
+                            disabled={currentPage === 1}
                           >
                             <ChevronLeft className="h-4 w-4" />
                           </Button>
                           <span className="px-2">
-                            صفحة {page} من {totalPages}
+                            صفحة {currentPage} من {totalPages}
                           </span>
                           <Button
                             variant="outline"
                             size="sm"
-                            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                            disabled={page === totalPages}
+                            onClick={() => setPage(currentPage + 1)}
+                            disabled={currentPage === totalPages}
                           >
                             <ChevronRight className="h-4 w-4" />
                           </Button>

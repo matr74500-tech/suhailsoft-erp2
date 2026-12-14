@@ -1,3 +1,4 @@
+import { loadVisibleProducts } from "@/lib/visible-products";
 import { catalogPages } from "@/lib/catalog-pages";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -90,11 +91,7 @@ export function useInventoryData(active: boolean) {
     }
     const loadRemote = async () =>
       Promise.all([
-        catalogPages(
-          (start, end) =>
-            supabase.rpc("visible_products", {}, { count: "exact" }).range(start, end),
-          (row) => (row as { id: string }).id,
-        ),
+        loadVisibleProducts(),
         supabase.from("warehouses").select("*").order("created_at"),
         catalogPages(
           (start, end) =>
@@ -144,7 +141,7 @@ export function useInventoryData(active: boolean) {
     } else if (!currencyError) {
       currencyErrorShown.current = false;
     }
-    setProducts((p.data ?? []) as unknown as Product[]);
+    setProducts(p.data);
     setWarehouses(w.data ?? []);
     setStock(s.data ?? []);
     setReorders(r.data ?? []);
@@ -159,7 +156,7 @@ export function useInventoryData(active: boolean) {
     setLoading(false);
     if (!queryFailed) {
       await saveInventorySnapshot(userId, {
-        products: (p.data ?? []) as unknown as Product[],
+        products: p.data,
         warehouses: w.data ?? [],
         stock: s.data ?? [],
         reorders: r.data ?? [],
