@@ -81,19 +81,28 @@ export async function searchProductsByCode(
   const c = code.trim().toUpperCase();
   if (!c) return { products: [], total: 0 };
 
-  // Search in barcode, custom_barcode, and code fields
-  const { data, error, count } = await supabase
-    .from("products")
-    .select("*", { count: "exact" })
-    .or(`barcode.ilike.${c}%,custom_barcode.ilike.${c}%,code.ilike.${c}%`)
-    .limit(pageSize);
+  // Read products through the permission-aware visible_products lookup
+  // (per project guidelines: never use from("products").select directly)
+  const { data: allProducts, error } = (await supabase.rpc("visible_products")) as
+    Product[] | undefined;
 
   if (error) {
     console.error("Server product search error:", error.message);
     return { products: [], total: 0 };
   }
 
-  return { products: data ?? [], total: count ?? 0 };
+  const products = (allProducts ?? []) as Product[];
+
+  // Client-side filter for the search code across barcode, custom_barcode, and code fields
+  const filtered = products.filter(
+    (p) =>
+      (p.barcode ?? "").toUpperCase().includes(c) ||
+      (p.custom_barcode ?? "").toUpperCase().includes(c) ||
+      (p.code ?? "").toUpperCase().includes(c),
+  );
+
+  const total = filtered.length;
+  return { products: filtered.slice(0, pageSize), total };
 }
 
 /** Converts a quantity entered in a unit to base units. */
