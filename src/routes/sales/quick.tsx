@@ -1,3 +1,4 @@
+import { SaleLineWarehouse } from "@/components/SaleLineWarehouse";
 import { catalogMatcher } from "@/lib/catalog-search";
 import { useHeldCarts } from "@/hooks/use-held-carts";
 import { availableProductsFirst } from "@/lib/sales-product-order";
@@ -286,7 +287,11 @@ export function QuickSalePage() {
     const tier: PriceKey = "price";
     const price = priceOverride ?? product.price;
     const existingIndex = cart.findIndex(
-      (i) => i.product.id === product.id && i.price === price && i.tier === tier,
+      (i) =>
+        i.product.id === product.id &&
+        i.price === price &&
+        i.tier === tier &&
+        i.warehouseId === selectedWarehouse,
     );
     const existing = cart[existingIndex];
     if (existing) {
@@ -858,6 +863,15 @@ export function QuickSalePage() {
                                 <span className="text-muted-foreground">ر.ي</span>
                               </span>
                             </div>
+                            <SaleLineWarehouse
+                              productName={item.product.name}
+                              productId={item.product.id}
+                              warehouseId={item.warehouseId}
+                              warehouses={warehouses}
+                              qty={qty}
+                              canSeeQuantity={canField("quantity")}
+                              onChange={(warehouseId) => updateLine(item.id, { warehouseId })}
+                            />
                             {item.lineDiscountPct > 0 && (
                               <span className="text-xs text-success">
                                 خصم {item.lineDiscountPct}%

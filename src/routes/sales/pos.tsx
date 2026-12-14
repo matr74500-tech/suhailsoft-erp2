@@ -1,3 +1,4 @@
+import { SaleLineWarehouse } from "@/components/SaleLineWarehouse";
 import { catalogMatcher } from "@/lib/catalog-search";
 import { useHeldCarts } from "@/hooks/use-held-carts";
 import { availableProductsFirst } from "@/lib/sales-product-order";
@@ -156,7 +157,7 @@ function escapeReceiptText(value: string): string {
 }
 
 function POSPage() {
-  const { canPage, canAction, session } = useAuth();
+  const { canPage, canAction, canField, session } = useAuth();
   const user = session?.user;
   const { setting: theme } = useUiTheme();
   const [productPage, setProductPage] = useState(1);
@@ -290,7 +291,9 @@ function POSPage() {
     }
     const tier: PriceKey = "price";
     const price = priceOverride ?? product.price;
-    const existingIndex = cart.findIndex((i) => i.product.id === product.id && i.price === price);
+    const existingIndex = cart.findIndex(
+      (i) => i.product.id === product.id && i.price === price && i.warehouseId === warehouseId,
+    );
     const existing = cart[existingIndex];
     if (existing) {
       const newQty = existing.qty + quantity;
@@ -923,6 +926,21 @@ function POSPage() {
                       </Button>
                       <div className="flex-1 min-w-0">
                         <div className="font-medium truncate">{item.product.name}</div>
+                        <SaleLineWarehouse
+                          productName={item.product.name}
+                          productId={item.product.id}
+                          warehouseId={item.warehouseId}
+                          warehouses={warehouses}
+                          qty={qty}
+                          canSeeQuantity={canField("quantity")}
+                          onChange={(warehouseId) =>
+                            setCart((items) =>
+                              items.map((line) =>
+                                line.id === item.id ? { ...line, warehouseId } : line,
+                              ),
+                            )
+                          }
+                        />
                         <div className="flex items-baseline gap-1 text-xs text-muted-foreground">
                           {canAction("sales.override_price") ? (
                             <Input

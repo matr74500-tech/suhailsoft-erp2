@@ -1,3 +1,5 @@
+import { SaleLineWarehouse } from "@/components/SaleLineWarehouse";
+import { shelfLocation } from "@/lib/shelf-location";
 import { useSalesCustomers, type SalesCustomer as Customer } from "@/hooks/use-sales-customers";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { createFileRoute } from "@tanstack/react-router";
@@ -137,10 +139,17 @@ const PRICE_TIER_LABELS: Record<PriceKey, string> = {
   price_special: "خاص",
 };
 
-function SalesInvoicePage() {
-  const { canAction, session } = useAuth();
+export function SalesInvoicePage() {
+  const { canAction, canField, session } = useAuth();
   const user = session?.user;
-  const { products: inventoryProducts, qty, units, warehouses, exchangeRates } = useInventory();
+  const {
+    products: inventoryProducts,
+    qty,
+    units,
+    warehouses,
+    exchangeRates,
+    shelfStock,
+  } = useInventory();
   const [products, setProducts] = useState<Product[]>([]);
   const { customers, offline, missingOffline } = useSalesCustomers();
   const [reps, setReps] = useState<SalesRep[]>([]);
@@ -213,7 +222,12 @@ function SalesInvoicePage() {
       toast.error("غير متوفر في المخزن المحدد");
       return;
     }
-    const existing = cart.find((i) => i.product.id === product.id && i.price === product.price);
+    const existing = cart.find(
+      (i) =>
+        i.product.id === product.id &&
+        i.price === product.price &&
+        i.warehouseId === selectedWarehouse,
+    );
     if (existing) {
       if (existing.qty >= stock) {
         toast.error("الكمية تتجاوز المخزون");
@@ -439,6 +453,13 @@ function SalesInvoicePage() {
     };
   }
 
+  function escapePrint(value: string) {
+    return value.replace(
+      /[&<>"']/g,
+      (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!,
+    );
+  }
+
   function printInvoice(invId: string, num: string) {
     const win = window.open("", "_blank", "width=800,height=1000");
     if (!win) {
@@ -460,28 +481,30 @@ function SalesInvoicePage() {
         @media print{body{padding:0}button{display:none}}
       </style></head><body>
         <div class="header">
-          <div><div class="title">فاتورة مبيعات</div><div>#${num}</div></div>
+          <div><div class="title">فاتورة مبيعات</div><div>#${escapePrint(num)}</div></div>
           <div style="text-align:left">${new Date().toLocaleString("ar-SA")}</div>
         </div>
         <div class="info">
-          <div><b>العميل:</b> ${selectedCustomer?.name || "نقدي"}</div>
-          <div><b>المندوب:</b> ${reps.find((r) => r.id === selectedRep)?.name || "-"}</div>
-          <div><b>المستودع:</b> ${warehouses.find((w) => w.id === selectedWarehouse)?.name || "-"}</div>
-          <div><b>التاريخ:</b> ${invoiceDate}</div>
-          <div><b>الاستحقاق:</b> ${dueDate || "-"}</div>
+          <div><b>العميل:</b> ${escapePrint(selectedCustomer?.name || "نقدي")}</div>
+          <div><b>المندوب:</b> ${escapePrint(reps.find((r) => r.id === selectedRep)?.name || "-")}</div>
+          <div><b>المستودع:</b> ${escapePrint(warehouses.find((w) => w.id === selectedWarehouse)?.name || "-")}</div>
+          <div><b>التاريخ:</b> ${escapePrint(invoiceDate)}</div>
+          <div><b>الاستحقاق:</b> ${escapePrint(dueDate || "-")}</div>
           <div><b>الشروط:</b> ${paymentTerms === "cash" ? "نقدي" : paymentTerms === "credit" ? "آجل" : "شبكة"}</div>
-          <div><b>العملة:</b> ${currency} (${exchangeRate})</div>
+          <div><b>العملة:</b> ${escapePrint(currency)} (${exchangeRate})</div>
         </div>
         <table>
-          <thead><tr><th>#</th><th>الصنف</th><th>الوحدة</th><th>الكمية</th><th>السعر</th><th>خصم%</th><th>خصم</th><th>الإجمالي</th></tr></thead>
+          <thead><tr><th>#</th><th>الصنف</th><th>المستودع</th>${canField("shelf") ? "<th>الرف</th>" : ""}<th>الوحدة</th><th>الكمية</th><th>السعر</th><th>خصم%</th><th>خصم</th><th>الإجمالي</th></tr></thead>
           <tbody>
             ${cart
               .map(
                 (item, idx) => `
               <tr>
                 <td>${idx + 1}</td>
-                <td>${item.product.name}${item.note ? "<br><small>" + item.note + "</small>" : ""}</td>
-                <td>${item.unitName}</td>
+                <td>${escapePrint(item.product.name)}${item.note ? "<br><small>" + escapePrint(item.note) + "</small>" : ""}</td>
+                <td>${escapePrint(warehouses.find((w) => w.id === item.warehouseId)?.name ?? "—")}</td>
+                ${canField("shelf") ? `<td>${escapePrint(shelfLocation(item.product, item.warehouseId, shelfStock, true, canField("quantity")) ?? "—")}</td>` : ""}
+                <td>${escapePrint(item.unitName)}</td>
                 <td>${item.qty}</td>
                 <td>${item.price.toFixed(2)}</td>
                 <td>${item.lineDiscountPct}%</td>
@@ -505,12 +528,12 @@ function SalesInvoicePage() {
                 .filter((p) => Number(p.amount) > 0)
                 .map(
                   (p) =>
-                    `<tr><td>${p.method}</td><td>${(Number(p.amount) || 0).toFixed(2)}</td></tr>`,
+                    `<tr><td>${escapePrint(p.method)}</td><td>${(Number(p.amount) || 0).toFixed(2)}</td></tr>`,
                 )
                 .join("")}</table>`
             : ""
         }
-        ${notes ? `<div><b>ملاحظات:</b> ${notes}</div>` : ""}
+        ${notes ? `<div><b>ملاحظات:</b> ${escapePrint(notes)}</div>` : ""}
         <script>window.onload=()=>{window.print()}</script>
       </body></html>
     `);
@@ -946,6 +969,8 @@ function SalesInvoicePage() {
                     <TableRow>
                       <TableHead className="w-10">#</TableHead>
                       <TableHead className="min-w-48">الصنف</TableHead>
+                      {canField("shelf") && <TableHead>الرف</TableHead>}
+                      <TableHead>المستودع</TableHead>
                       <TableHead className="w-24">الوحدة</TableHead>
                       <TableHead className="w-20">الكمية</TableHead>
                       <TableHead className="w-24">السعر</TableHead>
@@ -958,7 +983,10 @@ function SalesInvoicePage() {
                   <TableBody>
                     {cart.length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={9} className="text-center py-8 text-muted-foreground">
+                        <TableCell
+                          colSpan={canField("shelf") ? 11 : 10}
+                          className="text-center py-8 text-muted-foreground"
+                        >
                           لا توجد أصناف في الفاتورة
                         </TableCell>
                       </TableRow>
@@ -972,6 +1000,28 @@ function SalesInvoicePage() {
                             {item.note && (
                               <div className="text-xs text-muted-foreground">{item.note}</div>
                             )}
+                          </TableCell>
+                          {canField("shelf") && (
+                            <TableCell>
+                              {shelfLocation(
+                                item.product,
+                                item.warehouseId,
+                                shelfStock,
+                                true,
+                                canField("quantity"),
+                              ) ?? "—"}
+                            </TableCell>
+                          )}
+                          <TableCell>
+                            <SaleLineWarehouse
+                              productName={item.product.name}
+                              productId={item.product.id}
+                              warehouseId={item.warehouseId}
+                              warehouses={warehouses}
+                              qty={qty}
+                              canSeeQuantity={canField("quantity")}
+                              onChange={(warehouseId) => updateLine(item.id, { warehouseId })}
+                            />
                           </TableCell>
                           <TableCell>
                             <Select

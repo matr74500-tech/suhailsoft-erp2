@@ -1,3 +1,5 @@
+import { SaleLineWarehouse } from "@/components/SaleLineWarehouse";
+import { shelfLocation } from "@/lib/shelf-location";
 import { catalogMatcher } from "@/lib/catalog-search";
 import { availableProductsFirst } from "@/lib/sales-product-order";
 import { useState, useRef, useEffect, useCallback, useMemo, type FormEvent } from "react";
@@ -127,9 +129,10 @@ type PrintSettingRow = Tables<"print_settings">;
 type AppSettingsRow = Tables<"app_settings">;
 
 function SalesPage() {
-  const { canAction } = useAuth();
+  const { canAction, canField } = useAuth();
   const { setting: uiSetting } = useUiTheme();
-  const { products, warehouses, qty, reload, currencies, exchangeRates, settings } = useInventory();
+  const { products, warehouses, qty, reload, currencies, exchangeRates, settings, shelfStock } =
+    useInventory();
   const { view } = Route.useSearch();
   const navigateSales = Route.useNavigate();
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -1429,6 +1432,15 @@ function SalesPage() {
                         <div className="text-xs text-muted-foreground">
                           {item.price.toLocaleString()} ر.ي × {item.qty}
                         </div>
+                        <SaleLineWarehouse
+                          productName={item.product.name}
+                          productId={item.product.id}
+                          warehouseId={item.warehouseId}
+                          warehouses={warehouses}
+                          qty={qty}
+                          canSeeQuantity={canField("quantity")}
+                          onChange={(warehouseId) => updateCartItem(idx, { warehouseId })}
+                        />
                       </div>
                       <div className="flex items-center gap-1">
                         <Button
@@ -1455,7 +1467,7 @@ function SalesPage() {
                           size="icon"
                           variant="ghost"
                           className="size-7"
-                          onClick={() => addToCart(item.product, 1, item.tier)}
+                          onClick={() => addToCart(item.product, 1, item.tier, item.warehouseId)}
                         >
                           <Plus className="size-3" />
                         </Button>
@@ -2114,6 +2126,10 @@ function SalesPage() {
                         <thead>
                           <tr className="bg-gray-100">
                             <th className="border border-gray-300 p-1 text-right">الصنف</th>
+                            <th className="border border-gray-300 p-1">المستودع</th>
+                            {canField("shelf") && (
+                              <th className="border border-gray-300 p-1">الرف</th>
+                            )}
                             <th className="border border-gray-300 p-1">الكمية</th>
                             <th className="border border-gray-300 p-1">السعر</th>
                             <th className="border border-gray-300 p-1">الإجمالي</th>
@@ -2123,6 +2139,21 @@ function SalesPage() {
                           {cart.map((item, idx) => (
                             <tr key={idx}>
                               <td className="border border-gray-300 p-1">{item.product.name}</td>
+                              <td className="border border-gray-300 p-1 text-center">
+                                {warehouses.find((w) => w.id === (item.warehouseId || warehouse))
+                                  ?.name ?? "—"}
+                              </td>
+                              {canField("shelf") && (
+                                <td className="border border-gray-300 p-1 text-center">
+                                  {shelfLocation(
+                                    item.product,
+                                    item.warehouseId || warehouse,
+                                    shelfStock,
+                                    true,
+                                    canField("quantity"),
+                                  ) ?? "—"}
+                                </td>
+                              )}
                               <td className="border border-gray-300 p-1 text-center">{item.qty}</td>
                               <td className="border border-gray-300 p-1 text-center">
                                 {item.price.toFixed(2)}

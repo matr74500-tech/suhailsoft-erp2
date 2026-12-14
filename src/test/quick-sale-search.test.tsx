@@ -42,6 +42,7 @@ const fixtures = vi.hoisted(() => ({
     },
   ],
   errors: vi.fn(),
+  warehouses: [{ id: "w1", name: "الرئيسي" }],
   save: vi.fn(),
   queue: vi.fn(),
   post: vi.fn(),
@@ -50,6 +51,31 @@ const fixtures = vi.hoisted(() => ({
 
 vi.mock("@/components/AppShell", () => ({
   AppShell: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+vi.mock("@/components/SaleLineWarehouse", () => ({
+  SaleLineWarehouse: ({
+    productName,
+    warehouseId,
+    warehouses,
+    onChange,
+  }: {
+    productName: string;
+    warehouseId: string;
+    warehouses: { id: string; name: string }[];
+    onChange: (id: string) => void;
+  }) => (
+    <select
+      aria-label={`مستودع ${productName}`}
+      value={warehouseId}
+      onChange={(event) => onChange(event.target.value)}
+    >
+      {warehouses.map((warehouse) => (
+        <option key={warehouse.id} value={warehouse.id}>
+          {warehouse.name}
+        </option>
+      ))}
+    </select>
+  ),
 }));
 vi.mock("@/components/SalesWorkspace", () => ({
   SalesDocumentHeader: ({ actions }: { actions: ReactNode }) => <>{actions}</>,
@@ -62,7 +88,7 @@ vi.mock("@/components/SalesWorkspace", () => ({
 vi.mock("@/hooks/use-inventory", () => ({
   useInventory: () => ({
     products: fixtures.products,
-    warehouses: [{ id: "w1", name: "الرئيسي" }],
+    warehouses: fixtures.warehouses,
     exchangeRates: [{ currency_code: "YER", rate_to_yer: 1 }],
     qty: (id: string) => (id === "empty" ? 0 : 10),
   }),
@@ -194,10 +220,29 @@ describe("quick sale product search", () => {
 
 describe("quick sale checkout", () => {
   beforeEach(() => {
+    fixtures.warehouses.splice(0, fixtures.warehouses.length, { id: "w1", name: "الرئيسي" });
     fixtures.errors.mockClear();
     fixtures.save.mockReset().mockResolvedValue({ id: "invoice-1", number: "42" });
     fixtures.post.mockReset().mockResolvedValue("posted");
     fixtures.sharePdf.mockReset().mockResolvedValue("downloaded");
+  });
+
+  it("saves the selected warehouse independently for each line of the same product", async () => {
+    fixtures.warehouses.push({ id: "w2", name: "الفرعي" });
+    await openPage();
+    const result = () =>
+      within(screen.getByLabelText("نتائج بحث الأصناف")).getByRole("button", { name: /علبة حليب/ });
+    fireEvent.click(result());
+    fireEvent.change(screen.getByLabelText("مستودع علبة حليب"), { target: { value: "w2" } });
+    fireEvent.click(result());
+    expect(screen.getAllByLabelText("مستودع علبة حليب")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "المبلغ كاملًا" }));
+    fireEvent.click(screen.getByRole("button", { name: "ترحيل الفاتورة بدون طباعة" }));
+    await waitFor(() => expect(fixtures.save).toHaveBeenCalledTimes(1));
+    expect(fixtures.save.mock.calls[0]![0].lines).toEqual([
+      expect.objectContaining({ productId: "milk", warehouseId: "w2", quantity: 1 }),
+      expect.objectContaining({ productId: "milk", warehouseId: "w1", quantity: 1 }),
+    ]);
   });
 
   it("defaults to no tax, posts without printing, then offers the invoice on WhatsApp", async () => {

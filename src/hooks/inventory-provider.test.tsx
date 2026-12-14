@@ -12,6 +12,7 @@ const fixture = vi.hoisted(() => ({
   channelCount: 0,
   onChange: null as null | (() => void),
   nextProducts: [{ id: "a", name: "صنف أول" }],
+  shelves: [] as { product_id: string; warehouse_id: string; shelf: string; quantity: number }[],
   pending: null as null | Promise<{ data: unknown; error: null }>,
 }));
 
@@ -37,9 +38,18 @@ vi.mock("@/integrations/supabase/client", () => ({
       };
       return query;
     },
-    from: () => {
+    from: (table: string) => {
       const query = {
-        range: () => Promise.resolve({ data: [], count: 0, error: null }),
+        range: (from: number) =>
+          Promise.resolve(
+            table === "shelf_stock"
+              ? {
+                  data: fixture.shelves.slice(from, from + 1),
+                  count: fixture.shelves.length,
+                  error: null,
+                }
+              : { data: [], count: 0, error: null },
+          ),
         select: () => query,
         order: () => query,
         eq: () => query,
@@ -82,6 +92,11 @@ function Page({ children }: { children: ReactNode }) {
   return <InventoryProvider>{children}</InventoryProvider>;
 }
 
+function Shelves() {
+  const { shelfStock, loading } = useInventory();
+  return <div>{loading ? "loading" : shelfStock.map((row) => row.shelf).join(",")}</div>;
+}
+
 describe("shared inventory navigation", () => {
   beforeEach(() => {
     fixture.user = "user-a";
@@ -89,6 +104,7 @@ describe("shared inventory navigation", () => {
     fixture.channelCount = 0;
     fixture.pending = null;
     fixture.nextProducts = [{ id: "a", name: "صنف أول" }];
+    fixture.shelves = [];
     fixture.onChange = null;
   });
   afterEach(() => vi.useRealTimers());
@@ -119,6 +135,19 @@ describe("shared inventory navigation", () => {
     act(() => window.dispatchEvent(new Event("online")));
     await screen.findByText("screen3: بعد الاتصال");
     expect(fixture.requests).toBe(3);
+  });
+
+  it("loads all shelf balances when the server returns smaller pages", async () => {
+    fixture.shelves = [
+      { product_id: "a", warehouse_id: "w", shelf: "أول", quantity: 1 },
+      { product_id: "a", warehouse_id: "w", shelf: "ثان", quantity: 2 },
+    ];
+    render(
+      <Page>
+        <Shelves />
+      </Page>,
+    );
+    expect(await screen.findByText("أول,ثان")).toBeInTheDocument();
   });
 
   it("clears the prior account immediately on account change", async () => {

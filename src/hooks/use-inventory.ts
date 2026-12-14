@@ -109,7 +109,17 @@ export function useInventoryData(active: boolean) {
         supabase.from("custom_fields").select("*").order("created_at"),
         supabase.from("app_settings").select("*").eq("id", 1).maybeSingle(),
         supabase.from("stock_minimums").select("*"),
-        supabase.from("shelf_stock").select("*"),
+        catalogPages(
+          (start, end) =>
+            supabase
+              .from("shelf_stock")
+              .select("*", { count: "exact" })
+              .order("product_id")
+              .order("warehouse_id")
+              .order("shelf")
+              .range(start, end),
+          (row) => JSON.stringify([row.product_id, row.warehouse_id, row.shelf]),
+        ),
         supabase.from("currencies").select("*").order("code"),
         supabase
           .from("exchange_rates")

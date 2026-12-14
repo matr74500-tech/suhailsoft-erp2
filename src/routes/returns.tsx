@@ -62,6 +62,7 @@ type RefundKind = "cash" | "credit";
 type ReturnLine = {
   salesItemId: string;
   productId: string;
+  warehouseId: string;
   name: string;
   soldQty: number;
   unitPrice: number;
@@ -90,11 +91,12 @@ function fmtDate(value: string | null): string {
   }
 }
 
-function ReturnsPage() {
+export function ReturnsPage() {
   const { canAction } = useAuth();
   const { products, warehouses } = useInventory();
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [selected, setSelected] = useState<Invoice | null>(null);
+  const [warehouseChoice, setWarehouseChoice] = useState("");
   const [lines, setLines] = useState<ReturnLine[]>([]);
   const [refundKind, setRefundKind] = useState<RefundKind>("cash");
   const [notes, setNotes] = useState("");
@@ -166,6 +168,7 @@ function ReturnsPage() {
       const built: ReturnLine[] = (data ?? []).map((line) => ({
         salesItemId: line.id,
         productId: line.product_id,
+        warehouseId: line.warehouse_id ?? selected.warehouse_id ?? "",
         name: productMap.get(line.product_id)?.name ?? line.product_id,
         soldQty: Number(line.quantity),
         unitPrice: Number(line.unit_price_yer),
@@ -206,11 +209,16 @@ function ReturnsPage() {
       toast.error("الصنف غير موجود");
       return;
     }
-    const line = lines.find((l) => l.productId === found.id);
-    if (!line) {
+    const matchingLines = lines.filter((l) => l.productId === found.id);
+    if (!matchingLines.length) {
       toast.error("هذا الصنف غير موجود في الفاتورة المختارة");
       return;
     }
+    if (matchingLines.length > 1) {
+      toast.error("الصنف موجود في أكثر من بند؛ أدخل الكمية في البند المطلوب يدويًا");
+      return;
+    }
+    const line = matchingLines[0]!;
     const isRepeat = scannedRef.current === code;
     scannedRef.current = code;
     if (isRepeat && Number(line.returnQty) > 0) {
@@ -221,11 +229,16 @@ function ReturnsPage() {
   }
 
   const includedLines = lines.filter((l) => Number(l.returnQty) > 0);
+  const hasRepeatedProduct = new Set(lines.map((line) => line.productId)).size < lines.length;
+  const sourceWarehouses = new Set(includedLines.map((line) => line.warehouseId).filter(Boolean));
+  const returnWarehouse =
+    warehouseChoice || (sourceWarehouses.size === 1 ? ([...sourceWarehouses][0] ?? "") : "");
   const total = includedLines.reduce((sum, l) => sum + Number(l.returnQty) * l.unitPrice, 0);
   const overReturn = includedLines.some((l) => Number(l.returnQty) > l.soldQty);
 
   const selectInvoice = (inv: Invoice) => {
     setSelected(inv);
+    setWarehouseChoice("");
     setNotes("");
     setRefundKind("cash");
     setLines([]);
@@ -248,6 +261,10 @@ function ReturnsPage() {
       toast.error("كمية المرتجع أكبر من الكمية المباعة");
       return;
     }
+    if (!returnWarehouse || !warehouses.some((warehouse) => warehouse.id === returnWarehouse)) {
+      toast.error("اختر مستودع المرتجع");
+      return;
+    }
     if (refundKind === "credit" && !selected.customer_id) {
       toast.error("هذه الفاتورة بلا عميل؛ اختر الرد النقدي");
       return;
@@ -259,7 +276,7 @@ function ReturnsPage() {
       _invoice_id: selected.id?.trim(),
       _customer_id: selected.customer_id?.trim() || "",
       _customer_name: selected.customer_name ?? "",
-      _warehouse: selected.warehouse_id?.trim() || "",
+      _warehouse: returnWarehouse,
       _currency_code: selected.currency_code,
       _rate_to_yer: Number(selected.exchange_rate_to_yer) || 1,
       _refund_kind: refundKind,
@@ -314,6 +331,7 @@ function ReturnsPage() {
 
   const resetBuilder = () => {
     setSelected(null);
+    setWarehouseChoice("");
     setLines([]);
     setNotes("");
     setRefundKind("cash");
@@ -396,6 +414,12 @@ function ReturnsPage() {
                 </div>
 
                 <div className="overflow-x-auto">
+                  {hasRepeatedProduct && (
+                    <p role="status" className="text-sm text-amber-700 dark:text-amber-400 mb-2">
+                      يظهر الصنف في أكثر من بند. راجع المرتجعات السابقة، وسجّل كل بند في مرتجع مستقل
+                      بالتتابع حتى لا تتجاوز الكمية المباعة.
+                    </p>
+                  )}
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="text-right text-muted-foreground border-b">
@@ -413,6 +437,10 @@ function ReturnsPage() {
                             <div className="max-w-40 truncate">{l.name}</div>
                             <div className="text-xs text-muted-foreground">
                               {l.unitPrice.toLocaleString("ar")} / وحدة
+                            </div>
+                            <div className="text-xs text-muted-foreground">
+                              مستودع البيع:{" "}
+                              {warehouses.find((w) => w.id === l.warehouseId)?.name ?? "—"}
                             </div>
                           </td>
                           <td className="p-2">{l.soldQty}</td>
@@ -480,6 +508,24 @@ function ReturnsPage() {
                 </div>
 
                 <div className="flex flex-wrap items-end gap-3">
+                  <div>
+                    <div className="text-xs text-muted-foreground mb-1">مستودع المرتجع</div>
+                    <Select value={returnWarehouse} onValueChange={setWarehouseChoice}>
+                      <SelectTrigger aria-label="مستودع المرتجع" className="w-40">
+                        <SelectValue placeholder="اختر المستودع" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {warehouses.map((warehouse) => (
+                          <SelectItem key={warehouse.id} value={warehouse.id}>
+                            {warehouse.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      تُضاف جميع أصناف المرتجع إلى المستودع المختار.
+                    </p>
+                  </div>
                   <div>
                     <div className="text-xs text-muted-foreground mb-1">طريقة الرد</div>
                     <Select
