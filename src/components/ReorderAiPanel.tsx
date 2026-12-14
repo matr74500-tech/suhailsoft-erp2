@@ -155,8 +155,11 @@ export function ReorderAiPanel() {
           {result.itemsAnalyzed > 0 && (
             <div className="text-xs font-bold text-muted-foreground">
               تم تحليل {result.itemsAnalyzed} صنفًا و{result.salesLines} بند بيع من النظام
-              {result.salesLines === 0 &&
-                " (لا توجد مبيعات مرحّلة في الفترة أو لا تملك صلاحية قراءتها)"}
+              {!result.salesAvailable
+                ? " (المبيعات غير متاحة بسبب صلاحيات الحساب)"
+                : result.salesLines === 0
+                  ? " (لا توجد مبيعات مرحّلة في الفترة)"
+                  : ""}
             </div>
           )}
           <div>
