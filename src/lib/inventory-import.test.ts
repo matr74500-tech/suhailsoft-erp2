@@ -2,15 +2,17 @@ import { expect, it, vi } from "vitest";
 import { writeInventoryImport } from "./inventory-import";
 
 it("imports a 661-item workbook in batches while reporting confirmed progress", async () => {
-  const insert = vi.fn(async () => ({ error: null }));
+  const insert = vi.fn(async (_batch: number[]) => ({ error: null }));
   const update = vi.fn(async () => ({ error: null, count: 1 }));
   const onProgress = vi.fn();
   const rows = Array.from({ length: 661 }, (_, i) => ({ rowNumber: i + 2, values: i }));
   const result = await writeInventoryImport(rows, { insert, update, onProgress });
-  expect(insert).toHaveBeenCalledTimes(27);
+  expect(insert.mock.calls.map(([batch]) => batch.length)).toEqual([
+    100, 100, 100, 100, 100, 100, 61,
+  ]);
   expect(update).not.toHaveBeenCalled();
   expect(result).toEqual({ added: 661, updated: 0, total: 661 });
-  expect(onProgress).toHaveBeenNthCalledWith(2, { added: 25, updated: 0, total: 661 });
+  expect(onProgress).toHaveBeenNthCalledWith(2, { added: 100, updated: 0, total: 661 });
 });
 
 it("stops a hung update, aborts the request and reports only confirmed rows", async () => {

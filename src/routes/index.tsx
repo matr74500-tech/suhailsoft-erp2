@@ -33,6 +33,7 @@ import {
   ListTree,
   FileSearch,
   ChartNoAxesCombined,
+  ChevronDown,
   Barcode,
   X,
   type LucideIcon,
@@ -104,6 +105,7 @@ const ICONS: Record<string, LucideIcon> = {
   ListTree,
   FileSearch,
   ChartNoAxesCombined,
+  ChevronDown,
   Barcode,
 };
 const GROUPS = [
@@ -114,26 +116,28 @@ const GROUPS = [
     tone: "bg-secondary text-primary",
   },
   {
-    id: "accounting",
-    label: "المحاسبة والمالية",
-    icon: Scale,
-    tone: "bg-success-soft text-success",
-  },
-  { id: "inventory", label: "المخزون والمستودعات", icon: Boxes, tone: "bg-info-soft text-info" },
-  {
     id: "purchases",
     label: "المشتريات والموردون",
     icon: Truck,
     tone: "bg-warning-soft text-warning-foreground",
   },
+  { id: "inventory", label: "المخزون والمستودعات", icon: Boxes, tone: "bg-info-soft text-info" },
+  { id: "finance", label: "الصندوق والمالية", icon: Wallet, tone: "bg-success-soft text-success" },
+  { id: "accounting", label: "المحاسبة", icon: Scale, tone: "bg-success-soft text-success" },
   {
-    id: "tools",
-    label: "التقارير والإدارة",
+    id: "reports",
+    label: "التقارير",
     icon: ChartNoAxesCombined,
     tone: "bg-secondary text-primary",
   },
+  {
+    id: "settings",
+    label: "الإعدادات والإدارة",
+    icon: Settings,
+    tone: "bg-secondary text-primary",
+  },
 ] as const;
-const PRIMARY_IDS = ["quick", "invoice", "purchases", "receipt", "payment", "journal"];
+const PRIMARY_IDS = ["pos", "quick", "invoice", "purchases", "receipt", "payment", "journal"];
 type RecentInvoice = Pick<
   Tables<"sales_invoices">,
   "id" | "number" | "customer_name" | "total_yer" | "status" | "created_at"
@@ -178,7 +182,7 @@ function Dashboard() {
     loading: inventoryLoading,
     reload: reloadInventory,
   } = useInventory();
-  const { canPage, canField, session, username } = useAuth();
+  const { canPage, canField, can, session, username } = useAuth();
   const { shortcuts: savedShortcuts, reload: reloadShortcuts } = useHomeShortcuts();
   const [query, setQuery] = useState("");
   const [activeGroup, setActiveGroup] = useState("all");
@@ -226,10 +230,13 @@ function Dashboard() {
     void loadSales();
   }, [loadSales]);
 
-  const shortcuts = useMemo(() => availableDashboardShortcuts(canPage), [canPage]);
+  const shortcuts = useMemo(
+    () => availableDashboardShortcuts(canPage, can("admin")),
+    [canPage, can],
+  );
   const favorites = useMemo(
-    () => resolveSavedShortcuts(savedShortcuts, canPage),
-    [savedShortcuts, canPage],
+    () => resolveSavedShortcuts(savedShortcuts, canPage, can("admin")),
+    [savedShortcuts, canPage, can],
   );
   const primary = PRIMARY_IDS.flatMap((id) => {
     const item = shortcuts.find((item) => item.id === id);
@@ -324,7 +331,7 @@ function Dashboard() {
         {primary.length > 0 && (
           <section aria-label="العمليات اليومية" className="space-y-4">
             <h2 className="text-lg font-bold">العمليات اليومية</h2>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {primary.map((item) => (
                 <Shortcut key={item.id} item={item} prominent />
               ))}
@@ -396,7 +403,7 @@ function Dashboard() {
               )}
             </div>
           </div>
-          <Tabs value={activeGroup} onValueChange={setActiveGroup}>
+          <Tabs dir="rtl" value={activeGroup} onValueChange={setActiveGroup}>
             <TabsList className="h-auto w-full flex-wrap justify-start gap-1 bg-transparent p-0">
               <TabsTrigger value="all">الكل</TabsTrigger>
               {availableGroups.map((group) => (
@@ -416,18 +423,26 @@ function Dashboard() {
               {availableGroups.map((group) => {
                 const items = filtered.filter((item) => item.group === group.id);
                 return items.length ? (
-                  <section key={group.id} aria-label={group.label} className="space-y-3">
-                    <h3 className="flex items-center gap-2 text-sm font-bold text-muted-foreground">
+                  <details
+                    key={`${group.id}:${activeGroup}:${Boolean(query.trim())}`}
+                    open={activeGroup !== "all" || Boolean(query.trim())}
+                    className="group rounded-lg border bg-card"
+                  >
+                    <summary className="flex cursor-pointer items-center gap-2 px-4 py-3 text-sm font-bold text-foreground">
                       <group.icon className="size-4" />
                       {group.label}
                       <Badge variant="secondary">{items.length}</Badge>
-                    </h3>
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+                      <ChevronDown
+                        className="ms-auto size-4 transition-transform group-open:rotate-180"
+                        aria-hidden="true"
+                      />
+                    </summary>
+                    <div className="grid gap-3 px-4 pb-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
                       {items.map((item) => (
                         <Shortcut key={item.id} item={item} />
                       ))}
                     </div>
-                  </section>
+                  </details>
                 ) : null;
               })}
             </div>

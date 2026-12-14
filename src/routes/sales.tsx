@@ -1,4 +1,6 @@
-import { useState, useRef, useEffect, useCallback, type FormEvent } from "react";
+import { catalogMatcher } from "@/lib/catalog-search";
+import { availableProductsFirst } from "@/lib/sales-product-order";
+import { useState, useRef, useEffect, useCallback, useMemo, type FormEvent } from "react";
 import { createFileRoute, Outlet, useLocation } from "@tanstack/react-router";
 import {
   Search,
@@ -129,11 +131,13 @@ function SalesPage() {
   const { setting: uiSetting } = useUiTheme();
   const { products, warehouses, qty, reload, currencies, exchangeRates, settings } = useInventory();
   const { view } = Route.useSearch();
+  const navigateSales = Route.useNavigate();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [drafts, setDrafts] = useState<SalesInvoice[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
+  const cartRef = useRef(cart);
+  cartRef.current = cart;
   const [q, setQ] = useState("");
-  const [searchResults, setSearchResults] = useState<Product[]>([]);
   const [showSearchDropdown, setShowSearchDropdown] = useState(false);
   const [showTierColumn, setShowTierColumn] = useState(true);
   const [warehouse, setWarehouse] = useState<string | undefined>(() => warehouses[0]?.id);
@@ -174,6 +178,12 @@ function SalesPage() {
   const salesDefaultsAppliedRef = useRef(false);
 
   const paymentMethods = (settings?.payment_methods as string[]) ?? DEFAULT_PAYMENT_METHODS;
+  const saleWarehouse = warehouse ?? warehouses[0]?.id;
+  const orderedProducts = useMemo(() => {
+    const matches = products.filter(catalogMatcher(products, q));
+    return availableProductsFirst(matches, (p) => qty(p.id, saleWarehouse) > 0);
+  }, [products, q, qty, saleWarehouse]);
+  const searchResults = q.trim() ? orderedProducts.slice(0, 8) : [];
 
   useEffect(() => {
     let active = true;
@@ -382,7 +392,8 @@ function SalesPage() {
   }, [salesSettings, view, warehouses, customerId, currencies, paymentMethods]);
 
   useEffect(() => {
-    if (!salesDefault) return;
+    // A mode change may load different defaults; never replace an active invoice's values.
+    if (!salesDefault || cartRef.current.length > 0) return;
     if (salesDefault.default_tier) setDefaultTier(salesDefault.default_tier as PriceKey);
     if (
       salesDefault.default_currency_code &&
@@ -1173,8 +1184,29 @@ function SalesPage() {
   const storeInfo =
     "مكتبة ومحلات الإخوة - ذمار، جولة رداع، سوق عنس، أمام فندق الأهرام، ت: 777758043 - 771508085";
 
-  // Auto-save draft to localStorage on every change, restore on mount
+  // Restore before writing, so navigation or a refresh cannot erase the existing draft.
+  const [localDraftRestored, setLocalDraftRestored] = useState(false);
   useEffect(() => {
+    try {
+      const raw = localStorage.getItem("sales_draft_v1");
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (saved.cart?.length) setCart(saved.cart);
+        if (saved.customerId) setCustomerId(saved.customerId);
+        if (saved.warehouse) setWarehouse(saved.warehouse);
+        if (saved.currency) setCurrency(saved.currency);
+        if (saved.paymentMethod) setPaymentMethod(saved.paymentMethod);
+        if (saved.discount !== undefined) setDiscount(String(saved.discount));
+        if (saved.tax !== undefined) setTax(String(saved.tax));
+      }
+    } catch {
+      // Ignore unreadable local drafts.
+    }
+    setLocalDraftRestored(true);
+  }, []);
+
+  useEffect(() => {
+    if (!localDraftRestored) return;
     const key = "sales_draft_v1";
     const save = () => {
       try {
@@ -1210,32 +1242,15 @@ function SalesPage() {
     window.addEventListener("pagehide", handlePageHide);
     window.addEventListener("visibilitychange", handleVisibilityChange);
 
-    // Restore on mount
-    try {
-      const raw = localStorage.getItem(key);
-      if (raw) {
-        const saved = JSON.parse(raw);
-        if (saved.cart?.length) setCart(saved.cart);
-        if (saved.customerId) setCustomerId(saved.customerId);
-        if (saved.warehouse) setWarehouse(saved.warehouse);
-        if (saved.currency) setCurrency(saved.currency);
-        if (saved.paymentMethod) setPaymentMethod(saved.paymentMethod);
-        if (saved.discount !== undefined) setDiscount(String(saved.discount));
-        if (saved.tax !== undefined) setTax(String(saved.tax));
-      }
-    } catch {
-      // ignore restore errors
-    }
-
     return () => {
       window.removeEventListener("beforeunload", handleBeforeUnload);
       window.removeEventListener("pagehide", handlePageHide);
       window.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [cart, customerId, warehouse, currency, paymentMethod, discount, tax]);
+  }, [localDraftRestored, cart, customerId, warehouse, currency, paymentMethod, discount, tax]);
 
   return (
-    <AppShell title="وحدة المبيعات والفواتير (POS & NewInvoice)">
+    <AppShell title="وحدة المبيعات والمسودات">
       {drafts.length > 0 && (
         <section className="mb-4 rounded-xl bg-card p-4 shadow-card">
           <h2 className="mb-3 font-bold">المسودات المحفوظة</h2>
@@ -1255,10 +1270,19 @@ function SalesPage() {
           </div>
         </section>
       )}
-      <Tabs defaultValue={view} dir="rtl" className="space-y-4">
+      <Tabs
+        value={view}
+        onValueChange={(next) => {
+          if (next === "pos" || next === "invoice") {
+            void navigateSales({ search: { view: next }, replace: true });
+          }
+        }}
+        dir="rtl"
+        className="space-y-4"
+      >
         <TabsList className="grid w-full grid-cols-2 max-w-md">
-          <TabsTrigger value="pos">نقطة البيع السريع (FastPOS)</TabsTrigger>
-          <TabsTrigger value="invoice">فاتورة مبيعات تفصيلية (NewInvoice)</TabsTrigger>
+          <TabsTrigger value="pos">بيع سريع</TabsTrigger>
+          <TabsTrigger value="invoice">فاتورة مفصّلة</TabsTrigger>
         </TabsList>
 
         <TabsContent value="pos" className="space-y-4">
@@ -1274,35 +1298,23 @@ function SalesPage() {
                     onChange={(e) => {
                       const val = e.target.value;
                       setQ(val);
-                      if (val.trim()) {
-                        const matches = products.filter(
-                          (p) =>
-                            p.name.includes(val) ||
-                            p.code?.includes(val) ||
-                            p.barcode?.includes(val),
-                        );
-                        setSearchResults(matches.slice(0, 8));
-                        setShowSearchDropdown(true);
-                      } else {
-                        setSearchResults([]);
-                        setShowSearchDropdown(false);
-                      }
+                      setShowSearchDropdown(Boolean(val.trim()));
                     }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
                         e.preventDefault();
-                        const p =
-                          findByCode(products, q) || products.find((x) => x.name.includes(q));
-                        if (p) {
+                        if (!q.trim()) return;
+                        const p = findByCode(products, q) || orderedProducts[0];
+                        if (p && qty(p.id, saleWarehouse) <= 0) {
+                          toast.error(`غير متوفر في المستودع المحدد: ${p.name}`);
+                        } else if (p) {
                           addToCart(p, 1, defaultTier);
-                          setSearchResults([]);
                           setShowSearchDropdown(false);
                         } else {
                           toast.error("الصنف غير موجود");
                         }
                       }
                       if (e.key === "Escape") {
-                        setSearchResults([]);
                         setShowSearchDropdown(false);
                       }
                     }}
@@ -1310,7 +1322,7 @@ function SalesPage() {
                   {showSearchDropdown && searchResults.length > 0 && (
                     <div className="absolute z-50 mt-1 w-full bg-card border border-border rounded-xl shadow-xl max-h-48 overflow-y-auto">
                       {searchResults.map((p) => {
-                        const stock = qty(p.id);
+                        const stock = qty(p.id, saleWarehouse);
                         return (
                           <button
                             key={p.id}
@@ -1319,7 +1331,6 @@ function SalesPage() {
                               ev.stopPropagation();
                               addToCart(p, 1, defaultTier);
                               setQ("");
-                              setSearchResults([]);
                               setShowSearchDropdown(false);
                             }}
                             disabled={!stock || stock <= 0}
@@ -1364,46 +1375,39 @@ function SalesPage() {
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 max-h-[70vh] overflow-y-auto p-2">
-                {products
-                  .filter(
-                    (p) =>
-                      !q || p.name.includes(q) || p.code?.includes(q) || p.barcode?.includes(q),
-                  )
-                  .slice(0, 36)
-                  .map((p) => {
-                    const stock = qty(p.id);
-                    const lowStock =
-                      Number(p.reorder_level) > 0 && stock <= Number(p.reorder_level);
-                    return (
-                      <button
-                        key={p.id}
-                        onClick={() => addToCart(p, 1, defaultTier)}
-                        disabled={!stock || stock <= 0}
-                        className={cn(
-                          "rounded-xl p-3 text-right hover:border-primary border transition-all flex flex-col justify-between h-32 group",
-                          !stock || stock <= 0
-                            ? "bg-muted/50 text-muted-foreground cursor-not-allowed opacity-50"
-                            : "bg-card shadow-sm border-border hover:bg-accent/50",
-                          lowStock && "border-amber-200 hover:border-amber-400",
-                        )}
-                      >
-                        <div className="font-semibold text-sm line-clamp-2 text-foreground">
-                          {p.name}
-                        </div>
-                        <div className="mt-auto flex justify-between items-end pt-2">
-                          <span className="text-primary font-bold text-sm">
-                            {Number(getPriceByKey(p, defaultTier) ?? p.price).toLocaleString()} ر.ي
-                          </span>
-                          <Badge
-                            variant={lowStock ? "destructive" : "secondary"}
-                            className="text-xs px-2 py-1"
-                          >
-                            {lowStock ? "ناقص" : `رصيد: ${stock}`}
-                          </Badge>
-                        </div>
-                      </button>
-                    );
-                  })}
+                {orderedProducts.slice(0, 36).map((p) => {
+                  const stock = qty(p.id, saleWarehouse);
+                  const lowStock = Number(p.reorder_level) > 0 && stock <= Number(p.reorder_level);
+                  return (
+                    <button
+                      key={p.id}
+                      onClick={() => addToCart(p, 1, defaultTier)}
+                      disabled={!stock || stock <= 0}
+                      className={cn(
+                        "rounded-xl p-3 text-right hover:border-primary border transition-all flex flex-col justify-between h-32 group",
+                        !stock || stock <= 0
+                          ? "bg-muted/50 text-muted-foreground cursor-not-allowed opacity-50"
+                          : "bg-card shadow-sm border-border hover:bg-accent/50",
+                        lowStock && "border-amber-200 hover:border-amber-400",
+                      )}
+                    >
+                      <div className="font-semibold text-sm line-clamp-2 text-foreground">
+                        {p.name}
+                      </div>
+                      <div className="mt-auto flex justify-between items-end pt-2">
+                        <span className="text-primary font-bold text-sm">
+                          {Number(getPriceByKey(p, defaultTier) ?? p.price).toLocaleString()} ر.ي
+                        </span>
+                        <Badge
+                          variant={lowStock ? "destructive" : "secondary"}
+                          className="text-xs px-2 py-1"
+                        >
+                          {stock <= 0 ? "نافد" : lowStock ? "ناقص" : `رصيد: ${stock}`}
+                        </Badge>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -1636,9 +1640,7 @@ function SalesPage() {
           <div className="rounded-xl bg-card shadow-card p-6 space-y-4 max-w-4xl mx-auto">
             <div className="border-b pb-4 text-center">
               <h2 className="font-bold text-xl">{storeInfo}</h2>
-              <p className="text-xs text-muted-foreground mt-1">
-                فاتورة مبيعات تفصيلية (NewInvoice)
-              </p>
+              <p className="text-xs text-muted-foreground mt-1">فاتورة مفصّلة</p>
             </div>
 
             <div className="grid sm:grid-cols-3 gap-3">

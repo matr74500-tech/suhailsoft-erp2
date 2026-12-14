@@ -3,6 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import {
   getAllowedRpcNames,
   getRpcQueue,
+  pauseStockConflict,
   recordRpcFailure,
   removeRpc,
   setRpcConflict,
@@ -80,26 +81,58 @@ async function detectCatalogSettingConflict(item: QueuedRpc): Promise<ConflictIn
   return buildConflictInfo(item, data);
 }
 
-export async function syncQueuedRpc(options?: { forceIds?: string[] }): Promise<{
+type SyncResult = {
   synced: number;
   remaining: number;
   errors: string[];
   failedIds: string[];
-}> {
+};
+
+let currentSync: Promise<SyncResult> | undefined;
+
+export async function syncQueuedRpc(options?: { forceIds?: string[] }): Promise<SyncResult> {
+  // Online events, the timer and route remounts may all request the same replay.
+  if (currentSync) {
+    if (!options?.forceIds?.length) return currentSync;
+    await currentSync.catch(() => undefined);
+    return syncQueuedRpc(options);
+  }
+  currentSync = runQueuedRpc(options).finally(() => {
+    currentSync = undefined;
+  });
+  return currentSync;
+}
+
+async function runQueuedRpc(options?: { forceIds?: string[] }): Promise<SyncResult> {
   const queue = await getRpcQueue();
   const { data: authData } = await supabase.auth.getSession();
-  const allowedRpcNames = await getAllowedRpcNames();
+  if (!queue.length) return { synced: 0, remaining: 0, errors: [], failedIds: [] };
+  let allowedRpcNames: Set<string>;
+  try {
+    allowedRpcNames = await getAllowedRpcNames();
+  } catch {
+    return {
+      synced: 0,
+      remaining: queue.length,
+      errors: ["تعذّر التحقق من الصلاحيات؛ بقيت العمليات محفوظة للمزامنة"],
+      failedIds: [],
+    };
+  }
   let synced = 0;
   const errors: string[] = [];
   const failedIds: string[] = [];
   const force = new Set(options?.forceIds ?? []);
+  const pending = new Set(queue.map((item) => item.id));
   const fail = async (id: string, message: string) => {
     errors.push(message);
     failedIds.push(id);
     await recordRpcFailure(id);
   };
   for (const item of queue) {
+    if (options?.forceIds?.length && !force.has(item.id)) continue;
+    if (item.stockConflict && !force.has(item.id)) continue;
     if (item.status === "manual") continue;
+    if (item.after && pending.has(item.after)) continue;
     if (!allowedRpcNames.has(item.name)) {
       errors.push(`RPC محظور على طابور الأوفلاين: ${item.name}`);
       await recordRpcFailure(item.id);
@@ -158,16 +191,28 @@ export async function syncQueuedRpc(options?: { forceIds?: string[] }): Promise<
           continue;
         }
       }
-      const rpc = supabase.rpc as unknown as (
-        name: string,
-        args: Record<string, unknown>,
-      ) => Promise<{ error: { message: string } | null }>;
-      const { error } = await rpc(item.name, item.args);
+      const client = supabase as unknown as {
+        rpc: (
+          name: string,
+          args: Record<string, unknown>,
+        ) => Promise<{ error: { message: string } | null }>;
+      };
+      const { error } = await client.rpc(item.name, item.args);
       if (error) {
+        if (
+          (item.name === "post_sale_offline" || item.name === "post_sale_with_payments") &&
+          /الرصيد غير كاف|المخزون غير كاف|insufficient stock/i.test(error.message)
+        ) {
+          await pauseStockConflict(item.id);
+          errors.push("الرصيد غير كافٍ؛ راجع مخزون الفاتورة ثم أعد المزامنة");
+          failedIds.push(item.id);
+          continue;
+        }
         await fail(item.id, `${item.name}: ${error.message}`);
         continue;
       }
       await removeRpc(item.id);
+      pending.delete(item.id);
       synced++;
     } catch (error) {
       await fail(

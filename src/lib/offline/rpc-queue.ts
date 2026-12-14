@@ -1,5 +1,6 @@
 import type { Json } from "@/integrations/supabase/types";
 import { supabase } from "@/integrations/supabase/client";
+import { getPrivateSnapshot, savePrivateSnapshot } from "./inventory-cache";
 
 const DB_NAME = "smart-inventory-outbox";
 const STORE_NAME = "rpc_operations";
@@ -41,7 +42,9 @@ export type QueuedRpc = {
   createdAt: number;
   attempts: number;
   ownerId?: string;
+  after?: string;
   conflict?: ConflictInfo;
+  stockConflict?: boolean;
   status?: "manual";
 };
 
@@ -49,46 +52,25 @@ export const RPC_MAX_ATTEMPTS = 6;
 export const RPC_BACKOFF_BASE_MS = 4000;
 export const RPC_BACKOFF_MAX_MS = 5 * 60 * 1000;
 
-export async function getAllowedRpcNames(): Promise<Set<string>> {
-  const FALLBACK_ALLOWED = new Set([
-    "save_payment_plan",
-    "save_sale_draft_offline",
-    "save_purchase_order_draft_offline",
-    "post_sale_offline",
-    "post_return_offline",
-    "post_purchase_offline",
-    "set_stock_offline",
-    "set_stock_batch_offline",
-    "transfer_shelf_stock_offline",
-    "close_daily_cash_offline",
-    "save_voucher_draft_offline",
-    "post_voucher_offline",
-    "save_customer_offline",
-    "save_supplier_offline",
-    "save_product_supplier_offline",
-    "save_product_offline",
-    "save_product_units_offline",
-    "save_product_opening_balances_offline",
-    "save_product_suppliers_offline",
-    "save_catalog_setting_offline",
-    "upload_product_image_offline",
-    "record_general_expense_offline",
-  ]);
-  try {
-    const { data, error } = await supabase
-      .from("offline_rpc_allowlist" as never)
-      .select("rpc_name")
-      .eq("allowed", true);
-    if (error || !data) return FALLBACK_ALLOWED;
-    return new Set((data ?? []).map((row) => String((row as Record<string, unknown>)["rpc_name"])));
-  } catch {
-    return FALLBACK_ALLOWED;
-  }
+const RPC_PERMISSIONS_KEY = "offline-rpc-permissions";
+export const RPC_QUEUE_CHANGED = "offline-rpc-queue-changed";
+
+export async function getAllowedRpcNames(signal?: AbortSignal): Promise<Set<string>> {
+  const query = supabase
+    .from("offline_rpc_allowlist" as never)
+    .select("rpc_name")
+    .eq("allowed", true);
+  const { data, error } = await (signal ? query.abortSignal(signal) : query);
+  if (error || !data) throw new Error("تعذّر التحقق من العمليات المسموح بها دون اتصال");
+  return new Set(data.map((row) => String((row as Record<string, unknown>)["rpc_name"])));
 }
 
-async function assertAllowedRpc(name: string, allowed: Set<string> | undefined) {
-  if (allowed && !allowed.has(name)) {
-    throw new Error("RPC محظور على طابور الأوفلاين من الخادم");
+export async function prepareRpcPermissions(userId: string, signal: AbortSignal) {
+  try {
+    const allowed = await getAllowedRpcNames(signal);
+    if (!signal.aborted) await savePrivateSnapshot(userId, RPC_PERMISSIONS_KEY, [...allowed]);
+  } catch {
+    // Leave the last verified list available during a temporary connection failure.
   }
 }
 
@@ -163,42 +145,96 @@ function openDb(): Promise<IDBDatabase | null> {
   }).catch((): null => null);
 }
 
-async function persistRpcItem(item: QueuedRpc): Promise<void> {
+async function persistRpcItems(items: QueuedRpc[]): Promise<void> {
   const db = await openDb();
-  if (!db) {
-    await withFallbackMutex(() => {
-      fallbackWrite([...fallbackRead().filter((entry) => entry.id !== item.id), item]);
-    });
-    return;
-  }
-  await new Promise<void>((resolve, reject) => {
-    const request = db.transaction(STORE_NAME, "readwrite").objectStore(STORE_NAME).put(item);
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject(request.error);
-  }).catch(() =>
+  const putFallback = () =>
     withFallbackMutex(() => {
-      fallbackWrite([...fallbackRead().filter((entry) => entry.id !== item.id), item]);
-    }),
-  );
-  db.close();
+      const queue = new Map(fallbackRead().map((entry) => [entry.id, entry]));
+      for (const item of items) queue.set(item.id, item);
+      fallbackWrite([...queue.values()]);
+    });
+  if (!db) return putFallback();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+      const store = tx.objectStore(STORE_NAME);
+      try {
+        for (const item of items) store.put(item);
+      } catch {
+        tx.abort();
+      }
+    }).catch(putFallback);
+  } finally {
+    db.close();
+  }
 }
 
-export async function enqueueRpc(
-  operation: Omit<QueuedRpc, "createdAt" | "attempts">,
-): Promise<void> {
+function persistRpcItem(item: QueuedRpc) {
+  return persistRpcItems([item]);
+}
+
+type NewRpc = Omit<QueuedRpc, "createdAt" | "attempts" | "ownerId">;
+
+/** Store dependent operations together, in order, or leave the queue unchanged. */
+export async function enqueueRpcs(operations: NewRpc[]): Promise<void> {
   const existing = await getRpcQueue();
-  if (existing.some((item) => item.id === operation.id)) return;
-  const allowedRpcNames = await getAllowedRpcNames();
-  await assertAllowedRpc(operation.name, allowedRpcNames);
+  const pending = operations.filter(({ id }) => !existing.some((item) => item.id === id));
+  if (!pending.length) return;
   const { data: authData } = await supabase.auth.getSession();
   if (!authData.session) throw new Error("سجّل الدخول أولًا ليتم ربط العملية بحسابك وحفظها بأمان");
-  const item: QueuedRpc = {
-    ...operation,
-    createdAt: Math.max(Date.now(), (existing.at(-1)?.createdAt ?? 0) + 1),
-    attempts: 0,
-    ownerId: authData.session.user.id,
-  };
-  await persistRpcItem(item);
+  const ownerId = authData.session.user.id;
+  let allowed: Set<string> | undefined;
+  if (typeof navigator === "undefined" || navigator.onLine) {
+    try {
+      allowed = await getAllowedRpcNames();
+      await savePrivateSnapshot(ownerId, RPC_PERMISSIONS_KEY, [...allowed]);
+    } catch {
+      // The browser can report online even when the server is unreachable.
+    }
+  }
+  if (!allowed) {
+    const cached = await getPrivateSnapshot<string[]>(ownerId, RPC_PERMISSIONS_KEY);
+    if (!cached) throw new Error("اتصل بالإنترنت مرة للتحقق من صلاحيات العمليات دون اتصال");
+    allowed = new Set(cached);
+  }
+  if (pending.some(({ name }) => !allowed.has(name))) {
+    throw new Error("هذه العملية غير مسموح بها دون اتصال لهذا الحساب");
+  }
+  const createdAt = Math.max(Date.now(), (existing.at(-1)?.createdAt ?? 0) + 1);
+  await persistRpcItems(
+    pending.map((operation, index) => ({
+      ...operation,
+      createdAt: createdAt + index,
+      attempts: 0,
+      ownerId,
+    })),
+  );
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(RPC_QUEUE_CHANGED));
+}
+
+export function enqueueRpc(operation: NewRpc): Promise<void> {
+  return enqueueRpcs([operation]);
+}
+
+export async function sendOrQueueRpc(
+  operation: NewRpc,
+  send: () => PromiseLike<{ error: { message: string } | null }>,
+): Promise<"sent" | "queued"> {
+  if (navigator.onLine) {
+    let error: { message: string } | null;
+    try {
+      ({ error } = await send());
+    } catch (cause) {
+      if (!isTransientNetworkError(cause)) throw cause;
+      error = { message: "network unavailable" };
+    }
+    if (!error) return "sent";
+    if (!isTransientNetworkError(error.message)) throw new Error(error.message);
+  }
+  await enqueueRpc(operation);
+  return "queued";
 }
 
 export async function getRpcQueue(): Promise<QueuedRpc[]> {
@@ -285,4 +321,9 @@ export async function markRpcManual(id: string): Promise<void> {
   if (!item) return;
   const { conflict, ...rest } = item;
   await persistRpcItem({ ...rest, status: "manual" });
+}
+
+export async function pauseStockConflict(id: string) {
+  const item = (await getRpcQueue()).find((entry) => entry.id === id);
+  if (item) await persistRpcItem({ ...item, stockConflict: true });
 }

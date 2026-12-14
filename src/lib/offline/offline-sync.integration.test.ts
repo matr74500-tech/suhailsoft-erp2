@@ -8,10 +8,12 @@ import {
 } from "@/lib/offline/rpc-queue";
 import { syncQueuedRpc } from "@/lib/offline/rpc-sync";
 import { wipeInventoryCache } from "@/lib/offline/inventory-cache";
+import { queueNewSale } from "@/lib/sales-documents";
 
 // --- Supabase fake (record calls, control session + server state) ---
 const rpcCalls: Array<{ name: string; args: unknown }> = [];
 const allowedRpcNames = new Set([
+  "save_sale_draft_offline",
   "post_sale_offline",
   "save_product_offline",
   "set_stock_offline",
@@ -20,6 +22,8 @@ const allowedRpcNames = new Set([
 ]);
 let sessionUserId: string | null = null;
 let serverProduct: Record<string, unknown> | null = null;
+let rejectSaleDraft = false;
+let shortage = false;
 
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
@@ -46,12 +50,18 @@ vi.mock("@/integrations/supabase/client", () => ({
       }),
       upsert: async () => ({}),
     }),
-    rpc: async (name: string, args: unknown) => {
+    async rpc(name: string, args: unknown) {
+      if (!this.auth) throw new Error("Supabase RPC must retain its client");
       // Products are read through the permission-aware lookup, not the table.
       if (name === "visible_products") {
         return { data: serverProduct ? [serverProduct] : [], error: null };
       }
       rpcCalls.push({ name, args });
+      if (shortage && name === "post_sale_offline")
+        return { error: { message: "الرصيد غير كافٍ للصنف" } };
+      if (name === "save_sale_draft_offline" && rejectSaleDraft) {
+        return { error: { message: "Stock changed" } };
+      }
       return { error: null };
     },
   },
@@ -101,10 +111,76 @@ beforeEach(() => {
   rpcCalls.length = 0;
   serverProduct = null;
   sessionUserId = "user-1";
+  rejectSaleDraft = false;
+  shortage = false;
   vi.unstubAllGlobals();
 });
 
 describe("offline sync integration", () => {
+  const sale = {
+    warehouseId: "warehouse",
+    customerId: null,
+    customerName: null,
+    paymentMethod: "cash",
+    onCredit: false,
+    documentDate: "2026-12-13",
+    lines: [{ productId: "product", quantity: 2, unitPriceYer: 100 }],
+  };
+
+  it("pauses a rejected sale until explicit retry without resending the saved draft", async () => {
+    await queueNewSale(sale, 1);
+    shortage = true;
+    await syncQueuedRpc();
+    const [item] = await getRpcQueue();
+    expect(item?.stockConflict).toBe(true);
+    shortage = false;
+    await syncQueuedRpc();
+    expect(rpcCalls).toHaveLength(2);
+    await syncQueuedRpc({ forceIds: [item!.id] });
+    expect(rpcCalls).toHaveLength(3);
+    expect(rpcCalls[1]).toEqual(rpcCalls[2]);
+    expect(await getRpcQueue()).toHaveLength(0);
+  });
+  it("queues both sale steps together, and posts only after the queued draft succeeds", async () => {
+    await queueNewSale(sale, 1);
+    const [draft, post] = await getRpcQueue();
+    expect(draft?.args).toMatchObject({ _paid_amount: 200, _document_date: "2026-12-13" });
+    expect(post?.args["_id"]).toEqual(draft?.args["_id"]);
+    expect(rpcCalls).toEqual([]);
+    rejectSaleDraft = true;
+    expect((await syncQueuedRpc()).synced).toBe(0);
+    expect(rpcCalls.map(({ name }) => name)).toEqual(["save_sale_draft_offline"]);
+    expect(await getRpcQueue()).toHaveLength(2);
+    rejectSaleDraft = false;
+    expect((await syncQueuedRpc()).synced).toBe(2);
+    expect(rpcCalls.map(({ name }) => name)).toEqual([
+      "save_sale_draft_offline",
+      "save_sale_draft_offline",
+      "post_sale_offline",
+    ]);
+    expect(await getRpcQueue()).toHaveLength(0);
+  });
+
+  it("does not queue half a sale if the account cannot post", async () => {
+    allowedRpcNames.delete("post_sale_offline");
+    try {
+      await expect(queueNewSale(sale, 1)).rejects.toThrow("غير مسموح");
+      expect(await getRpcQueue()).toHaveLength(0);
+    } finally {
+      allowedRpcNames.add("post_sale_offline");
+    }
+  });
+
+  it("replays an operation once when two screens request sync simultaneously", async () => {
+    sessionUserId = "sync-user";
+    await enqueueRpc({ id: "shared-sync", name: "post_sale_offline", args: {} });
+    const [first, second] = await Promise.all([syncQueuedRpc(), syncQueuedRpc()]);
+    expect(first.synced).toBe(1);
+    expect(second.synced).toBe(1);
+    expect(rpcCalls.filter((call) => call.name === "post_sale_offline")).toHaveLength(1);
+    expect(await getRpcQueue()).toHaveLength(0);
+  });
+
   it("keeps an empty account operation permission list empty", async () => {
     const original = [...allowedRpcNames];
     await enqueueRpc({ id: "previously-allowed-sale", name: "post_sale_offline", args: {} });

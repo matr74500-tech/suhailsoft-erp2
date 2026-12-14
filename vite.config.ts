@@ -13,7 +13,7 @@ import { VitePWA } from "vite-plugin-pwa";
 export default defineConfig({
   vite: {
     plugins: [
-      VitePWA({
+      ...VitePWA({
         strategies: "generateSW",
         registerType: "autoUpdate",
         injectRegister: null,
@@ -23,13 +23,23 @@ export default defineConfig({
         filename: "sw.js",
         outDir: ".output/public",
         workbox: {
+          inlineWorkboxRuntime: true,
           globPatterns: ["**/*.{js,css,ico,html,png,svg,webp,woff2,ttf}"],
           navigateFallback: null,
           runtimeCaching: [
             {
               urlPattern: ({ request, url }) =>
-                request.mode === "navigate" && !url.pathname.startsWith("/~oauth"),
+                request.mode === "navigate" &&
+                url.origin === globalThis.location.origin &&
+                !url.pathname.startsWith("/~oauth") &&
+                url.pathname !== "/login" &&
+                !url.searchParams.has("code"),
               handler: "NetworkFirst",
+              options: {
+                networkTimeoutSeconds: 3,
+                cacheableResponse: { statuses: [200] },
+                precacheFallback: { fallbackURL: "/offline.html" },
+              },
             },
             {
               urlPattern: ({ url }) =>
@@ -56,7 +66,12 @@ export default defineConfig({
           theme_color: "#0f172a",
           icons: [{ src: "/favicon.ico", sizes: "any", type: "image/x-icon", purpose: "any" }],
         },
-      }),
+      }).map((plugin) => ({
+        ...plugin,
+        // Nitro records each static file's size before its server build. Regenerating
+        // sw.js in that build can make the server truncate the newer file.
+        applyToEnvironment: (env: { name: string }) => env.name === "client",
+      })),
     ],
   },
   tanstackStart: {

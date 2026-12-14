@@ -1,4 +1,6 @@
 import type { FileRouteTypes } from "@/routeTree.gen";
+import { APP_NAV, ADMIN_ONLY } from "@/components/app-navigation";
+import { sectionForPath, type SectionId } from "@/lib/app-sections";
 import { pageForPath } from "@/lib/permissions";
 
 export type DashboardShortcut = {
@@ -6,11 +8,11 @@ export type DashboardShortcut = {
   label: string;
   to: FileRouteTypes["fullPaths"];
   icon: string;
-  group: "sales" | "accounting" | "inventory" | "purchases" | "tools";
+  group: Exclude<SectionId, "home">;
   search?: { voucher?: "receipt" | "payment"; view?: "pos" | "invoice" };
 };
 
-export const DASHBOARD_SHORTCUTS: DashboardShortcut[] = [
+const CURATED_SHORTCUTS: (Omit<DashboardShortcut, "group"> & { group: string })[] = [
   { id: "quick", label: "بيع سريع", to: "/sales/quick", icon: "Zap", group: "sales" },
   {
     id: "invoice",
@@ -186,19 +188,48 @@ export const DASHBOARD_SHORTCUTS: DashboardShortcut[] = [
   { id: "settings", label: "الإعدادات", to: "/settings", icon: "Settings", group: "tools" },
 ];
 
-export function availableDashboardShortcuts(canPage: (page: string) => boolean) {
-  return DASHBOARD_SHORTCUTS.filter((shortcut) => canPage(pageForPath(shortcut.to)));
+// Include every page from the navigation, retaining stable IDs and saved favorites.
+export const DASHBOARD_SHORTCUTS: DashboardShortcut[] = [
+  ...CURATED_SHORTCUTS.map((item) => ({
+    ...item,
+    group:
+      item.id === "receipt" || item.id === "payment"
+        ? ("finance" as const)
+        : (sectionForPath(item.to) as Exclude<SectionId, "home">),
+  })),
+  ...APP_NAV.filter(
+    (item) => item.to !== "/" && !CURATED_SHORTCUTS.some((curated) => curated.to === item.to),
+  ).map((item) => ({
+    id: `page:${item.to}`,
+    label: item.label,
+    to: item.to as FileRouteTypes["fullPaths"],
+    icon: item.icon.displayName ?? "FileText",
+    group: sectionForPath(item.to) as Exclude<SectionId, "home">,
+  })),
+];
+
+export function availableDashboardShortcuts(canPage: (page: string) => boolean, isAdmin = false) {
+  return DASHBOARD_SHORTCUTS.filter(
+    (shortcut) =>
+      canPage(pageForPath(shortcut.to)) && (!ADMIN_ONLY.includes(shortcut.to) || isAdmin),
+  );
 }
 
 export function resolveSavedShortcuts(
   rows: { id: string; label: string; page_path: string; icon: string }[],
   canPage: (page: string) => boolean,
+  isAdmin = false,
 ): DashboardShortcut[] {
   return rows.flatMap((row) => {
     const destination = DASHBOARD_SHORTCUTS.find(
       (shortcut) => shortcut.to === row.page_path && !shortcut.search?.voucher,
     );
-    if (!destination || !canPage(pageForPath(destination.to))) return [];
+    if (
+      !destination ||
+      !canPage(pageForPath(destination.to)) ||
+      (ADMIN_ONLY.includes(destination.to) && !isAdmin)
+    )
+      return [];
     return [{ ...destination, id: row.id, label: row.label, icon: row.icon }];
   });
 }

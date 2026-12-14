@@ -1,3 +1,5 @@
+import { useAuth } from "@/lib/use-auth";
+import { toast } from "sonner";
 import { useOfflineSync } from "@/lib/offline/useOfflineSync";
 import {
   clearRpcConflict,
@@ -91,7 +93,9 @@ function ConflictCard({ item, refresh }: { item: QueuedRpc; refresh: () => Promi
 }
 
 export function OfflineBanner() {
-  const { online, pendingCount, syncError, conflicts, manuals, update } = useOfflineSync();
+  const { session } = useAuth();
+  const { sales, online, pendingCount, syncError, conflicts, manuals, update } = useOfflineSync();
+  const ownSales = sales.filter((item) => item.ownerId && item.ownerId === session?.user.id);
   const hasConflicts = conflicts.length > 0;
   const hasManuals = manuals.length > 0;
   if (online && !hasConflicts && !hasManuals && pendingCount === 0 && !syncError) return null;
@@ -112,11 +116,55 @@ export function OfflineBanner() {
         ? `أنت الآن دون اتصال؛ العمليات المحفوظة محليًا: ${pendingCount} — ستتم مزامنتها عند عودة الإنترنت.`
         : pendingCount > 0
           ? syncError
-            ? `تعذرت مزامنة الكميات؛ يمكن الإعادة تلقائيًا (${pendingCount} عملية). ${syncError}`
+            ? `تعذّرت مزامنة بعض العمليات (${pendingCount} عملية). ${syncError}`
             : `جارٍ محاولة إعادة المزامنة: ${pendingCount} عملية بانتظار التنفيذ`
           : syncError
             ? `تعذرت مزامنة بعض العمليات. ${syncError}`
             : "جميع العمليات تمت مزامنتها"}
+      {ownSales.length > 0 && (
+        <details className="max-h-48 overflow-auto">
+          <summary className="cursor-pointer">
+            فواتير البيع بانتظار الترحيل ({ownSales.length})
+          </summary>
+          {ownSales.map((item) => (
+            <div key={item.id} className="flex flex-wrap items-center justify-center gap-2 py-1">
+              <bdi>{String(item.args["_id"] ?? item.id).slice(0, 8)}</bdi> ·{" "}
+              {new Date(item.createdAt).toLocaleString("ar")} ·{" "}
+              {item.stockConflict
+                ? "الرصيد غير كافٍ؛ راجع المخزون قبل إعادة الترحيل"
+                : item.attempts
+                  ? "تعذرت المزامنة"
+                  : item.name === "save_sale_draft_offline"
+                    ? "بانتظار حفظ المسودة"
+                    : "بانتظار الترحيل"}
+              {online && (item.stockConflict || item.attempts > 0) && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={async () => {
+                    try {
+                      const result = await syncQueuedRpc({ forceIds: [item.id] });
+                      if (result.errors.length) toast.error(result.errors[0]);
+                      else if (result.synced)
+                        toast.success(
+                          item.name === "save_sale_draft_offline"
+                            ? "حُفظت المسودة وبانتظار الترحيل"
+                            : "تم ترحيل الفاتورة",
+                        );
+                    } catch {
+                      toast.error("تعذرت المزامنة");
+                    } finally {
+                      await update();
+                    }
+                  }}
+                >
+                  إعادة المحاولة
+                </Button>
+              )}
+            </div>
+          ))}
+        </details>
+      )}
       {hasConflicts && (
         <div className="mt-2 flex flex-col items-center gap-2 text-sm">
           <div className="font-semibold">وجود تعارض أحدث بين تعديلك وتعديلات الآخرين — اختر:</div>

@@ -1,3 +1,4 @@
+import { catalogPages } from "@/lib/catalog-pages";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
@@ -37,6 +38,7 @@ const LIVE_TABLES = [
 /** Loads all inventory data and keeps every screen live via realtime. */
 export function useInventoryData(active: boolean) {
   const { session, loading: authLoading } = useAuth();
+  const userId = session?.user.id;
   const [products, setProducts] = useState<Product[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [stock, setStock] = useState<StockRow[]>([]);
@@ -53,13 +55,15 @@ export function useInventoryData(active: boolean) {
   const [cacheError, setCacheError] = useState<string | null>(null);
   const currencyErrorShown = useRef(false);
   const generation = useRef(0);
+  const productImports = useRef(0);
+  const scheduleRefresh = useRef<(() => void) | undefined>(undefined);
 
   const loadOnce = useCallback(async () => {
-    if (!active || !session || authLoading) return;
+    if (!active || !userId || authLoading) return;
     const requestGeneration = generation.current;
     const isCurrent = () => generation.current === requestGeneration;
     const restoreSnapshot = async () => {
-      const { snapshot, error } = await peekInventorySnapshot(session.user.id);
+      const { snapshot, error } = await peekInventorySnapshot(userId);
       if (!isCurrent()) return false;
       if (error) setCacheError(error);
       if (!snapshot) return false;
@@ -86,9 +90,22 @@ export function useInventoryData(active: boolean) {
     }
     const loadRemote = async () =>
       Promise.all([
-        supabase.rpc("visible_products"),
+        catalogPages(
+          (start, end) =>
+            supabase.rpc("visible_products", {}, { count: "exact" }).range(start, end),
+          (row) => (row as { id: string }).id,
+        ),
         supabase.from("warehouses").select("*").order("created_at"),
-        supabase.from("stock").select("*"),
+        catalogPages(
+          (start, end) =>
+            supabase
+              .from("stock")
+              .select("*", { count: "exact" })
+              .order("product_id")
+              .order("warehouse_id")
+              .range(start, end),
+          (row) => `${row.product_id}:${row.warehouse_id}`,
+        ),
         supabase.from("reorder_requests").select("*").order("created_at", { ascending: false }),
         supabase.from("categories").select("*").order("name"),
         supabase.from("units").select("*").order("created_at"),
@@ -107,7 +124,10 @@ export function useInventoryData(active: boolean) {
     try {
       queryResults = await loadRemote();
     } catch {
-      if (isCurrent() && !(await restoreSnapshot()) && isCurrent()) setLoading(false);
+      if (isCurrent() && !(await restoreSnapshot()) && isCurrent()) {
+        setLoading(false);
+        toast.error("تعذر تحميل المخزون كاملاً. حدّث الصفحة قبل العمل.");
+      }
       return;
     }
     if (!isCurrent()) return;
@@ -136,8 +156,9 @@ export function useInventoryData(active: boolean) {
     setShelfStock(sh.data ?? []);
     setCurrencies(cur.data ?? []);
     setExchangeRates(rates.data ?? []);
+    setLoading(false);
     if (!queryFailed) {
-      await saveInventorySnapshot(session.user.id, {
+      await saveInventorySnapshot(userId, {
         products: (p.data ?? []) as unknown as Product[],
         warehouses: w.data ?? [],
         stock: s.data ?? [],
@@ -153,8 +174,7 @@ export function useInventoryData(active: boolean) {
         savedAt: Date.now(),
       });
     }
-    if (isCurrent()) setLoading(false);
-  }, [session, authLoading, active]);
+  }, [userId, authLoading, active]);
 
   // Coalesce bursts of realtime events while retaining one final refresh after a write.
   const load = useMemo(() => {
@@ -178,21 +198,33 @@ export function useInventoryData(active: boolean) {
     };
   }, [loadOnce]);
 
+  const beginProductImport = useCallback(() => {
+    const importGeneration = generation.current;
+    productImports.current++;
+    return () => {
+      if (importGeneration !== generation.current) return;
+      if (--productImports.current === 0) scheduleRefresh.current?.();
+    };
+  }, []);
+
   useEffect(() => {
-    if (!active || !session || authLoading) return;
+    if (!active || !userId || authLoading) return;
     void load();
     let t: ReturnType<typeof setTimeout> | undefined;
     const debounced = () => {
       clearTimeout(t);
       t = setTimeout(load, 250);
     };
+    scheduleRefresh.current = debounced;
     let channel = supabase.channel(`inventory-${Math.random().toString(36).slice(2)}`);
     for (const table of LIVE_TABLES)
-      channel = channel.on("postgres_changes", { event: "*", schema: "public", table }, debounced);
+      channel = channel.on("postgres_changes", { event: "*", schema: "public", table }, () => {
+        if (table !== "products" || productImports.current === 0) debounced();
+      });
     for (const table of ["employee_permissions", "user_roles"])
       channel = channel.on(
         "postgres_changes",
-        { event: "*", schema: "public", table, filter: `user_id=eq.${session.user.id}` },
+        { event: "*", schema: "public", table, filter: `user_id=eq.${userId}` },
         debounced,
       );
     let subscribed = false;
@@ -207,11 +239,13 @@ export function useInventoryData(active: boolean) {
     const activeGeneration = generation;
     return () => {
       activeGeneration.current++;
+      productImports.current = 0;
+      scheduleRefresh.current = undefined;
       window.removeEventListener("online", onOnline);
       clearTimeout(t);
       supabase.removeChannel(channel);
     };
-  }, [load, active, session, authLoading]);
+  }, [load, active, userId, authLoading]);
 
   const qty = useMemo(() => {
     const m = new Map<string, number>();
@@ -247,6 +281,7 @@ export function useInventoryData(active: boolean) {
     qty,
     categoryName,
     reload: load,
+    beginProductImport,
   };
 }
 

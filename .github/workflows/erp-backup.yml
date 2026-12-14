@@ -1,0 +1,36 @@
+name: Encrypted ERP backup
+on:
+  schedule:
+    - cron: "17 0 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: erp-backup
+jobs:
+  backup:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install backup tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql python3-boto3 gnupg
+      - name: Back up Supabase, decrypt and verify table data
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          SUPABASE_S3_ENDPOINT: ${{ secrets.SUPABASE_S3_ENDPOINT }}
+          AWS_REGION: ${{ secrets.SUPABASE_S3_REGION }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.SUPABASE_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SUPABASE_S3_SECRET_ACCESS_KEY }}
+        run: PATH=/usr/bin:/bin bash scripts/backup.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: erp-backup-${{ github.run_id }}-${{ github.run_attempt }}
+          path: erp-backup.tar.gpg
+          if-no-files-found: error
+          retention-days: 30

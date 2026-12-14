@@ -31,6 +31,63 @@ export type ReorderAnalysisResult =
 export const MAX_REORDER_ROWS = 300;
 export const REORDER_PERIODS = [30, 60, 90] as const;
 
+export function calculateSupplyAlerts(
+  products: ProductLike[],
+  stock: QtyLine[],
+  sales: QtyLine[],
+  pendingReorders: QtyLine[],
+): ReorderSuggestion[] {
+  const stockBy = sumBy(stock);
+  const soldBy = sumBy(sales);
+  const pendingBy = sumBy(pendingReorders);
+
+  // Build product lookup for reorder level
+  const reorderLevelByProduct = new Map(products.map((p) => [p.id, Number(p.reorder_level) || 0]));
+
+  return products
+    .map((p) => {
+      const s = stockBy.get(p.id) ?? 0;
+      const sold = soldBy.get(p.id) ?? 0;
+      const pending = pendingBy.get(p.id) ?? 0;
+      const reorderLevel = reorderLevelByProduct.get(p.id) ?? 0;
+      const reorderQty = Number(p.reorder_qty) || 0;
+
+      // Determine priority based on urgency
+      let priority: "عاجل" | "متوسط" | "منخفض" = "منخفض";
+      if (reorderLevel > 0 && s <= reorderLevel) priority = "عاجل";
+      else if (reorderLevel > 0 && s <= reorderLevel * 2) priority = "متوسط";
+
+      // Calculate suggested quantity considering pending reorders
+      const netNeeded = Math.max(0, reorderLevel - s + pending);
+      const suggestedQty = reorderQty > 0 ? reorderQty : netNeeded;
+
+      // Build reason with key metrics
+      const reason = `الرصيد: ${s}, المباع: ${sold}, المعلّق: ${pending}, الحد: ${reorderLevel}`;
+
+      return {
+        product: p.name ?? p.code ?? "صنف بدون اسم",
+        current_stock: s > 0 ? s : null,
+        suggested_qty: suggestedQty,
+        priority,
+        reason,
+      };
+    })
+    .filter((item) => {
+      const rl = reorderLevelByProduct.get(item.product) ?? 0;
+      return (
+        rl > 0 &&
+        (item.current_stock === null || item.current_stock <= rl || item.suggested_qty > 0)
+      );
+    })
+    .sort((a, b) => {
+      const priorityOrder = { عاجل: 3, متوسط: 2, منخفض: 1 };
+      return (
+        priorityOrder[b.priority] - priorityOrder[a.priority] ||
+        (b.current_stock ?? 0) - (a.current_stock ?? 0)
+      );
+    });
+}
+
 type ProductLike = {
   id: string;
   name: string | null;

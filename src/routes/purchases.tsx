@@ -22,7 +22,7 @@ import { matchesSearch } from "@/lib/arabic";
 import { findByCode, num, readSheet, str, toBaseQty } from "@/lib/inventory-utils";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
-import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
+import { sendOrQueueRpc } from "@/lib/offline/rpc-queue";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -88,6 +88,7 @@ function PurchasesPage() {
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<Tables<"purchase_invoices">[]>([]);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const postingRef = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const warehouse = wh || warehouses[0]?.id || "";
 
@@ -168,8 +169,23 @@ function PurchasesPage() {
   const total = lines.reduce((a, l) => a + l.qty * l.cost, 0);
 
   async function post() {
-    if (!canAction("purchases.post")) return;
+    if (postingRef.current || !canAction("purchases.post")) return;
     if (!warehouse || warehouse === "undefined" || warehouse === "null" || !lines.length) return;
+    // Compare both costs per base unit, including purchases entered by pack.
+    const priceChanges = lines.flatMap((line) => {
+      if (!canField("cost") || line.product.cost == null) return [];
+      const lastCost = Number(line.product.cost);
+      const newCost = Math.round(baseCost(line) * 1000) / 1000;
+      return Number.isFinite(lastCost) && newCost !== lastCost
+        ? [`- ${line.product.name}: من ${lastCost} إلى ${newCost}`]
+        : [];
+    });
+    if (priceChanges.length > 0) {
+      toast.warning(`ملاحظات تغير تكلفة الوحدة الأساسية قبل الترحيل:
+${priceChanges.join("\n")}`);
+    }
+
+    postingRef.current = true;
     setBusy(true);
     const items = lines.map((l) => ({
       product_id: l.product.id,
@@ -185,40 +201,25 @@ function PurchasesPage() {
       _warehouse: warehouse,
       _items: items,
     };
-    if (!navigator.onLine) {
-      await enqueueRpc({ id: operationId, name: "post_purchase_offline", args });
-      setBusy(false);
-      toast.success("تم حفظ فاتورة الشراء محليًا للمزامنة");
-      return;
-    }
-    let error: { message: string } | null = null;
     try {
-      ({ error } = await supabase.rpc("post_purchase_offline", args));
-    } catch (networkError) {
-      if (isTransientNetworkError(networkError)) {
-        await enqueueRpc({ id: operationId, name: "post_purchase_offline", args });
-        setBusy(false);
-        toast.success("انقطع الاتصال؛ حُفظت فاتورة الشراء محليًا للمزامنة");
-        return;
+      const result = await sendOrQueueRpc(
+        { id: operationId, name: "post_purchase_offline", args },
+        () => supabase.rpc("post_purchase_offline", args),
+      );
+      setLines([]);
+      setSupplier("");
+      if (result === "queued") {
+        toast.info("تم حفظ فاتورة الشراء محليًا للمزامنة");
+      } else {
+        toast.success("تم ترحيل الفاتورة وتحديث الكميات والأسعار");
+        void loadHistory();
       }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "تعذر ترحيل المشتريات");
+    } finally {
+      postingRef.current = false;
       setBusy(false);
-      toast.error(networkError instanceof Error ? networkError.message : "تعذر ترحيل المشتريات");
-      return;
     }
-    setBusy(false);
-    if (error) {
-      if (isTransientNetworkError(error)) {
-        await enqueueRpc({ id: operationId, name: "post_purchase_offline", args });
-        toast.success("تعذر الاتصال؛ حُفظت فاتورة الشراء محليًا للمزامنة");
-        return;
-      }
-      toast.error(error.message);
-      return;
-    }
-    toast.success("تم ترحيل الفاتورة وتحديث الكميات والأسعار");
-    setLines([]);
-    setSupplier("");
-    loadHistory();
   }
 
   if (!canField("cost") || !canField("quantity"))

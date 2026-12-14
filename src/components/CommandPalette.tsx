@@ -98,8 +98,8 @@ const COMMANDS: CommandItemData[] = [
     shortcut: "S I",
   },
   {
-    label: "المبيعات",
-    description: "قائمة المبيعات",
+    label: "وحدة المبيعات والمسودات",
+    description: "إنشاء فواتير البيع واستعادة المسودات",
     to: "/sales",
     icon: <ShoppingBag className="h-4 w-4" />,
     keywords: ["sales", "مبيعات", "قائمة"],

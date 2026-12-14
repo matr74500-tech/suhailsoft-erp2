@@ -1,6 +1,7 @@
 export type ImportRow<T> = { rowNumber: number; values: T; productId?: string | undefined };
 export type ImportProgress = { added: number; updated: number; total: number };
 type WriteResult = { error: { message: string } | null; count?: number | null };
+const INSERT_BATCH_SIZE = 100;
 
 export async function withImportTimeout<T>(
   operation: (signal: AbortSignal) => PromiseLike<T>,
@@ -47,7 +48,7 @@ export async function writeInventoryImport<T>(
     cursor++;
     while (
       !first.productId &&
-      batch.length < 25 &&
+      batch.length < INSERT_BATCH_SIZE &&
       cursor < rows.length &&
       !rows[cursor]!.productId
     ) {

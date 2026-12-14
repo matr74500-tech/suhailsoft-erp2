@@ -1,5 +1,27 @@
 const APP_SW_PATH = "/sw.js";
+// Fetch fresh bytes instead of reusing any truncated script from a prior deployment.
+const APP_SW_URL = `${APP_SW_PATH}?v=2`;
 const PROJECT_ID = "6a184124-d197-4ae0-96e1-bcbd6404ef7e";
+const OFFLINE_ENTRY_POINTS = [
+  "/",
+  "/inventory",
+  "/sales?view=pos",
+  "/sales?view=invoice",
+  "/sales/quick?view=pos",
+  "/sales/pos?view=pos",
+  "/sales/invoice?view=invoice",
+  "/sales/invoice?view=pos",
+  "/purchases",
+  "/stocktake",
+  "/transfers",
+  "/customers",
+  "/suppliers",
+  "/catalog",
+  "/labels",
+  "/expenses",
+  "/purchase_orders",
+  "/returns",
+];
 
 function isLovablePreview(hostname: string): boolean {
   const previewLabel = /^(?:id-preview|preview)(?:-[a-z0-9]+)?--.+$/;
@@ -36,7 +58,9 @@ async function unregisterAppWorkers(): Promise<void> {
     registrations
       .filter((registration) => {
         const worker = registration.active ?? registration.waiting ?? registration.installing;
-        return worker?.scriptURL === new URL(APP_SW_PATH, window.location.origin).href;
+        if (!worker) return false;
+        const url = new URL(worker.scriptURL);
+        return url.origin === window.location.origin && url.pathname === APP_SW_PATH;
       })
       .map((registration) => registration.unregister()),
   );
@@ -44,11 +68,34 @@ async function unregisterAppWorkers(): Promise<void> {
 
 async function registerAppWorker(): Promise<void> {
   if (!("serviceWorker" in navigator)) return;
-  const registration = await navigator.serviceWorker.register(APP_SW_PATH, { scope: "/" });
+  const registration = await navigator.serviceWorker.register(APP_SW_URL, {
+    scope: "/",
+    updateViaCache: "none",
+  });
   const runtimeCacheName = `workbox-runtime-${registration.scope}`;
   const cache = await caches.open(runtimeCacheName);
-  if (!(await cache.match(window.location.pathname))) {
-    await cache.add(window.location.pathname).catch(() => undefined);
+  if (!navigator.onLine) return;
+  // Warm the public route shells for the screens needed on a cold offline start.
+  const paths = [...OFFLINE_ENTRY_POINTS];
+  const { pathname, search } = window.location;
+  if (
+    pathname !== "/login" &&
+    !pathname.startsWith("/~oauth") &&
+    !new URLSearchParams(search).has("code")
+  ) {
+    paths.push(pathname + search);
+  }
+  const uniquePaths = [...new Set(paths)];
+  // Leave bandwidth for login and inventory data on slow connections.
+  for (let offset = 0; offset < uniquePaths.length && navigator.onLine; offset += 4) {
+    await Promise.allSettled(
+      uniquePaths.slice(offset, offset + 4).map(async (path) => {
+        if (await cache.match(path)) return;
+        const response = await fetch(path, { redirect: "error" });
+        if (response.ok && response.headers.get("content-type")?.includes("text/html"))
+          await cache.put(path, response);
+      }),
+    );
   }
 }
 
