@@ -83,8 +83,10 @@ export async function searchProductsByCode(
 
   // Read products through the permission-aware visible_products lookup
   // (per project guidelines: never use from("products").select directly)
-  const { data: allProducts, error } = (await supabase.rpc("visible_products")) as
-    Product[] | undefined;
+  const { data: allProducts, error } = (await supabase.rpc("visible_products")) as {
+    data: Product[] | null;
+    error: Error | null;
+  };
 
   if (error) {
     console.error("Server product search error:", error.message);
