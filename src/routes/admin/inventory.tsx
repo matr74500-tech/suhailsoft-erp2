@@ -1,4 +1,4 @@
-import { loadVisibleProducts } from "@/lib/visible-products";
+import { findVisibleProduct, loadVisibleProducts } from "@/lib/visible-products";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
@@ -43,7 +43,7 @@ import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/use-auth";
 import { useInventory } from "@/hooks/use-inventory";
 import { supabase } from "@/integrations/supabase/client";
-import type { Tables } from "@/integrations/supabase/types";
+import type { Tables, TablesUpdate } from "@/integrations/supabase/types";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -78,7 +78,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { withImportTimeout } from "@/lib/inventory-import";
 import { formatNumber } from "@/lib/arabic";
+import { FIELDS } from "@/lib/permissions";
 import { catalogMatcher } from "@/lib/catalog-search";
+import {
+  assertCsvPreviewCurrent,
+  formatInventoryCsv,
+  prepareInventoryCsv,
+  type CsvEntry,
+} from "@/lib/admin-inventory-csv";
 
 export const Route = createFileRoute("/admin/inventory")({
   head: () => ({
@@ -99,6 +106,7 @@ type Product = Tables<"products">;
 type Category = Tables<"categories">;
 type Warehouse = Tables<"warehouses">;
 type Stock = Tables<"stock">;
+const CSV_FIELD_LABELS: Record<string, string> = Object.fromEntries(FIELDS);
 
 const REQUIRED_FIELDS = [
   { key: "name", label: "الاسم", required: true },
@@ -128,10 +136,18 @@ function AdminInventoryPage() {
   const [csvStatus, setCsvStatus] = useState("");
   const [csvError, setCsvError] = useState("");
   const [csvImporting, setCsvImporting] = useState(false);
+  const [csvPreview, setCsvPreview] = useState<{
+    entries: CsvEntry[];
+    quantitiesIgnored: boolean;
+    text: string;
+    ownerId: string;
+  } | null>(null);
   const { canAction, canField, session } = useAuth();
-  const { qty, loading: inventoryLoading } = useInventory();
+  const { qty, loading: inventoryLoading, beginProductImport } = useInventory();
   const canSeeQuantity = canField("quantity");
   const user = session?.user;
+  const csvAuth = useRef({ userId: user?.id, canAction, canField });
+  csvAuth.current = { userId: user?.id, canAction, canField };
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
@@ -363,6 +379,7 @@ function AdminInventoryPage() {
   }
 
   async function exportCSV() {
+    if (!canAction("inventory.export") || (canSeeQuantity && inventoryLoading)) return;
     const { data } = await loadVisibleProducts().catch(() => {
       toast.error("تعذّر تحميل جميع الأصناف للتصدير");
       return { data: null };
@@ -387,147 +404,151 @@ function AdminInventoryPage() {
       "reorder_qty",
       "stock",
     ];
-    const rows = data.map((p) => {
-      return [
-        p.id,
-        p.name,
-        p.code || "",
-        p.barcode || "",
-        p.custom_barcode || "",
-        p.unit,
-        p.price,
-        p.cost || 0,
-        p.price_wholesale || 0,
-        p.price_half || 0,
-        p.price_bulk || 0,
-        p.category_id || "",
-        p.warehouse_id || "",
-        p.reorder_level || 0,
-        p.reorder_qty || 0,
-        canSeeQuantity ? qty(p.id) : "",
-      ]
-        .map((v) => `"${v}"`)
-        .join(",");
-    });
-    const csv = [headers.join(","), ...rows].join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const rows = data.map((p) => [
+      p.id,
+      canField("name") ? p.name : "",
+      canField("code") ? p.code : "",
+      canField("barcode") ? p.barcode : "",
+      canField("custom_barcode") ? p.custom_barcode : "",
+      canField("unit") ? p.unit : "",
+      canField("price") ? p.price : "",
+      canField("cost") ? p.cost : "",
+      canField("price_wholesale") ? p.price_wholesale : "",
+      canField("price_half") ? p.price_half : "",
+      canField("price_bulk") ? p.price_bulk : "",
+      canField("category_id") ? p.category_id : "",
+      canField("warehouse_id") ? p.warehouse_id : "",
+      canField("reorder_level") ? p.reorder_level : "",
+      canField("reorder_qty") ? p.reorder_qty : "",
+      canSeeQuantity ? qty(p.id) : "",
+    ]);
+    const csv = formatInventoryCsv([headers, ...rows]);
+    const blob = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
+    const url = URL.createObjectURL(blob);
+    link.href = url;
     link.download = `products_${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
     toast.success("تم تصدير CSV");
   }
 
   async function importCSV(file: File) {
-    if (csvBusy.current || !canAction("inventory.import")) return;
+    if (csvBusy.current || !canAction("inventory.import") || !user) return;
     csvBusy.current = true;
     setCsvImporting(true);
     setCsvStatus("");
     setCsvError("");
+    setCsvPreview(null);
     try {
+      if (file.size > 5 * 1024 * 1024) throw new Error("حجم الملف يتجاوز ٥ ميغابايت.");
       const text = await withImportTimeout(
         () => file.text(),
         "تعذّرت قراءة ملف CSV في الوقت المحدد.",
       );
-      const lines = text
-        .split("\n")
-        .map((l) => l.trim())
-        .filter((l) => l);
-      if (lines.length < 2) {
-        throw new Error("ملف CSV غير صالح.");
-      }
-      const headers = (lines[0] ?? "").split(",").map((h) => h.replace(/"/g, "").trim());
-      if (
-        !["name", "code", "unit", "price", "category_id", "warehouse_id"].every((key) =>
-          headers.includes(key),
-        )
-      )
-        throw new Error(
-          "لا تتطابق أعمدة الملف مع قالب CSV. لملف Excel أو الأعمدة العربية، استخدم صفحة الأصناف والمخزون.",
-        );
-      let success = 0,
-        errors = 0;
-      let firstError = "";
       const { data: visible } = await withImportTimeout(
         (signal) => loadVisibleProducts(supabase, signal),
         "تعذّر تحميل قائمة الأصناف للمطابقة في الوقت المحدد.",
       );
-      const productIdsByCode = new Map(
-        visible.flatMap((product) => (product.code ? [[product.code, product.id] as const] : [])),
+      const plan = prepareInventoryCsv(
+        text,
+        visible,
+        new Set(categories.map((category) => category.id)),
+        new Set(warehouses.map((warehouse) => warehouse.id)),
+        canField,
+        canAction,
       );
-      const insertedCodes = new Set<string>();
-      const progress = () => `إجمالي ${lines.length - 1} صف: حُفظ ${success}، وفشل ${errors}.`;
-      setCsvStatus(progress());
-      for (let i = 1; i < lines.length; i++) {
-        const values = (lines[i] ?? "").split(",").map((v) => v.replace(/"/g, "").trim());
-        const row: Record<string, string> = {};
-        headers.forEach((h, idx) => (row[h] = values[idx] ?? ""));
-
-        const payload = {
-          name: row["name"] ?? "",
-          code: row["code"] ?? "",
-          barcode: row["barcode"] || null,
-          custom_barcode: row["custom_barcode"] || null,
-          unit: row["unit"] ?? "",
-          price: Number(row["price"]) || 0,
-          cost: Number(row["cost"]) || 0,
-          price_wholesale: Number(row["price_wholesale"]) || 0,
-          price_half: Number(row["price_half"]) || 0,
-          price_bulk: Number(row["price_bulk"]) || 0,
-          category_id: row["category_id"] || null,
-          warehouse_id: row["warehouse_id"] || null,
-          reorder_level: Number(row["reorder_level"]) || 0,
-          reorder_qty: Number(row["reorder_qty"]) || 0,
-        };
-
-        // السماح بالاستيراد حتى إذا كانت بعض الحقول اختيارية (سيتم تحديثها لاحقاً)
-        const hasRequired =
-          payload.name &&
-          payload.code &&
-          payload.unit &&
-          payload.price > 0 &&
-          payload.category_id &&
-          payload.warehouse_id;
-        if (hasRequired && !insertedCodes.has(payload.code)) {
-          const id = productIdsByCode.get(payload.code);
-          const { error, status, count } = await withImportTimeout(
-            (signal) =>
-              id
-                ? supabase
-                    .from("products")
-                    .update(payload, { count: "exact" })
-                    .eq("id", id)
-                    .abortSignal(signal)
-                : supabase.from("products").insert(payload).abortSignal(signal),
-            `لم يصل تأكيد الحفظ للصف ${i + 1}. تحقق من الأصناف المحفوظة قبل إعادة المحاولة.`,
-          );
-          if (error) {
-            if (status === 0 || status >= 500)
-              throw new Error(
-                `تعذّر تأكيد حفظ الصف ${i + 1}. تحقق من الاتصال والأصناف المحفوظة قبل إعادة المحاولة.`,
-              );
-            errors++;
-            firstError ||= `الصف ${i + 1}: ${error.message}`;
-          } else if (id && count !== 1) {
-            errors++;
-            firstError ||= `الصف ${i + 1}: لم يُحدَّث الصنف. تحقق من صلاحيات التعديل.`;
-          } else {
-            if (!id) insertedCodes.add(payload.code);
-            success++;
-          }
-        } else {
-          errors++;
-          firstError ||= insertedCodes.has(payload.code)
-            ? `الصف ${i + 1}: كود الصنف مكرر في الملف.`
-            : `الصف ${i + 1}: البيانات المطلوبة ناقصة أو السعر غير صالح.`;
-        }
-        setCsvStatus(progress());
-      }
-      if (errors) setCsvError(firstError);
-      else toast.success(`تم حفظ ${success} صنف`);
+      if (csvAuth.current.userId !== user.id || !csvAuth.current.canAction("inventory.import"))
+        throw new Error("تغير الحساب أو الصلاحيات. اختر الملف مجددًا.");
+      setCsvPreview({ ...plan, text, ownerId: user.id });
     } catch (error) {
-      setCsvError(error instanceof Error ? error.message : "تعذّر استيراد ملف CSV.");
+      setCsvError(error instanceof Error ? error.message : "تعذّر قراءة ملف CSV.");
     } finally {
+      csvBusy.current = false;
+      setCsvImporting(false);
+    }
+  }
+
+  async function confirmCsvImport() {
+    if (!csvPreview || csvBusy.current || !canAction("inventory.import") || !user) return;
+    const preview = csvPreview;
+    setCsvPreview(null);
+    csvBusy.current = true;
+    setCsvImporting(true);
+    setCsvError("");
+    let added = 0;
+    let updated = 0;
+    let finishImport: (() => void) | undefined;
+    try {
+      const checkAccount = () => {
+        if (
+          csvAuth.current.userId !== preview.ownerId ||
+          !csvAuth.current.canAction("inventory.import")
+        )
+          throw new Error("تغير الحساب أو الصلاحيات. اختر الملف مجددًا.");
+      };
+      checkAccount();
+      const { data: current } = await withImportTimeout(
+        (signal) => loadVisibleProducts(supabase, signal),
+        "تعذّر التحقق من الأصناف قبل الحفظ.",
+      );
+      checkAccount();
+      assertCsvPreviewCurrent(preview.entries, current);
+      const { entries } = prepareInventoryCsv(
+        preview.text,
+        current,
+        new Set(categories.map((category) => category.id)),
+        new Set(warehouses.map((warehouse) => warehouse.id)),
+        csvAuth.current.canField,
+        csvAuth.current.canAction,
+      );
+      const changes = entries.filter((entry) => entry.changedFields.length > 0);
+      if (changes.length) finishImport = beginProductImport();
+      for (const entry of changes) {
+        checkAccount();
+        if (entry.productId) {
+          const latest = await withImportTimeout(
+            (signal) => findVisibleProduct(entry.productId!, signal),
+            `تعذّر التحقق من الصنف في الصف ${entry.rowNumber}.`,
+          );
+          checkAccount();
+          assertCsvPreviewCurrent([entry], latest ? [latest] : []);
+        }
+        const { error, status, count } = await withImportTimeout((signal) => {
+          if (!entry.productId)
+            return supabase.from("products").insert(entry.values).abortSignal(signal);
+          const updates = Object.fromEntries(
+            entry.changedFields.map((key) => [key, entry.values[key as keyof typeof entry.values]]),
+          );
+          return supabase
+            .from("products")
+            .update(updates as TablesUpdate<"products">, { count: "exact" })
+            .eq("id", entry.productId)
+            .abortSignal(signal);
+        }, `لم يصل تأكيد الحفظ للصف ${entry.rowNumber}. تحقق من الأصناف المحفوظة قبل إعادة المحاولة.`);
+        if (error) {
+          if (status === 0 || status >= 500)
+            throw new Error(
+              `تعذّر تأكيد حفظ الصف ${entry.rowNumber}. تحقق من الأصناف قبل إعادة المحاولة.`,
+            );
+          throw new Error(`الصف ${entry.rowNumber}: ${error.message}`);
+        }
+        if (entry.productId && count !== 1)
+          throw new Error(
+            `الصف ${entry.rowNumber}: تغير الصنف أو تعذّر تعديله. اختر الملف مجددًا.`,
+          );
+        if (entry.productId) updated++;
+        else added++;
+        setCsvStatus(`تم تأكيد إضافة ${added} وتحديث ${updated} صنف.`);
+      }
+      toast.success(
+        `تمت إضافة ${added} وتحديث ${updated} صنف، و${entries.length - changes.length} دون تغيير`,
+      );
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "تعذّر استيراد ملف CSV.";
+      setCsvError(`${detail} تم تأكيد إضافة ${added} وتحديث ${updated} صنف.`);
+    } finally {
+      finishImport?.();
       csvBusy.current = false;
       setCsvImporting(false);
       void loadData();
@@ -543,6 +564,87 @@ function AdminInventoryPage() {
   return (
     <AppShell title="إدارة بيانات المخزون">
       <div className="h-full flex flex-col">
+        {csvPreview && (
+          <Dialog
+            open
+            onOpenChange={(open) => {
+              if (!open && !csvImporting) setCsvPreview(null);
+            }}
+          >
+            <DialogContent className="sm:max-w-4xl" dir="rtl">
+              <DialogHeader>
+                <DialogTitle>مراجعة استيراد CSV</DialogTitle>
+                <DialogDescription>
+                  جديد: {csvPreview.entries.filter((entry) => !entry.productId).length}
+                  {" · "}تحديث:{" "}
+                  {
+                    csvPreview.entries.filter(
+                      (entry) => entry.productId && entry.changedFields.length,
+                    ).length
+                  }
+                  {" · "}دون تغيير:{" "}
+                  {
+                    csvPreview.entries.filter(
+                      (entry) => entry.productId && !entry.changedFields.length,
+                    ).length
+                  }
+                  . الخلايا الاختيارية الفارغة لا تمسح البيانات الحالية.
+                  {csvPreview.quantitiesIgnored && " الكميات في الملف لا تغيّر أرصدة المستودعات."}
+                </DialogDescription>
+              </DialogHeader>
+              <div className="max-h-[45vh] overflow-auto">
+                <table className="w-full text-start text-sm">
+                  <thead>
+                    <tr>
+                      <th>الصف</th>
+                      <th>الكود</th>
+                      <th>الصنف</th>
+                      <th>الإجراء</th>
+                      <th>الحقول المحفوظة</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {csvPreview.entries.map((entry) => (
+                      <tr className="border-t" key={entry.rowNumber}>
+                        <td>{entry.rowNumber}</td>
+                        <td>
+                          <bdi>{entry.values.code}</bdi>
+                        </td>
+                        <td>{entry.values.name}</td>
+                        <td>
+                          {!entry.productId
+                            ? "إضافة"
+                            : entry.changedFields.length
+                              ? "تحديث"
+                              : "دون تغيير"}
+                        </td>
+                        <td>
+                          {entry.changedFields
+                            .map(
+                              (key) =>
+                                `${CSV_FIELD_LABELS[key] ?? key}: ${entry.values[key as keyof typeof entry.values]}`,
+                            )
+                            .join("، ") || "—"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setCsvPreview(null)}>
+                  إلغاء
+                </Button>
+                <Button
+                  onClick={confirmCsvImport}
+                  disabled={csvImporting || !canAction("inventory.import")}
+                >
+                  تأكيد الاستيراد
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        )}
         <header className="sticky top-0 z-10 bg-card border-b p-4 flex flex-wrap items-center gap-4">
           <div className="flex items-center gap-4">
             <h1 className="font-bold text-2xl">إدارة بيانات المخزون</h1>
@@ -589,13 +691,15 @@ function AdminInventoryPage() {
             </span>
           )}
           <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              onClick={exportCSV}
-              disabled={canSeeQuantity && inventoryLoading}
-            >
-              <Download className="h-4 w-4 mr-1" /> تصدير CSV
-            </Button>
+            {canAction("inventory.export") && (
+              <Button
+                variant="outline"
+                onClick={exportCSV}
+                disabled={canSeeQuantity && inventoryLoading}
+              >
+                <Download className="h-4 w-4 mr-1" /> تصدير CSV
+              </Button>
+            )}
             {canAction("inventory.import") && (
               <>
                 <input
@@ -607,7 +711,7 @@ function AdminInventoryPage() {
                 />
                 <Button
                   variant="outline"
-                  disabled={csvImporting}
+                  disabled={csvImporting || loading}
                   onClick={() => csvInput.current?.click()}
                 >
                   <Upload className="h-4 w-4 mr-1" />{" "}
@@ -766,9 +870,16 @@ function AdminInventoryPage() {
               <CardTitle className="flex items-center justify-between">
                 قائمة الأصناف ({totalCount})
                 <div className="flex gap-2">
-                  <Button variant="outline" size="sm" onClick={exportCSV}>
-                    <Download className="h-4 w-4 mr-1" /> تصدير
-                  </Button>
+                  {canAction("inventory.export") && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={exportCSV}
+                      disabled={canSeeQuantity && inventoryLoading}
+                    >
+                      <Download className="h-4 w-4 mr-1" /> تصدير
+                    </Button>
+                  )}
                 </div>
               </CardTitle>
             </CardHeader>

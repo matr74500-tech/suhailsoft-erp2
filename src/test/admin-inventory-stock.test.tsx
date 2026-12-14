@@ -5,6 +5,7 @@ import { Route } from "@/routes/admin/inventory";
 
 const fixture = vi.hoisted(() => ({
   canSeeQuantity: true,
+  canExport: true,
   inventoryLoading: false,
   products: [
     { id: "one", name: "أرز", code: "A1", price: 20, cost: 10, reorder_level: 4, attributes: {} },
@@ -25,7 +26,7 @@ vi.mock("@/components/AppShell", () => ({
 vi.mock("@/lib/use-auth", () => ({
   useAuth: () => ({
     session: { user: { id: "test" } },
-    canAction: () => false,
+    canAction: (action: string) => action === "inventory.export" && fixture.canExport,
     canField: () => fixture.canSeeQuantity,
   }),
 }));
@@ -49,6 +50,7 @@ vi.mock("@/integrations/supabase/client", () => ({
 const Page = Route.options.component!;
 beforeEach(() => {
   fixture.canSeeQuantity = true;
+  fixture.canExport = true;
   fixture.inventoryLoading = false;
 });
 
@@ -77,4 +79,11 @@ it("waits for stock data before showing quantities or allowing export", async ()
   expect(screen.getByRole("button", { name: /تصدير CSV/ })).toBeDisabled();
   expect(screen.queryByText("أرز")).not.toBeInTheDocument();
   expect(screen.queryByText(/صفر مخزون:/)).not.toBeInTheDocument();
+});
+
+it("does not offer CSV export without export permission", async () => {
+  fixture.canExport = false;
+  render(<Page />);
+  await screen.findByText("أرز");
+  expect(screen.queryByRole("button", { name: /تصدير/ })).not.toBeInTheDocument();
 });

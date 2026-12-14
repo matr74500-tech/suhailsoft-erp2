@@ -26,8 +26,12 @@ export function loadVisibleProducts(
   );
 }
 
-export async function findVisibleProduct(id: string): Promise<Product | null> {
-  const { data, error } = await supabase.rpc("visible_products").eq(PRODUCT_ID, id);
+export async function findVisibleProduct(
+  id: string,
+  signal?: AbortSignal,
+): Promise<Product | null> {
+  const query = supabase.rpc("visible_products").eq(PRODUCT_ID, id);
+  const { data, error } = await (signal ? query.abortSignal(signal) : query);
   if (error) throw new Error(error.message);
   if (!data || data.length > 1) throw new Error("تعذّر التحقق من الصنف");
   return (data[0] as unknown as Product | undefined) ?? null;
