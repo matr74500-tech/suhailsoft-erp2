@@ -378,8 +378,8 @@ function InventoryPage() {
               <DialogDescription>
                 جديد: {preview.entries.filter((e) => !e.productId).length} · تحديث:{" "}
                 {preview.entries.filter((e) => e.productId && !e.unchanged).length} · دون تغيير:{" "}
-                {unchangedCount}. الكميات للمعاينة فقط ولا تعدّل أرصدة المستودعات. الخلايا الفارغة لا
-                تمسح البيانات الحالية.
+                {unchangedCount}. الكميات للمعاينة فقط ولا تعدّل أرصدة المستودعات. الخلايا الفارغة
+                لا تمسح البيانات الحالية.
               </DialogDescription>
               {!!preview.warnings.length && (
                 <details className="max-h-24 overflow-auto">

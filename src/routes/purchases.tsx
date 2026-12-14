@@ -171,21 +171,18 @@ function PurchasesPage() {
   async function post() {
     if (postingRef.current || !canAction("purchases.post")) return;
     if (!warehouse || warehouse === "undefined" || warehouse === "null" || !lines.length) return;
-    // Show price change suggestions
-    const priceChanges = lines
-      .filter((l) => l.cost && l.cost !== Number(l.product.cost))
-      .map((l) => ({
-        product: l.product.name,
-        lastCost: Number(l.product.cost) || 0,
-        newCost: l.cost,
-        change: l.priceChange || "—",
-      }));
-
+    // Compare both costs per base unit, including purchases entered by pack.
+    const priceChanges = lines.flatMap((line) => {
+      if (!canField("cost") || line.product.cost == null) return [];
+      const lastCost = Number(line.product.cost);
+      const newCost = Math.round(baseCost(line) * 1000) / 1000;
+      return Number.isFinite(lastCost) && newCost !== lastCost
+        ? [`- ${line.product.name}: من ${lastCost} إلى ${newCost}`]
+        : [];
+    });
     if (priceChanges.length > 0) {
-      const changesText = priceChanges
-        .map((c) => `- ${c.product}: من ${c.lastCost} إلى ${c.newCost} (${c.change})`)
-        .join("\n");
-      toast.warning(`ملاحظات تغير الأسعار قبل الترحيل:\n${changesText}`);
+      toast.warning(`ملاحظات تغير تكلفة الوحدة الأساسية قبل الترحيل:
+${priceChanges.join("\n")}`);
     }
 
     postingRef.current = true;
