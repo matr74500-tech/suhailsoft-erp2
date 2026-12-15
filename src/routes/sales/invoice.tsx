@@ -47,7 +47,12 @@ import { findByCode, PRICE_TIERS, getPriceByKey, type PriceKey } from "@/lib/inv
 import { supabase } from "@/integrations/supabase/client";
 import { shareTextOrFile } from "@/lib/share";
 import type { Tables } from "@/integrations/supabase/types";
-import { postSaleDocument, queueNewSale, saveSaleDraft } from "@/lib/sales-documents";
+import {
+  postSaleDocument,
+  queueNewSale,
+  saleLinePercentDiscount,
+  saveSaleDraft,
+} from "@/lib/sales-documents";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -250,6 +255,9 @@ export function SalesInvoicePage() {
             ? {
                 ...i,
                 qty: i.qty + 1,
+                lineDiscountYER: i.lineDiscountPct
+                  ? saleLinePercentDiscount(i.price, i.qty + 1, i.lineDiscountPct)
+                  : i.lineDiscountYER,
               }
             : i,
         ),
@@ -276,13 +284,24 @@ export function SalesInvoicePage() {
   }
 
   function updateLine(id: string, patch: Partial<CartItem>) {
-    setCart((c) => c.map((i) => (i.id === id ? { ...i, ...patch } : i)));
-  }
-
-  function recalcLine(line: CartItem) {
-    const lineTotal = line.price * line.qty;
-    const discountYER = Math.round(((lineTotal * line.lineDiscountPct) / 100) * 100) / 100;
-    updateLine(line.id, { lineDiscountYER: discountYER });
+    setCart((c) =>
+      c.map((item) => {
+        if (item.id !== id) return item;
+        const updated = { ...item, ...patch };
+        if (
+          patch.qty !== undefined ||
+          patch.price !== undefined ||
+          patch.lineDiscountPct !== undefined
+        ) {
+          updated.lineDiscountYER = saleLinePercentDiscount(
+            updated.price,
+            updated.qty,
+            updated.lineDiscountPct,
+          );
+        }
+        return updated;
+      }),
+    );
   }
 
   function removeLine(id: string) {
@@ -301,6 +320,9 @@ export function SalesInvoicePage() {
       headerTaxYer: totals.tax,
       notes: [
         notes,
+        selectedRep
+          ? `المندوب: ${reps.find((rep) => rep.id === selectedRep)?.name ?? selectedRep}`
+          : "",
         referenceNo ? `مرجع: ${referenceNo}` : "",
         dueDate ? `الاستحقاق: ${dueDate}` : "",
       ]
@@ -854,6 +876,10 @@ export function SalesInvoicePage() {
                       ))}
                     </SelectContent>
                   </Select>
+                  <p className="text-xs text-muted-foreground">
+                    يُحفظ اسم المندوب ضمن الملاحظات؛ لا يظهر في تقارير المندوبين حتى يُضاف ربطه على
+                    الخادم.
+                  </p>
                 </div>
                 <div>
                   <Label htmlFor="invoice-field-3">المستودع</Label>
@@ -906,6 +932,12 @@ export function SalesInvoicePage() {
                       ))}
                     </SelectContent>
                   </Select>
+                  {!splitMode && paymentTerms !== "cash" && paymentTerms !== "credit" && (
+                    <p className="text-xs text-destructive" role="status">
+                      تُحفظ هذه الطريقة حاليًا بمبلغ مدفوع صفر؛ راجع تسجيل الدفع وتسويته قبل اعتماد
+                      الفاتورة.
+                    </p>
+                  )}
                 </div>
                 <div>
                   <Button
@@ -1153,7 +1185,6 @@ export function SalesInvoicePage() {
                               onChange={(e) => {
                                 const n = Number(e.target.value) || 1;
                                 updateLine(item.id, { qty: n });
-                                recalcLine({ ...item, qty: n });
                               }}
                               className="w-full min-w-20 text-center font-bold tabular-nums"
                             />
@@ -1167,7 +1198,6 @@ export function SalesInvoicePage() {
                                   const newPrice =
                                     getPriceByKey(item.product, newTier) ?? item.price;
                                   updateLine(item.id, { tier: newTier, price: newPrice });
-                                  recalcLine({ ...item, tier: newTier, price: newPrice });
                                 }}
                               >
                                 <SelectTrigger className="w-full h-8 text-xs">
@@ -1189,7 +1219,6 @@ export function SalesInvoicePage() {
                                 onChange={(e) => {
                                   const n = Number(e.target.value) || 0;
                                   updateLine(item.id, { price: n });
-                                  recalcLine({ ...item, price: n });
                                 }}
                                 className="w-full min-w-20 text-center font-bold tabular-nums"
                                 readOnly={!canAction("sales.override_price")}
@@ -1207,7 +1236,6 @@ export function SalesInvoicePage() {
                               onChange={(e) => {
                                 const n = Number(e.target.value) || 0;
                                 updateLine(item.id, { lineDiscountPct: n });
-                                recalcLine({ ...item, lineDiscountPct: n });
                               }}
                               className="w-full min-w-20 text-center font-bold tabular-nums"
                             />

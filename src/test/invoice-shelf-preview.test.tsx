@@ -6,10 +6,13 @@ const fixture = vi.hoisted(() => ({
   canShelf: true,
   save: vi.fn(),
   post: vi.fn(),
+  queue: vi.fn(),
   sharePdf: vi.fn(),
   shareImage: vi.fn(),
   customerRpc: vi.fn(),
   upsertCustomer: vi.fn(),
+  reps: [{ id: "rep-1", name: "مندوب تجريبي" }],
+  wallets: [{ id: "wallet-1", name: "محفظة تجريبية" }],
   products: [
     {
       id: "p1",
@@ -82,15 +85,24 @@ vi.mock("@/lib/sales-documents", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/sales-documents")>()),
   saveSaleDraft: fixture.save,
   postSaleDocument: fixture.post,
+  queueNewSale: fixture.queue,
 }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     rpc: fixture.customerRpc,
-    from: () => {
+    from: (table: string) => {
       const query = {
         select: () => query,
         eq: () => query,
-        order: () => Promise.resolve({ data: [] }),
+        order: () =>
+          Promise.resolve({
+            data:
+              table === "sales_representatives"
+                ? fixture.reps
+                : table === "wallets_"
+                  ? fixture.wallets
+                  : [],
+          }),
       };
       return query;
     },
@@ -110,12 +122,83 @@ describe("invoice shelf preview", () => {
     fixture.canShelf = true;
     fixture.save.mockReset().mockResolvedValue({ id: "sale-1", number: "42" });
     fixture.post.mockReset().mockResolvedValue("posted");
+    fixture.queue.mockReset().mockResolvedValue(undefined);
     fixture.sharePdf.mockReset().mockResolvedValue("downloaded");
     fixture.shareImage.mockReset().mockResolvedValue("downloaded");
     fixture.customerRpc
       .mockReset()
       .mockImplementation(async (_name, args) => ({ data: args._id, error: null }));
     fixture.upsertCustomer.mockReset();
+    Element.prototype.scrollIntoView = vi.fn();
+    Element.prototype.hasPointerCapture = vi.fn(() => false);
+    Element.prototype.setPointerCapture = vi.fn();
+    Element.prototype.releasePointerCapture = vi.fn();
+  });
+  it.each([
+    ["بطاقة", "card"],
+    ["محفظة", "wallet"],
+    ["محفظة تجريبية", "محفظة تجريبية"],
+  ])("warns before saving %s with zero paid", async (label, method) => {
+    await addItem();
+    fireEvent.keyDown(screen.getByLabelText("شروط الدفع"), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("option", { name: label }));
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "تُحفظ هذه الطريقة حاليًا بمبلغ مدفوع صفر",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "حفظ مسودة" }));
+    await waitFor(() =>
+      expect(fixture.save).toHaveBeenCalledWith(
+        expect.objectContaining({ paymentMethod: method, onCredit: true }),
+      ),
+    );
+  });
+
+  it("recalculates the line discount when adding the same item and changing its price", async () => {
+    await addItem();
+    fireEvent.change(screen.getByLabelText("نسبة الخصم منتج <خطير>"), { target: { value: "25" } });
+    fireEvent.click(screen.getByRole("button", { name: "أضف صنف" }));
+    fireEvent.change(screen.getByLabelText("سعر الوحدة منتج <خطير>"), { target: { value: "20" } });
+    fireEvent.click(screen.getByRole("button", { name: "حفظ مسودة" }));
+    await waitFor(() =>
+      expect(fixture.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          lines: [expect.objectContaining({ quantity: 2, unitPriceYer: 20, lineDiscountYer: 10 })],
+        }),
+      ),
+    );
+  });
+
+  it("retains the selected representative in invoice notes", async () => {
+    await addItem();
+    fireEvent.keyDown(screen.getByLabelText("المندوب"), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("option", { name: "مندوب تجريبي" }));
+    fireEvent.change(screen.getByLabelText("رقم المرجع"), { target: { value: "PO-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "حفظ مسودة" }));
+    await waitFor(() =>
+      expect(fixture.save).toHaveBeenCalledWith(
+        expect.objectContaining({ notes: expect.stringContaining("المندوب: مندوب تجريبي") }),
+      ),
+    );
+    expect(fixture.save.mock.calls[0]![0].notes).toContain("مرجع: PO-1");
+  });
+
+  it("includes the representative in a sale queued while offline", async () => {
+    await addItem();
+    fireEvent.keyDown(screen.getByLabelText("المندوب"), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("option", { name: "مندوب تجريبي" }));
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
+      await waitFor(() =>
+        expect(fixture.queue).toHaveBeenCalledWith(
+          expect.objectContaining({ notes: expect.stringContaining("المندوب: مندوب تجريبي") }),
+          1,
+        ),
+      );
+      expect(fixture.save).not.toHaveBeenCalled();
+    } finally {
+      online.mockRestore();
+    }
   });
   it("updates the shelf with the line warehouse and escapes it in print", async () => {
     await addItem();

@@ -49,6 +49,15 @@ export type SaleDraftInput = {
 
 const num = (value: number | null | undefined) => (Number.isFinite(value) ? Number(value) : 0);
 
+/** Percentage discount, rounded to the same precision as sales line amounts. */
+export function saleLinePercentDiscount(
+  price: number,
+  quantity: number,
+  percent: number | null | undefined,
+): number {
+  return Math.round(((price * quantity * num(percent)) / 100) * 100) / 100;
+}
+
 /** Line total as the database computes it: quantity x price - line discount + line tax. */
 export function saleLineTotalYer(line: SaleLine): number {
   return Math.max(

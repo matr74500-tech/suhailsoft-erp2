@@ -45,7 +45,12 @@ import { AppShell } from "@/components/AppShell";
 import { useInventory, type Product } from "@/hooks/use-inventory";
 import { useAuth } from "@/lib/use-auth";
 import { findByCode, PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
-import { postSaleDocument, queueNewSale, saveSaleDraft } from "@/lib/sales-documents";
+import {
+  postSaleDocument,
+  queueNewSale,
+  saleLinePercentDiscount,
+  saveSaleDraft,
+} from "@/lib/sales-documents";
 import { buildWhatsAppUrl } from "@/lib/share";
 import { shareInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
 import { invoiceLocation } from "@/lib/invoice-location";
@@ -314,7 +319,17 @@ export function QuickSalePage() {
         return false;
       }
       setCart((c) =>
-        c.map((item, idx) => (idx === existingIndex ? { ...item, qty: newQty } : item)),
+        c.map((item, idx) =>
+          idx === existingIndex
+            ? {
+                ...item,
+                qty: newQty,
+                lineDiscountYER: item.lineDiscountPct
+                  ? saleLinePercentDiscount(item.price, newQty, item.lineDiscountPct)
+                  : item.lineDiscountYER,
+              }
+            : item,
+        ),
       );
     } else {
       setCart((c) => [
@@ -347,9 +362,11 @@ export function QuickSalePage() {
           patch.price !== undefined ||
           patch.lineDiscountPct !== undefined
         ) {
-          const lineTotal = updated.price * updated.qty;
-          const discountPct = updated.lineDiscountPct ?? 0;
-          const discountYER = Math.round(((lineTotal * discountPct) / 100) * 100) / 100;
+          const discountYER = saleLinePercentDiscount(
+            updated.price,
+            updated.qty,
+            updated.lineDiscountPct,
+          );
           return { ...updated, lineDiscountYER: discountYER };
         }
         return updated;
@@ -367,7 +384,13 @@ export function QuickSalePage() {
           toast.error("يتجاوز المخزون");
           return item;
         }
-        return { ...item, qty: newQty };
+        return {
+          ...item,
+          qty: newQty,
+          lineDiscountYER: item.lineDiscountPct
+            ? saleLinePercentDiscount(item.price, newQty, item.lineDiscountPct)
+            : item.lineDiscountYER,
+        };
       }),
     );
   }

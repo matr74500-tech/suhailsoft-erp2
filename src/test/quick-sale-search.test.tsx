@@ -263,6 +263,117 @@ describe("quick sale checkout", () => {
     fixtures.shareImage.mockReset().mockResolvedValue("downloaded");
   });
 
+  it("preserves a fixed discount on a restored line when quantity changes", async () => {
+    const key = "held:v1:quick:test";
+    localStorage.setItem(
+      key,
+      JSON.stringify([
+        {
+          id: "held-fixed",
+          createdAt: "2026-12-15T00:00:00Z",
+          customer: null,
+          total: 90,
+          taxEnabled: false,
+          taxRate: 0,
+          discountMode: "percent",
+          invoiceDiscountPct: 0,
+          invoiceDiscountYER: 0,
+          notes: "",
+          referenceNo: "",
+          cart: [
+            {
+              id: "line-1",
+              product: { id: "milk" },
+              qty: 1,
+              price: 100,
+              tier: "price",
+              warehouseId: "w1",
+              unitName: "حبة",
+              lineDiscountPct: 0,
+              lineDiscountYER: 10,
+              note: "",
+            },
+          ],
+        },
+      ]),
+    );
+    try {
+      await openPage();
+      fireEvent.click(screen.getByRole("button", { name: "الفواتير المعلقة (1)" }));
+      fireEvent.click(
+        within(await screen.findByRole("dialog")).getByRole("button", { name: "استرجاع" }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "زيادة كمية علبة حليب" }));
+      expect(screen.getByLabelText("ملخص الفاتورة")).toHaveTextContent("الإجمالي: 190.00");
+    } finally {
+      cleanup();
+      localStorage.removeItem(key);
+    }
+  });
+
+  it("recalculates a restored line discount after repeated scans and quantity buttons", async () => {
+    const key = "held:v1:quick:test";
+    localStorage.setItem(
+      key,
+      JSON.stringify([
+        {
+          id: "held-discount",
+          createdAt: "2026-12-15T00:00:00Z",
+          customer: null,
+          total: 90,
+          taxEnabled: false,
+          taxRate: 0,
+          discountMode: "percent",
+          invoiceDiscountPct: 0,
+          invoiceDiscountYER: 0,
+          notes: "",
+          referenceNo: "",
+          cart: [
+            {
+              id: "line-1",
+              product: { id: "milk" },
+              qty: 1,
+              price: 100,
+              tier: "price",
+              warehouseId: "w1",
+              unitName: "حبة",
+              lineDiscountPct: 10,
+              lineDiscountYER: 10,
+              note: "",
+            },
+          ],
+        },
+      ]),
+    );
+    try {
+      await openPage();
+      fireEvent.click(screen.getByRole("button", { name: "الفواتير المعلقة (1)" }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "استرجاع" }));
+      fireEvent.click(
+        within(screen.getByLabelText("نتائج بحث الأصناف")).getByRole("button", {
+          name: /علبة حليب/,
+        }),
+      );
+      expect(screen.getByLabelText("ملخص الفاتورة")).toHaveTextContent("الإجمالي: 180.00");
+      fireEvent.click(screen.getByRole("button", { name: "زيادة كمية علبة حليب" }));
+      expect(screen.getByLabelText("ملخص الفاتورة")).toHaveTextContent("الإجمالي: 270.00");
+      fireEvent.click(screen.getByRole("button", { name: "تقليل كمية علبة حليب" }));
+      fireEvent.click(screen.getByRole("button", { name: "المبلغ كاملًا" }));
+      fireEvent.click(screen.getByRole("button", { name: "ترحيل الفاتورة بدون طباعة" }));
+      await waitFor(() =>
+        expect(fixtures.save).toHaveBeenCalledWith(
+          expect.objectContaining({
+            lines: [expect.objectContaining({ quantity: 2, lineDiscountYer: 20 })],
+          }),
+        ),
+      );
+    } finally {
+      cleanup();
+      localStorage.removeItem(key);
+    }
+  });
+
   it("prints the selected location safely and reevaluates permissions when sharing PDF", async () => {
     fixtures.warehouses.push({ id: "w2", name: "الفرعي" });
     fixtures.shelves = [{ product_id: "milk", warehouse_id: "w2", shelf: "رف <ب>", quantity: 3 }];
