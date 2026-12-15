@@ -244,12 +244,12 @@ function SalesReportsPage() {
         if (!dateFrom || !dateTo || dateFrom > dateTo) {
           throw new Error("اختر نطاقًا زمنيًا صحيحًا.");
         }
-        const { data: invoices } = await catalogPages(
+        const { data: invoiceRows } = await catalogPages(
           async (from, to) => {
             if (!isCurrent()) throw new Error("استُبدل التقرير");
             let query = supabase
               .from("sales_invoices")
-              .select("*, sales_items(*)", { count: "exact" })
+              .select("*", { count: "exact" })
               .gte("invoice_date", dateFrom)
               .lte("invoice_date", dateTo)
               .eq("status", "posted");
@@ -271,6 +271,36 @@ function SalesReportsPage() {
         );
         if (!isCurrent()) return;
 
+        // Embedded PostgREST relations may be capped even when all invoice pages loaded.
+        // Read line items separately so quantities and line taxes are never silently partial.
+        const invoices = invoiceRows.map((invoice) => ({
+          ...invoice,
+          sales_items: [] as Tables<"sales_items">[],
+        }));
+        const byInvoiceId = new Map(invoices.map((invoice) => [invoice.id, invoice]));
+        for (let offset = 0; offset < invoices.length; offset += 100) {
+          const ids = invoices.slice(offset, offset + 100).map((invoice) => invoice.id);
+          const { data: items } = await catalogPages(
+            async (from, to) => {
+              if (!isCurrent()) throw new Error("استُبدل التقرير");
+              const query = supabase
+                .from("sales_items")
+                .select("*", { count: "exact" })
+                .in("invoice_id", ids)
+                .order("invoice_id")
+                .order("id");
+              return (signal ? query.abortSignal(signal) : query).range(from, to);
+            },
+            (item) => item.id,
+          );
+          if (!isCurrent()) return;
+          for (const item of items) byInvoiceId.get(item.invoice_id)?.sales_items.push(item);
+        }
+
+        const totalInvoiceTax = (invoice: (typeof invoices)[number]) =>
+          Number(invoice.tax_yer || 0) +
+          invoice.sales_items.reduce((sum, item) => sum + Number(item.line_tax_yer || 0), 0);
+
         let result: ReportRow[] = [];
         const totals = { invoices: 0, qty: 0, sales: 0, discount: 0, tax: 0, net: 0 };
 
@@ -289,17 +319,17 @@ function SalesReportsPage() {
           day.invoices++;
           totals.invoices++;
           for (const item of inv.sales_items ?? []) {
-            const sales = item.total_yer || item.quantity * item.unit_price_yer;
+            const sales = item.total_yer ?? item.quantity * item.unit_price_yer;
             day.qty += item.quantity;
             day.sales += sales;
             totals.qty += item.quantity;
             totals.sales += sales;
           }
           day.discount += inv.discount_yer || 0;
-          day.tax += inv.tax_yer || 0;
+          day.tax += totalInvoiceTax(inv);
           day.net += inv.total_yer || 0;
           totals.discount += inv.discount_yer || 0;
-          totals.tax += inv.tax_yer || 0;
+          totals.tax += totalInvoiceTax(inv);
           totals.net += inv.total_yer || 0;
           dailyMap.set(date, day);
         }
@@ -326,7 +356,7 @@ function SalesReportsPage() {
                 prodMap.set(key, { product_id: key, name: "", qty: 0, sales: 0, avg_price: 0 });
               const p = prodMap.get(key)!;
               p.qty += item.quantity;
-              p.sales += item.total_yer || item.quantity * item.unit_price_yer;
+              p.sales += item.total_yer ?? item.quantity * item.unit_price_yer;
             }
           }
           const prodIds = Array.from(prodMap.keys());
@@ -354,7 +384,7 @@ function SalesReportsPage() {
             c.invoices++;
             for (const item of inv.sales_items || []) {
               c.qty += item.quantity;
-              c.sales += item.total_yer || item.quantity * item.unit_price_yer;
+              c.sales += item.total_yer ?? item.quantity * item.unit_price_yer;
             }
           }
           result = Array.from(custMap.values()).sort((a, b) => b.sales - a.sales);
@@ -375,28 +405,35 @@ function SalesReportsPage() {
             r.invoices++;
             for (const item of inv.sales_items || []) {
               r.qty += item.quantity;
-              r.sales += item.total_yer || item.quantity * item.unit_price_yer;
+              r.sales += item.total_yer ?? item.quantity * item.unit_price_yer;
             }
           }
           result = Array.from(repMap.values()).sort((a, b) => b.sales - a.sales);
         } else if (reportType === "by_warehouse") {
           const whMap = new Map<string, WarehouseRow>();
           for (const inv of invoices || []) {
-            const key = inv.warehouse_id;
-            const wh = warehouses.find((w) => w.id === key);
-            if (!whMap.has(key))
-              whMap.set(key, {
-                warehouse_id: key,
-                name: wh?.name || "غير محدد",
-                invoices: 0,
-                qty: 0,
-                sales: 0,
-              });
-            const w = whMap.get(key)!;
-            w.invoices++;
-            for (const item of inv.sales_items || []) {
+            const seenWarehouses = new Set<string>();
+            const warehouseRow = (key: string) => {
+              if (!whMap.has(key))
+                whMap.set(key, {
+                  warehouse_id: key,
+                  name: warehouses.find((warehouse) => warehouse.id === key)?.name || "غير محدد",
+                  invoices: 0,
+                  qty: 0,
+                  sales: 0,
+                });
+              const row = whMap.get(key)!;
+              if (!seenWarehouses.has(key)) {
+                row.invoices++;
+                seenWarehouses.add(key);
+              }
+              return row;
+            };
+            if (!inv.sales_items.length) warehouseRow(inv.warehouse_id);
+            for (const item of inv.sales_items) {
+              const w = warehouseRow(item.warehouse_id ?? inv.warehouse_id);
               w.qty += item.quantity;
-              w.sales += item.total_yer || item.quantity * item.unit_price_yer;
+              w.sales += item.total_yer ?? item.quantity * item.unit_price_yer;
             }
           }
           result = Array.from(whMap.values()).sort((a, b) => b.sales - a.sales);
@@ -411,7 +448,7 @@ function SalesReportsPage() {
               if (!catMap.has(cat)) catMap.set(cat, { category: cat, qty: 0, sales: 0 });
               const c = catMap.get(cat)!;
               c.qty += item.quantity;
-              c.sales += item.total_yer || item.quantity * item.unit_price_yer;
+              c.sales += item.total_yer ?? item.quantity * item.unit_price_yer;
             }
           }
           result = Array.from(catMap.values()).sort((a, b) => b.sales - a.sales);
@@ -425,7 +462,7 @@ function SalesReportsPage() {
             items: inv.sales_items?.length || 0,
             subtotal: inv.subtotal_yer,
             discount: inv.discount_yer,
-            tax: inv.tax_yer,
+            tax: totalInvoiceTax(inv),
             total: inv.total_yer,
           }));
         }
@@ -535,7 +572,7 @@ function SalesReportsPage() {
         .join("");
     } else if (reportType === "invoices") {
       columns =
-        "<th>#</th><th>الرقم</th><th>التاريخ</th><th>العميل</th><th>المندوب</th><th>المستودع</th><th>أصناف</th><th>المجموع</th><th>خصم</th><th>ضريبة</th><th>الإجمالي</th>";
+        "<th>#</th><th>الرقم</th><th>التاريخ</th><th>العميل</th><th>المندوب</th><th>مستودع الفاتورة</th><th>أصناف</th><th>المجموع</th><th>خصم</th><th>ضريبة</th><th>الإجمالي</th>";
       rows = data
         .map(
           (d, i) =>
@@ -564,6 +601,7 @@ function SalesReportsPage() {
           <div><b>ضريبة:</b> ${formatNumber(summary.totalTax)}</div>
           <div><b>صافي:</b> ${formatNumber(summary.totalNet)}</div>
         </div>
+        ${reportType === "by_warehouse" ? "<p>تُحسب الفاتورة في كل مستودع من بنودها، والإجمالي يحتسب الفاتورة مرة واحدة. فلتر المستودع يعتمد رأس الفاتورة.</p>" : ""}
         <table><thead><tr>${columns}</tr></thead><tbody>${rows}</tbody></table>
         ${reportType !== "summary" ? `<table class="totals"><tr><td>الإجماليات</td><td>${summary.totalInvoices}</td><td>${summary.totalQty}</td><td>${formatNumber(summary.totalSales)}</td><td>${formatNumber(summary.totalDiscount)}</td><td>${formatNumber(summary.totalTax)}</td><td>${formatNumber(summary.totalNet)}</td></tr></table>` : ""}
         </body></html>
@@ -653,7 +691,7 @@ function SalesReportsPage() {
                   </Select>
                 </div>
                 <div>
-                  <Label>المستودع</Label>
+                  <Label>مستودع رأس الفاتورة</Label>
                   <Select value={selectedWarehouse} onValueChange={setSelectedWarehouse}>
                     <SelectTrigger>
                       <SelectValue placeholder="الكل" />
@@ -969,42 +1007,47 @@ function SalesReportsPage() {
                     </TableFooter>
                   </Table>
                 ) : reportType === "by_warehouse" ? (
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead className="w-10">#</TableHead>
-                        <TableHead>المستودع</TableHead>
-                        <TableHead className="w-24">فواتير</TableHead>
-                        <TableHead className="w-24">الكمية</TableHead>
-                        <TableHead className="w-36">المبيعات</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {data.map((d, i) => (
-                        <TableRow key={d.warehouse_id ?? ""}>
-                          <TableCell className="font-medium">{i + 1}</TableCell>
-                          <TableCell>{d.name}</TableCell>
-                          <TableCell>{d.invoices}</TableCell>
-                          <TableCell>{d.qty}</TableCell>
+                  <>
+                    <p className="text-sm text-muted-foreground mb-2">
+                      تُحسب الفاتورة في كل مستودع من بنودها، والإجمالي يحتسب الفاتورة مرة واحدة.
+                    </p>
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead className="w-10">#</TableHead>
+                          <TableHead>المستودع</TableHead>
+                          <TableHead className="w-24">فواتير</TableHead>
+                          <TableHead className="w-24">الكمية</TableHead>
+                          <TableHead className="w-36">المبيعات</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {data.map((d, i) => (
+                          <TableRow key={d.warehouse_id ?? ""}>
+                            <TableCell className="font-medium">{i + 1}</TableCell>
+                            <TableCell>{d.name}</TableCell>
+                            <TableCell>{d.invoices}</TableCell>
+                            <TableCell>{d.qty}</TableCell>
+                            <TableCell className="font-bold text-blue-600">
+                              {formatNumber(d.sales)}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                      <TableFooter>
+                        <TableRow>
+                          <TableCell colSpan={2} className="font-bold">
+                            الإجمالي
+                          </TableCell>
+                          <TableCell className="font-bold">{summary.totalInvoices}</TableCell>
+                          <TableCell className="font-bold">{summary.totalQty}</TableCell>
                           <TableCell className="font-bold text-blue-600">
-                            {formatNumber(d.sales)}
+                            {formatNumber(summary.totalSales)}
                           </TableCell>
                         </TableRow>
-                      ))}
-                    </TableBody>
-                    <TableFooter>
-                      <TableRow>
-                        <TableCell colSpan={2} className="font-bold">
-                          الإجمالي
-                        </TableCell>
-                        <TableCell className="font-bold">{summary.totalInvoices}</TableCell>
-                        <TableCell className="font-bold">{summary.totalQty}</TableCell>
-                        <TableCell className="font-bold text-blue-600">
-                          {formatNumber(summary.totalSales)}
-                        </TableCell>
-                      </TableRow>
-                    </TableFooter>
-                  </Table>
+                      </TableFooter>
+                    </Table>
+                  </>
                 ) : reportType === "by_category" ? (
                   <Table>
                     <TableHeader>
@@ -1048,7 +1091,7 @@ function SalesReportsPage() {
                         <TableHead className="w-24">التاريخ</TableHead>
                         <TableHead>العميل</TableHead>
                         <TableHead>المندوب</TableHead>
-                        <TableHead>المستودع</TableHead>
+                        <TableHead>مستودع الفاتورة</TableHead>
                         <TableHead className="w-16">أصناف</TableHead>
                         <TableHead className="w-32">المجموع</TableHead>
                         <TableHead className="w-28">خصم</TableHead>

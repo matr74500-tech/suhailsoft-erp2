@@ -45,6 +45,7 @@ import { findByCode, PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
 import { postSaleDocument, queueNewSale, saveSaleDraft } from "@/lib/sales-documents";
 import { buildWhatsAppUrl } from "@/lib/share";
 import { shareInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
+import { invoiceLocation } from "@/lib/invoice-location";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -135,7 +136,7 @@ function escapeReceiptText(value: string): string {
 
 export function QuickSalePage() {
   const { canAction, canField, session } = useAuth();
-  const { products, qty, settings, warehouses, exchangeRates } = useInventory();
+  const { products, qty, settings, warehouses, exchangeRates, shelfStock } = useInventory();
   const { customers, offline, missingOffline } = useSalesCustomers();
   const [cart, setCart] = useState<CartItem[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
@@ -163,6 +164,7 @@ export function QuickSalePage() {
     number: string;
     text: string;
     pdf: InvoicePdfData;
+    locations: { productId: string; warehouseId: string }[];
   } | null>(null);
   const [sharingPdf, setSharingPdf] = useState(false);
   const [heldCarts, setHeldCarts] = useHeldCarts<{
@@ -447,6 +449,10 @@ export function QuickSalePage() {
         setLastInvoice({
           number: String(invoiceNumber),
           text,
+          locations: cart.map((item) => ({
+            productId: item.product.id,
+            warehouseId: item.warehouseId,
+          })),
           pdf: {
             number: String(invoiceNumber),
             date: new Date().toLocaleString("en-GB"),
@@ -484,7 +490,28 @@ export function QuickSalePage() {
     if (!lastInvoice || sharingPdf) return;
     setSharingPdf(true);
     try {
-      const result = await shareInvoicePdf(lastInvoice.pdf);
+      const showLocation = canField("shelf");
+      const pdf: InvoicePdfData = {
+        ...lastInvoice.pdf,
+        showLocation,
+        items: lastInvoice.pdf.items.map((item, index) => {
+          const reference = lastInvoice.locations[index];
+          return {
+            ...item,
+            location: reference
+              ? invoiceLocation(
+                  products.find((product) => product.id === reference.productId),
+                  reference.warehouseId,
+                  warehouses,
+                  shelfStock,
+                  showLocation,
+                  canField("quantity"),
+                )
+              : null,
+          };
+        }),
+      };
+      const result = await shareInvoicePdf(pdf);
       if (result === "downloaded") toast.info("تم تنزيل الفاتورة؛ يمكنك إرفاقها في واتساب");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "تعذر تجهيز الفاتورة");
@@ -514,6 +541,7 @@ export function QuickSalePage() {
           .map(
             (i) => `
           <div class="flex"><span>${escapeReceiptText(i.product.name)} × ${i.qty}</span><span>${(i.price * i.qty).toFixed(2)}</span></div>
+          ${canField("shelf") ? `<div>المستودع / الرف: ${escapeReceiptText(invoiceLocation(i.product, i.warehouseId, warehouses, shelfStock, true, canField("quantity")) ?? "—")}</div>` : ""}
           ${i.lineDiscountYER > 0 ? `<div class="flex"><span>  خصم ${i.lineDiscountPct}%</span><span>-${i.lineDiscountYER.toFixed(2)}</span></div>` : ""}
         `,
           )

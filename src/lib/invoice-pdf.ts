@@ -8,7 +8,14 @@ export type InvoicePdfData = {
   address?: string | null;
   phone?: string | null;
   logoUrl?: string | null;
-  items: { name: string; quantity: number; unitPrice: number; total: number }[];
+  items: {
+    name: string;
+    quantity: number;
+    unitPrice: number;
+    total: number;
+    location?: string | null;
+  }[];
+  showLocation?: boolean;
   subtotal: number;
   discount: number;
   tax: number;
@@ -140,6 +147,7 @@ export async function createInvoicePdf(invoice: InvoicePdfData): Promise<Blob> {
   y += 7;
   doc.setFontSize(10);
   textRight("الصنف", right, y);
+  if (invoice.showLocation) fitRight("المستودع / الرف", 144, y, 45);
   textRight("الكمية", 87, y);
   textRight("السعر", 58, y);
   textRight("الإجمالي", 32, y);
@@ -147,10 +155,14 @@ export async function createInvoicePdf(invoice: InvoicePdfData): Promise<Blob> {
   doc.line(15, y, right, y);
   y += 6;
   for (const item of invoice.items) {
-    const lines = doc.splitTextToSize(item.name, 102) as string[];
-    for (let i = 0; i < lines.length; i++) {
+    const lines = doc.splitTextToSize(item.name, invoice.showLocation ? 45 : 102) as string[];
+    const locations = invoice.showLocation
+      ? (doc.splitTextToSize(item.location || "—", 45) as string[])
+      : [];
+    for (let i = 0; i < Math.max(lines.length, locations.length); i++) {
       ensure(7);
-      textRight(lines[i]!, right, y);
+      if (lines[i]) textRight(lines[i]!, right, y);
+      if (locations[i]) textRight(locations[i]!, 144, y);
       if (i === 0) {
         fitRight(String(item.quantity), 87, y, 24);
         fitRight(money(item.unitPrice), 58, y, 24);

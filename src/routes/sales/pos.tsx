@@ -1,4 +1,5 @@
 import { SaleLineWarehouse } from "@/components/SaleLineWarehouse";
+import { invoiceLocation } from "@/lib/invoice-location";
 import { catalogMatcher } from "@/lib/catalog-search";
 import { useHeldCarts } from "@/hooks/use-held-carts";
 import { availableProductsFirst } from "@/lib/sales-product-order";
@@ -156,7 +157,11 @@ function escapeReceiptText(value: string): string {
   );
 }
 
-function POSPage() {
+function calculateLineTax(price: number, quantity: number, discount: number, rate: number) {
+  return Math.round(Math.max(0, price * quantity - discount) * (rate / 100) * 100) / 100;
+}
+
+export function POSPage() {
   const { canPage, canAction, canField, session } = useAuth();
   const user = session?.user;
   const { setting: theme } = useUiTheme();
@@ -207,6 +212,7 @@ function POSPage() {
     qty,
     warehouses,
     exchangeRates,
+    shelfStock,
   } = useInventory();
   const selectedWarehouse = warehouses.some((warehouse) => warehouse.id === warehouseChoice)
     ? warehouseChoice
@@ -250,12 +256,7 @@ function POSPage() {
     setCart((c) =>
       c.map((item) => ({
         ...item,
-        lineTaxYER:
-          Math.round(
-            Math.max(0, item.price * item.qty - (item.lineDiscountYER || 0)) *
-              (taxRate / 100) *
-              100,
-          ) / 100,
+        lineTaxYER: calculateLineTax(item.price, item.qty, item.lineDiscountYER || 0, taxRate),
       })),
     );
   }, [taxRate]);
@@ -302,7 +303,20 @@ function POSPage() {
         return;
       }
       setCart((c) =>
-        c.map((item, idx) => (idx === existingIndex ? { ...item, qty: newQty } : item)),
+        c.map((item, idx) =>
+          idx === existingIndex
+            ? {
+                ...item,
+                qty: newQty,
+                lineTaxYER: calculateLineTax(
+                  item.price,
+                  newQty,
+                  item.lineDiscountYER || 0,
+                  taxRate,
+                ),
+              }
+            : item,
+        ),
       );
     } else {
       setCart((c) => [
@@ -317,7 +331,7 @@ function POSPage() {
           unitName: product.unit,
           bonusQty: 0,
           lineDiscountYER: 0,
-          lineTaxYER: Math.round(price * quantity * (taxRate / 100) * 100) / 100,
+          lineTaxYER: calculateLineTax(price, quantity, 0, taxRate),
           note: "",
         },
       ]);
@@ -338,7 +352,7 @@ function POSPage() {
         return {
           ...item,
           qty: newQty,
-          lineTaxYER: Math.round(item.price * newQty * (taxRate / 100) * 100) / 100,
+          lineTaxYER: calculateLineTax(item.price, newQty, item.lineDiscountYER || 0, taxRate),
         };
       }),
     );
@@ -464,7 +478,8 @@ function POSPage() {
         paymentMethod: splitMode ? "mixed" : paymentMethod,
         onCredit: splitMode ? false : paymentMethod === "credit",
         notes: splitMode ? `POS - mixed split payment` : `POS - ${paymentMethod}`,
-        headerTaxYer: totals.tax,
+        // The tax is already included in each line; do not charge it again on the header.
+        headerTaxYer: 0,
         lines: cart.map((item) => ({
           productId: item.product.id,
           quantity: item.qty,
@@ -538,7 +553,7 @@ function POSPage() {
         <div class="center">فاتورة مبيعات #${escapeReceiptText(number)}</div>
         <div class="center">${new Date().toLocaleString("ar-SA")}</div>
         <hr>
-        ${cart.map((i) => `<div class="line">${escapeReceiptText(i.product.name)} x${i.qty}<span>${(i.price * i.qty).toFixed(2)}</span></div>`).join("")}
+        ${cart.map((i) => `<div class="line">${escapeReceiptText(i.product.name)} x${i.qty}<span>${(i.price * i.qty).toFixed(2)}</span></div>${canField("shelf") ? `<div>المستودع / الرف: ${escapeReceiptText(invoiceLocation(i.product, i.warehouseId, warehouses, shelfStock, true, canField("quantity")) ?? "—")}</div>` : ""}`).join("")}
         <hr>
         <div class="line">المجموع<span>${totals.subtotal.toFixed(2)}</span></div>
         <div class="line">الخصم<span>-${totals.discount.toFixed(2)}</span></div>
@@ -719,7 +734,6 @@ function POSPage() {
                   setWarehouseChoice(id);
                   setProductPage(1);
                 }}
-                disabled={cart.length > 0}
               >
                 <SelectTrigger id="pos-warehouse" className="w-52 max-w-full">
                   <SelectValue placeholder="اختر المستودع" />
@@ -732,9 +746,9 @@ function POSPage() {
                   ))}
                 </SelectContent>
               </Select>
-              {cart.length > 0 && (
-                <span className="text-xs text-muted-foreground">أفرغ السلة لتغيير المستودع</span>
-              )}
+              <span className="text-xs text-muted-foreground">
+                يُستخدم للأصناف التي تضيفها لاحقًا
+              </span>
             </div>
 
             <div className="p-3 border-b">
@@ -953,10 +967,12 @@ function POSPage() {
                                   c.map((i) => {
                                     if (i.id !== item.id) return i;
                                     const updated = { ...i, price: n };
-                                    updated.lineTaxYER =
-                                      Math.round(
-                                        updated.price * updated.qty * (taxRate / 100) * 100,
-                                      ) / 100;
+                                    updated.lineTaxYER = calculateLineTax(
+                                      updated.price,
+                                      updated.qty,
+                                      updated.lineDiscountYER || 0,
+                                      taxRate,
+                                    );
                                     return updated;
                                   }),
                                 );

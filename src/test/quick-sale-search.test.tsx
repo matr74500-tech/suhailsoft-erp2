@@ -12,6 +12,8 @@ const fixtures = vi.hoisted(() => ({
       custom_barcode: "99001",
       price: 100,
       unit: "حبة",
+      shelf: "الافتراضي",
+      warehouse_id: "w1",
     },
     {
       id: "milk2",
@@ -43,6 +45,9 @@ const fixtures = vi.hoisted(() => ({
   ],
   errors: vi.fn(),
   warehouses: [{ id: "w1", name: "الرئيسي" }],
+  shelves: [] as { product_id: string; warehouse_id: string; shelf: string; quantity: number }[],
+  canShelf: true,
+  canQuantity: true,
   save: vi.fn(),
   queue: vi.fn(),
   post: vi.fn(),
@@ -89,6 +94,7 @@ vi.mock("@/hooks/use-inventory", () => ({
   useInventory: () => ({
     products: fixtures.products,
     warehouses: fixtures.warehouses,
+    shelfStock: fixtures.shelves,
     exchangeRates: [{ currency_code: "YER", rate_to_yer: 1 }],
     qty: (id: string) => (id === "empty" ? 0 : 10),
   }),
@@ -97,7 +103,8 @@ vi.mock("@/lib/use-auth", () => ({
   useAuth: () => ({
     session: { user: { id: "test" } },
     canAction: () => true,
-    canField: () => true,
+    canField: (field: string) =>
+      field === "shelf" ? fixtures.canShelf : field === "quantity" ? fixtures.canQuantity : true,
     canPage: () => true,
   }),
 }));
@@ -130,6 +137,10 @@ async function openPage() {
 
 describe("quick sale product search", () => {
   beforeEach(() => {
+    fixtures.canShelf = true;
+    fixtures.canQuantity = true;
+    fixtures.shelves = [];
+    fixtures.warehouses.splice(0, fixtures.warehouses.length, { id: "w1", name: "الرئيسي" });
     fixtures.errors.mockClear();
     fixtures.save.mockReset().mockResolvedValue({ id: "invoice-1", number: "42" });
     fixtures.post.mockReset().mockResolvedValue("posted");
@@ -220,11 +231,55 @@ describe("quick sale product search", () => {
 
 describe("quick sale checkout", () => {
   beforeEach(() => {
+    fixtures.canShelf = true;
+    fixtures.canQuantity = true;
+    fixtures.shelves = [];
     fixtures.warehouses.splice(0, fixtures.warehouses.length, { id: "w1", name: "الرئيسي" });
     fixtures.errors.mockClear();
     fixtures.save.mockReset().mockResolvedValue({ id: "invoice-1", number: "42" });
     fixtures.post.mockReset().mockResolvedValue("posted");
     fixtures.sharePdf.mockReset().mockResolvedValue("downloaded");
+  });
+
+  it("prints the selected location safely and reevaluates permissions when sharing PDF", async () => {
+    fixtures.warehouses.push({ id: "w2", name: "الفرعي" });
+    fixtures.shelves = [{ product_id: "milk", warehouse_id: "w2", shelf: "رف <ب>", quantity: 3 }];
+    await openPage();
+    fireEvent.click(
+      within(screen.getByLabelText("نتائج بحث الأصناف")).getByRole("button", { name: /علبة حليب/ }),
+    );
+    fireEvent.change(screen.getByLabelText("مستودع علبة حليب"), { target: { value: "w2" } });
+    fireEvent.click(screen.getByRole("button", { name: "المبلغ كاملًا" }));
+    const write = vi.fn();
+    const open = vi
+      .spyOn(window, "open")
+      .mockReturnValue({ document: { write, close: vi.fn() } } as unknown as Window);
+    fireEvent.click(screen.getByRole("button", { name: "إتمام البيع وطباعة" }));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    expect(write.mock.calls[0]![0]).toContain("الفرعي / رف &lt;ب&gt;");
+    const share = screen.getByRole("button", { name: "مشاركة أو تنزيل الفاتورة PDF" });
+    fireEvent.click(share);
+    await waitFor(() => expect(fixtures.sharePdf).toHaveBeenCalledTimes(1));
+    expect(fixtures.sharePdf.mock.calls[0]![0]).toEqual(
+      expect.objectContaining({
+        showLocation: true,
+        items: [expect.objectContaining({ location: "الفرعي / رف <ب>" })],
+      }),
+    );
+    fixtures.canQuantity = false;
+    fireEvent.click(share);
+    await waitFor(() => expect(fixtures.sharePdf).toHaveBeenCalledTimes(2));
+    expect(fixtures.sharePdf.mock.calls[1]![0].items[0].location).toBe("الفرعي / —");
+    fixtures.canShelf = false;
+    fireEvent.click(share);
+    await waitFor(() => expect(fixtures.sharePdf).toHaveBeenCalledTimes(3));
+    expect(fixtures.sharePdf.mock.calls[2]![0]).toEqual(
+      expect.objectContaining({
+        showLocation: false,
+        items: [expect.objectContaining({ location: null })],
+      }),
+    );
+    open.mockRestore();
   });
 
   it("saves the selected warehouse independently for each line of the same product", async () => {
