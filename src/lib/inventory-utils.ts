@@ -160,6 +160,14 @@ export const num = (v: unknown) => {
 };
 export const str = (v: unknown) => String(v ?? "").trim();
 
+export function formatArabicNumber(num: number): string {
+  if (!Number.isFinite(num)) return "0";
+  return num.toLocaleString("ar-EG", {
+    maximumFractionDigits: 0,
+    useGrouping: true,
+  });
+}
+
 export function getPriceByKey(product: Product, key: PriceKey): number | undefined {
   return product[key as keyof Product] as number | undefined;
 }
