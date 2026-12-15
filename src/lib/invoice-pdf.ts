@@ -14,6 +14,9 @@ export type InvoicePdfData = {
     unitPrice: number;
     total: number;
     location?: string | null;
+    unit?: string | null;
+    bonusQty?: number;
+    note?: string | null;
   }[];
   showLocation?: boolean;
   subtotal: number;
@@ -21,6 +24,16 @@ export type InvoicePdfData = {
   tax: number;
   total: number;
 };
+
+export function invoiceItemDescription(item: InvoicePdfData["items"][number]): string {
+  return [
+    `${item.name}${item.unit ? ` (${item.unit})` : ""}`,
+    item.bonusQty ? `مجاني: ${item.bonusQty}` : "",
+    item.note?.trim() || "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
 
 async function fontBase64(): Promise<string> {
   const response = await fetch(fontUrl);
@@ -155,7 +168,10 @@ export async function createInvoicePdf(invoice: InvoicePdfData): Promise<Blob> {
   doc.line(15, y, right, y);
   y += 6;
   for (const item of invoice.items) {
-    const lines = doc.splitTextToSize(item.name, invoice.showLocation ? 45 : 102) as string[];
+    const lines = doc.splitTextToSize(
+      invoiceItemDescription(item),
+      invoice.showLocation ? 45 : 102,
+    ) as string[];
     const locations = invoice.showLocation
       ? (doc.splitTextToSize(item.location || "—", 45) as string[])
       : [];
@@ -194,7 +210,15 @@ export async function shareInvoicePdf(
 ): Promise<"shared" | "downloaded" | "cancelled"> {
   const blob = await createInvoicePdf(invoice);
   const filename = `invoice-${invoice.number.replace(/[^a-zA-Z0-9_-]/g, "_") || "sale"}.pdf`;
-  const file = new File([blob], filename, { type: "application/pdf" });
+  return shareInvoiceFile(blob, filename, invoice.number);
+}
+
+export async function shareInvoiceFile(
+  blob: Blob,
+  filename: string,
+  number: string,
+): Promise<"shared" | "downloaded" | "cancelled"> {
+  const file = new File([blob], filename, { type: blob.type });
   let canShare = false;
   try {
     canShare = Boolean(navigator.canShare?.({ files: [file] }) && navigator.share);
@@ -203,7 +227,7 @@ export async function shareInvoicePdf(
   }
   if (canShare) {
     try {
-      await navigator.share({ title: `فاتورة ${invoice.number}`, files: [file] });
+      await navigator.share({ title: `فاتورة ${number}`, files: [file] });
       return "shared";
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return "cancelled";

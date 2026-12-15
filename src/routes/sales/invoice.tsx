@@ -1,4 +1,8 @@
 import { SaleLineWarehouse } from "@/components/SaleLineWarehouse";
+import { NewSalesCustomerDialog } from "@/components/NewSalesCustomerDialog";
+import { shareInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
+import { shareInvoiceImage } from "@/lib/invoice-image";
+import { invoiceLocation } from "@/lib/invoice-location";
 import { shelfLocation } from "@/lib/shelf-location";
 import { useSalesCustomers, type SalesCustomer as Customer } from "@/hooks/use-sales-customers";
 import { useState, useEffect, useCallback, useMemo } from "react";
@@ -149,12 +153,19 @@ export function SalesInvoicePage() {
     warehouses,
     exchangeRates,
     shelfStock,
+    settings,
   } = useInventory();
   const [products, setProducts] = useState<Product[]>([]);
-  const { customers, offline, missingOffline } = useSalesCustomers();
+  const { customers, offline, missingOffline, upsertCustomer } = useSalesCustomers();
   const [reps, setReps] = useState<SalesRep[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
+  const [showNewCustomer, setShowNewCustomer] = useState(false);
+  const [sharingFile, setSharingFile] = useState(false);
+  const [lastPostedInvoice, setLastPostedInvoice] = useState<{
+    pdf: InvoicePdfData;
+    locations: { productId: string; warehouseId: string }[];
+  } | null>(null);
   const [selectedRep, setSelectedRep] = useState<string>("");
   const [warehouseChoice, setSelectedWarehouse] = useState("");
   const selectedWarehouse = warehouses.some((warehouse) => warehouse.id === warehouseChoice)
@@ -365,6 +376,40 @@ export function SalesInvoicePage() {
     else toast.info("تم تجهيز الفاتورة للمشاركة");
   }
 
+  async function sharePostedInvoice(kind: "pdf" | "image") {
+    if (!lastPostedInvoice || sharingFile) return;
+    setSharingFile(true);
+    try {
+      const showLocation = canField("shelf");
+      const invoice: InvoicePdfData = {
+        ...lastPostedInvoice.pdf,
+        showLocation,
+        items: lastPostedInvoice.pdf.items.map((item, index) => {
+          const ref = lastPostedInvoice.locations[index];
+          return {
+            ...item,
+            location: ref
+              ? invoiceLocation(
+                  products.find((product) => product.id === ref.productId),
+                  ref.warehouseId,
+                  warehouses,
+                  shelfStock,
+                  showLocation,
+                  canField("quantity"),
+                )
+              : null,
+          };
+        }),
+      };
+      const result = await (kind === "pdf" ? shareInvoicePdf(invoice) : shareInvoiceImage(invoice));
+      if (result === "downloaded") toast.info("تم تنزيل الفاتورة؛ يمكنك إرفاقها في واتساب");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "تعذر تجهيز الفاتورة");
+    } finally {
+      setSharingFile(false);
+    }
+  }
+
   async function postInvoice(printAfterPosting: boolean) {
     if (isPosting || isSaving) return;
     if (!canAction("sales.post")) {
@@ -397,6 +442,7 @@ export function SalesInvoicePage() {
           exchangeRates.find((row) => row.currency_code === currency)?.rate_to_yer,
         );
         await queueNewSale(draftInput(), rate);
+        setLastPostedInvoice(null);
         toast.info("حُفظ البيع على هذا الجهاز؛ سيُرحّل عند عودة الاتصال");
         resetForm();
         return;
@@ -417,9 +463,38 @@ export function SalesInvoicePage() {
           : undefined,
       );
       if (posted === "queued") {
+        setLastPostedInvoice(null);
         toast.info("لا يوجد اتصال؛ سيُرحَّل البيع عند عودة الاتصال");
       } else {
         toast.success(`تم الترحيل - فاتورة #${invNum}`);
+        setLastPostedInvoice({
+          locations: cart.map((item) => ({
+            productId: item.product.id,
+            warehouseId: item.warehouseId,
+          })),
+          pdf: {
+            number: String(invNum),
+            date: invoiceDate,
+            customer: selectedCustomer?.name || "نقدي",
+            businessName: settings?.business_name || settings?.shop_name || "فاتورة مبيعات",
+            address: settings?.address ?? null,
+            phone: settings?.contact_numbers || settings?.phone || null,
+            logoUrl: settings?.logo_url ?? null,
+            items: cart.map((item) => ({
+              name: item.product.name,
+              unit: item.unitName,
+              bonusQty: item.bonusQty,
+              note: item.note,
+              quantity: item.qty,
+              unitPrice: item.price,
+              total: item.price * item.qty - item.lineDiscountYER,
+            })),
+            subtotal: totals.subtotal,
+            discount: totals.discount,
+            tax: totals.tax,
+            total: totals.total,
+          },
+        });
         if (printAfterPosting) printInvoice(invId, invNum);
       }
       resetForm();
@@ -685,6 +760,20 @@ export function SalesInvoicePage() {
                 </Button>
                 <Button
                   variant="outline"
+                  onClick={() => sharePostedInvoice("pdf")}
+                  disabled={!lastPostedInvoice || sharingFile}
+                >
+                  آخر فاتورة PDF
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => sharePostedInvoice("image")}
+                  disabled={!lastPostedInvoice || sharingFile}
+                >
+                  آخر فاتورة صورة
+                </Button>
+                <Button
+                  variant="outline"
                   size="icon"
                   title="طباعة الفاتورة"
                   aria-label="طباعة الفاتورة"
@@ -729,6 +818,15 @@ export function SalesInvoicePage() {
                         ))}
                       </SelectContent>
                     </Select>
+                    {canAction("customers.manage") && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setShowNewCustomer(true)}
+                      >
+                        عميل جديد
+                      </Button>
+                    )}
                     {missingOffline && (
                       <p className="text-sm text-muted-foreground">
                         افتح شاشة المبيعات مع اتصال لحفظ قائمة العملاء.
@@ -1264,6 +1362,15 @@ export function SalesInvoicePage() {
           </aside>
         </main>
       </div>
+      <NewSalesCustomerDialog
+        key={session?.user.id}
+        open={showNewCustomer}
+        onOpenChange={setShowNewCustomer}
+        onCreated={(customer) => {
+          upsertCustomer(customer);
+          setSelectedCustomer(customer);
+        }}
+      />
     </AppShell>
   );
 }

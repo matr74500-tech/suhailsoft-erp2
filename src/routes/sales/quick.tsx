@@ -1,4 +1,7 @@
 import { SaleLineWarehouse } from "@/components/SaleLineWarehouse";
+import { NewSalesCustomerDialog } from "@/components/NewSalesCustomerDialog";
+import { usePrefixedBarcode } from "@/hooks/use-prefixed-barcode";
+import { shareInvoiceImage } from "@/lib/invoice-image";
 import { catalogMatcher } from "@/lib/catalog-search";
 import { useHeldCarts } from "@/hooks/use-held-carts";
 import { availableProductsFirst } from "@/lib/sales-product-order";
@@ -137,7 +140,7 @@ function escapeReceiptText(value: string): string {
 export function QuickSalePage() {
   const { canAction, canField, session } = useAuth();
   const { products, qty, settings, warehouses, exchangeRates, shelfStock } = useInventory();
-  const { customers, offline, missingOffline } = useSalesCustomers();
+  const { customers, offline, missingOffline, upsertCustomer } = useSalesCustomers();
   const [cart, setCart] = useState<CartItem[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [customerQuery, setCustomerQuery] = useState("");
@@ -150,6 +153,7 @@ export function QuickSalePage() {
   const [receivedAmount, setReceivedAmount] = useState(0);
   const [isPosting, setIsPosting] = useState(false);
   const [showCustomerDialog, setShowCustomerDialog] = useState(false);
+  const [showNewCustomerDialog, setShowNewCustomerDialog] = useState(false);
   const [showProductDialog, setShowProductDialog] = useState(false);
   const [showCalculator, setShowCalculator] = useState(false);
   const [calculatorValue, setCalculatorValue] = useState("");
@@ -282,8 +286,15 @@ export function QuickSalePage() {
       return false;
     }
     const stock = qty(product.id, selectedWarehouse);
+    const reserved = cart
+      .filter((item) => item.product.id === product.id && item.warehouseId === selectedWarehouse)
+      .reduce((sum, item) => sum + item.qty, 0);
     if (stock <= 0) {
       toast.error(`غير متوفر في المخزن المحدد: ${product.name}`);
+      return false;
+    }
+    if (reserved + quantity > stock) {
+      toast.error("الكمية تتجاوز المخزون");
       return false;
     }
     const tier: PriceKey = "price";
@@ -426,6 +437,7 @@ export function QuickSalePage() {
       if (!navigator.onLine) {
         const rate = Number(exchangeRates.find((row) => row.currency_code === "YER")?.rate_to_yer);
         await queueNewSale(draft, rate);
+        setLastInvoice(null);
         toast.info("حُفظ البيع على هذا الجهاز؛ سيُرحّل عند عودة الاتصال");
         clearAll(true);
         return;
@@ -433,7 +445,10 @@ export function QuickSalePage() {
       const invoice = await saveSaleDraft(draft);
       const invoiceNumber = invoice.number;
       const posted = await postSaleDocument(invoice.id);
-      if (posted === "queued") toast.info("لا يوجد اتصال؛ سيُرحَّل البيع عند عودة الاتصال");
+      if (posted === "queued") {
+        setLastInvoice(null);
+        toast.info("لا يوجد اتصال؛ سيُرحَّل البيع عند عودة الاتصال");
+      }
       if (posted === "posted") {
         const text = [
           `فاتورة مبيعات #${invoiceNumber}`,
@@ -463,6 +478,8 @@ export function QuickSalePage() {
             logoUrl: settings?.logo_url ?? null,
             items: cart.map((item) => ({
               name: item.product.name,
+              unit: item.unitName,
+              note: item.note,
               quantity: item.qty,
               unitPrice: item.price,
               total: item.price * item.qty - item.lineDiscountYER,
@@ -486,7 +503,7 @@ export function QuickSalePage() {
     }
   }
 
-  async function sharePdf() {
+  async function shareFile(kind: "pdf" | "image") {
     if (!lastInvoice || sharingPdf) return;
     setSharingPdf(true);
     try {
@@ -511,7 +528,7 @@ export function QuickSalePage() {
           };
         }),
       };
-      const result = await shareInvoicePdf(pdf);
+      const result = await (kind === "pdf" ? shareInvoicePdf(pdf) : shareInvoiceImage(pdf));
       if (result === "downloaded") toast.info("تم تنزيل الفاتورة؛ يمكنك إرفاقها في واتساب");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "تعذر تجهيز الفاتورة");
@@ -578,6 +595,8 @@ export function QuickSalePage() {
         return;
       }
       if (addToCart(product)) {
+        if (paymentMethod !== "credit")
+          requestAnimationFrame(() => receivedInputRef.current?.focus());
         if (!barcodeOnly) {
           setSearchQuery("");
           setShowProductDialog(false);
@@ -585,6 +604,24 @@ export function QuickSalePage() {
       }
     }
   }
+
+  usePrefixedBarcode(
+    !showCustomerDialog &&
+      !showNewCustomerDialog &&
+      !showProductDialog &&
+      !showCalculator &&
+      !showHoldDialog,
+    [barcodeInputRef, receivedInputRef],
+    (code) => {
+      const product = findByCode(products, code);
+      if (!product) {
+        toast.error("الصنف غير موجود");
+        return;
+      }
+      if (addToCart(product) && paymentMethod !== "credit")
+        requestAnimationFrame(() => receivedInputRef.current?.focus());
+    },
+  );
 
   function holdCart() {
     if (postingRef.current) return;
@@ -764,6 +801,9 @@ export function QuickSalePage() {
                       className="ps-11"
                     />
                   </div>
+                  <p className="text-xs text-muted-foreground">
+                    للمسح أثناء إدخال المبلغ اضبط الماسح لإرسال F8 قبل الرمز و Enter بعده.
+                  </p>
                 </div>
               </div>
               <div
@@ -1219,9 +1259,17 @@ export function QuickSalePage() {
                 variant="outline"
                 className="w-full min-h-12"
                 disabled={!lastInvoice || sharingPdf}
-                onClick={sharePdf}
+                onClick={() => shareFile("pdf")}
               >
                 {sharingPdf ? "جارٍ تجهيز الفاتورة…" : "مشاركة أو تنزيل الفاتورة PDF"}
+              </Button>
+              <Button
+                variant="outline"
+                className="w-full min-h-12"
+                disabled={!lastInvoice || sharingPdf}
+                onClick={() => shareFile("image")}
+              >
+                مشاركة أو تنزيل الفاتورة صورة
               </Button>
             </aside>
           </div>
@@ -1282,6 +1330,17 @@ export function QuickSalePage() {
                 ))}
             </div>
             <DialogFooter>
+              {canAction("customers.manage") && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setShowCustomerDialog(false);
+                    setShowNewCustomerDialog(true);
+                  }}
+                >
+                  <UserPlus className="h-4 w-4" /> إضافة عميل جديد
+                </Button>
+              )}
               <Button variant="outline" onClick={() => setShowCustomerDialog(false)}>
                 إلغاء
               </Button>
@@ -1289,6 +1348,16 @@ export function QuickSalePage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <NewSalesCustomerDialog
+        key={session?.user.id}
+        open={showNewCustomerDialog}
+        onOpenChange={setShowNewCustomerDialog}
+        onCreated={(customer) => {
+          upsertCustomer(customer);
+          setSelectedCustomer(customer);
+        }}
+      />
 
       {/* Product Dialog */}
       <Dialog open={showProductDialog} onOpenChange={setShowProductDialog}>

@@ -52,6 +52,7 @@ const fixtures = vi.hoisted(() => ({
   queue: vi.fn(),
   post: vi.fn(),
   sharePdf: vi.fn(),
+  shareImage: vi.fn(),
 }));
 
 vi.mock("@/components/AppShell", () => ({
@@ -116,6 +117,7 @@ vi.mock("@/lib/sales-documents", async (importOriginal) => ({
   postSaleDocument: fixtures.post,
 }));
 vi.mock("@/lib/invoice-pdf", () => ({ shareInvoicePdf: fixtures.sharePdf }));
+vi.mock("@/lib/invoice-image", () => ({ shareInvoiceImage: fixtures.shareImage }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     from: (table: string) => {
@@ -145,6 +147,7 @@ describe("quick sale product search", () => {
     fixtures.save.mockReset().mockResolvedValue({ id: "invoice-1", number: "42" });
     fixtures.post.mockReset().mockResolvedValue("posted");
     fixtures.sharePdf.mockReset().mockResolvedValue("downloaded");
+    fixtures.shareImage.mockReset().mockResolvedValue("downloaded");
   });
 
   it("matches Arabic spelling and adds the only match with Enter", async () => {
@@ -167,6 +170,24 @@ describe("quick sale product search", () => {
     fireEvent.keyDown(search, { key: "Enter" });
     expect(within(screen.getByLabelText("أصناف البيع")).getByText("علبة حليب")).toBeInTheDocument();
     expect(search.value).toBe("");
+  });
+
+  it("focuses the received amount after scans and accepts a prefixed second scan without changing the amount", async () => {
+    await openPage();
+    const barcode = screen.getByLabelText("الباركود") as HTMLInputElement;
+    fireEvent.change(barcode, { target: { value: "111" } });
+    fireEvent.keyDown(barcode, { key: "Enter" });
+    const received = screen.getByLabelText("المبلغ المستلم / ر.ي") as HTMLInputElement;
+    await waitFor(() => expect(received).toHaveFocus());
+    fireEvent.change(received, { target: { value: "500" } });
+    fireEvent.keyDown(received, { key: "F8" });
+    for (const key of "333") fireEvent.keyDown(received, { key });
+    fireEvent.keyDown(received, { key: "Enter" });
+    expect(within(screen.getByLabelText("أصناف البيع")).getByText("أرز")).toBeInTheDocument();
+    expect(received.value).toBe("500");
+    await waitFor(() => expect(received).toHaveFocus());
+    fireEvent.keyDown(received, { key: "Enter" });
+    expect(received.value).toBe("500");
   });
 
   it("does not add an ambiguous result or clear the query", async () => {
@@ -239,6 +260,7 @@ describe("quick sale checkout", () => {
     fixtures.save.mockReset().mockResolvedValue({ id: "invoice-1", number: "42" });
     fixtures.post.mockReset().mockResolvedValue("posted");
     fixtures.sharePdf.mockReset().mockResolvedValue("downloaded");
+    fixtures.shareImage.mockReset().mockResolvedValue("downloaded");
   });
 
   it("prints the selected location safely and reevaluates permissions when sharing PDF", async () => {
@@ -271,6 +293,15 @@ describe("quick sale checkout", () => {
     await waitFor(() => expect(fixtures.sharePdf).toHaveBeenCalledTimes(2));
     expect(fixtures.sharePdf.mock.calls[1]![0].items[0].location).toBe("الفرعي / —");
     fixtures.canShelf = false;
+    fireEvent.click(screen.getByRole("button", { name: "مشاركة أو تنزيل الفاتورة صورة" }));
+    await waitFor(() =>
+      expect(fixtures.shareImage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          showLocation: false,
+          items: [expect.objectContaining({ location: null })],
+        }),
+      ),
+    );
     fireEvent.click(share);
     await waitFor(() => expect(fixtures.sharePdf).toHaveBeenCalledTimes(3));
     expect(fixtures.sharePdf.mock.calls[2]![0]).toEqual(

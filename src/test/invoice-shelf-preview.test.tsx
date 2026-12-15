@@ -5,6 +5,11 @@ import type { ReactNode } from "react";
 const fixture = vi.hoisted(() => ({
   canShelf: true,
   save: vi.fn(),
+  post: vi.fn(),
+  sharePdf: vi.fn(),
+  shareImage: vi.fn(),
+  customerRpc: vi.fn(),
+  upsertCustomer: vi.fn(),
   products: [
     {
       id: "p1",
@@ -60,6 +65,7 @@ vi.mock("@/hooks/use-sales-customers", () => ({
     customers: fixture.customers,
     offline: false,
     missingOffline: false,
+    upsertCustomer: fixture.upsertCustomer,
   }),
 }));
 vi.mock("@/lib/use-auth", () => ({
@@ -70,12 +76,16 @@ vi.mock("@/lib/use-auth", () => ({
   }),
 }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }));
+vi.mock("@/lib/invoice-pdf", () => ({ shareInvoicePdf: fixture.sharePdf }));
+vi.mock("@/lib/invoice-image", () => ({ shareInvoiceImage: fixture.shareImage }));
 vi.mock("@/lib/sales-documents", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/sales-documents")>()),
   saveSaleDraft: fixture.save,
+  postSaleDocument: fixture.post,
 }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
+    rpc: fixture.customerRpc,
     from: () => {
       const query = {
         select: () => query,
@@ -99,6 +109,13 @@ describe("invoice shelf preview", () => {
   beforeEach(() => {
     fixture.canShelf = true;
     fixture.save.mockReset().mockResolvedValue({ id: "sale-1", number: "42" });
+    fixture.post.mockReset().mockResolvedValue("posted");
+    fixture.sharePdf.mockReset().mockResolvedValue("downloaded");
+    fixture.shareImage.mockReset().mockResolvedValue("downloaded");
+    fixture.customerRpc
+      .mockReset()
+      .mockImplementation(async (_name, args) => ({ data: args._id, error: null }));
+    fixture.upsertCustomer.mockReset();
   });
   it("updates the shelf with the line warehouse and escapes it in print", async () => {
     await addItem();
@@ -120,6 +137,53 @@ describe("invoice shelf preview", () => {
     expect(printed).toContain("منتج &lt;خطير&gt;");
     open.mockRestore();
   });
+  it("shares the last posted invoice as files with the current shelf permission", async () => {
+    await addItem();
+    fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "آخر فاتورة PDF" })).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "آخر فاتورة PDF" }));
+    await waitFor(() =>
+      expect(fixture.sharePdf).toHaveBeenCalledWith(
+        expect.objectContaining({
+          number: "42",
+          showLocation: true,
+          items: [expect.objectContaining({ location: "الرئيسي / رف أ" })],
+        }),
+      ),
+    );
+    fixture.canShelf = false;
+    fireEvent.click(screen.getByRole("button", { name: "آخر فاتورة صورة" }));
+    await waitFor(() =>
+      expect(fixture.shareImage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          showLocation: false,
+          items: [expect.objectContaining({ location: null })],
+        }),
+      ),
+    );
+  });
+
+  it("creates and selects a customer from the detailed invoice", async () => {
+    render(<SalesInvoicePage />);
+    fireEvent.click(screen.getByRole("button", { name: "عميل جديد" }));
+    fireEvent.change(await screen.findByLabelText("اسم العميل"), {
+      target: { value: "عميل جديد" },
+    });
+    fireEvent.change(screen.getByLabelText("رقم الهاتف"), { target: { value: "777123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "حفظ العميل" }));
+    await waitFor(() =>
+      expect(fixture.upsertCustomer).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "عميل جديد" }),
+      ),
+    );
+    expect(fixture.customerRpc).toHaveBeenCalledWith(
+      "save_customer_offline",
+      expect.objectContaining({ _name: "عميل جديد" }),
+    );
+  });
+
   it("omits the shelf column when the user lacks field permission", async () => {
     fixture.canShelf = false;
     render(<SalesInvoicePage />);

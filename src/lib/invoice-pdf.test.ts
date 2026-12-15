@@ -91,7 +91,18 @@ describe("invoice PDF", () => {
       date: "2026-12-15",
       customer: "نقدي",
       businessName: "منشأة",
-      items: [{ name: "صنف", quantity: 1, unitPrice: 10, total: 10, location: "موقع خاص" }],
+      items: [
+        {
+          name: "صنف",
+          unit: "درزن",
+          bonusQty: 2,
+          note: "ملاحظة",
+          quantity: 1,
+          unitPrice: 10,
+          total: 10,
+          location: "موقع خاص",
+        },
+      ],
       subtotal: 10,
       discount: 0,
       tax: 0,
@@ -99,5 +110,8 @@ describe("invoice PDF", () => {
     });
     expect(rendered.text).not.toContain("المستودع / الرف");
     expect(rendered.text).not.toContain("موقع خاص");
+    expect(rendered.text).toContain("صنف (درزن)");
+    expect(rendered.text).toContain("مجاني: 2");
+    expect(rendered.text).toContain("ملاحظة");
   });
 });

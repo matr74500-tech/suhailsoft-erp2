@@ -1,4 +1,8 @@
 import { SaleLineWarehouse } from "@/components/SaleLineWarehouse";
+import { NewSalesCustomerDialog } from "@/components/NewSalesCustomerDialog";
+import { usePrefixedBarcode } from "@/hooks/use-prefixed-barcode";
+import { shareInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
+import { shareInvoiceImage } from "@/lib/invoice-image";
 import { invoiceLocation } from "@/lib/invoice-location";
 import { catalogMatcher } from "@/lib/catalog-search";
 import { useHeldCarts } from "@/hooks/use-held-carts";
@@ -177,10 +181,10 @@ export function POSPage() {
   const [splitMode, setSplitMode] = useState(false);
   const [splitPayments, setSplitPayments] = useState<SplitPayment[]>([]);
   const [lastInvoice, setLastInvoice] = useState<{
-    id: string;
-    number: string;
-    total: number;
+    pdf: InvoicePdfData;
+    locations: { productId: string; warehouseId: string }[];
   } | null>(null);
+  const [sharingInvoice, setSharingInvoice] = useState(false);
   const [taxRate, setTaxRate] = useState(0);
   const [receivedAmount, setReceivedAmount] = useState(0);
   const [showPayment, setShowPayment] = useState(false);
@@ -195,6 +199,7 @@ export function POSPage() {
   }>(session?.user.id, "pos");
   const [showHoldDialog, setShowHoldDialog] = useState(false);
   const [showCustomerDialog, setShowCustomerDialog] = useState(false);
+  const [showNewCustomerDialog, setShowNewCustomerDialog] = useState(false);
   const [showCalculator, setShowCalculator] = useState(false);
   const [highContrast, setHighContrast] = useState(false);
   const [density, setDensity] = useState<"compact" | "comfortable" | "spacious">("comfortable");
@@ -283,12 +288,15 @@ export function POSPage() {
     const warehouseId = selectedWarehouse;
     if (!warehouseId) {
       toast.error("اختر مستودعاً أولاً");
-      return;
+      return false;
     }
     const stock = qty(product.id, warehouseId);
-    if (stock < quantity) {
+    const reserved = cart
+      .filter((item) => item.product.id === product.id && item.warehouseId === warehouseId)
+      .reduce((sum, item) => sum + item.qty + item.bonusQty, 0);
+    if (stock < reserved + quantity) {
       toast.error(`مخزون غير كافٍ لـ ${product.name} (متاح: ${stock})`);
-      return;
+      return false;
     }
     const tier: PriceKey = "price";
     const price = priceOverride ?? product.price;
@@ -300,7 +308,7 @@ export function POSPage() {
       const newQty = existing.qty + quantity;
       if (newQty > stock) {
         toast.error("الكمية تتجاوز المخزون");
-        return;
+        return false;
       }
       setCart((c) =>
         c.map((item, idx) =>
@@ -337,6 +345,7 @@ export function POSPage() {
       ]);
     }
     toast.success(`أضيف ${product.name} × ${quantity}`);
+    return true;
   }
 
   function updateQty(id: string, delta: number) {
@@ -422,18 +431,48 @@ export function POSPage() {
     return true;
   }
 
-  async function shareLastInvoice() {
-    if (!lastInvoice) {
-      toast.error("لا توجد فاتورة للمشاركة");
-      return;
+  async function shareLastInvoice(kind: "pdf" | "image" | "text") {
+    if (!lastInvoice || sharingInvoice) return;
+    setSharingInvoice(true);
+    try {
+      if (kind === "text") {
+        const result = await shareTextOrFile({
+          title: `فاتورة ${lastInvoice.pdf.number}`,
+          text: `فاتورة مبيعات #${lastInvoice.pdf.number}\nالإجمالي: ${lastInvoice.pdf.total.toFixed(2)}`,
+        });
+        if (result === "shared") toast.success("تمت مشاركة الفاتورة");
+        else if (result === "copied") toast.success("تم نسخ الفاتورة");
+        else toast.info("تم تجهيز الفاتورة للمشاركة");
+        return;
+      }
+      const showLocation = canField("shelf");
+      const invoice: InvoicePdfData = {
+        ...lastInvoice.pdf,
+        showLocation,
+        items: lastInvoice.pdf.items.map((item, index) => {
+          const reference = lastInvoice.locations[index];
+          return {
+            ...item,
+            location: reference
+              ? invoiceLocation(
+                  products.find((product) => product.id === reference.productId),
+                  reference.warehouseId,
+                  warehouses,
+                  shelfStock,
+                  showLocation,
+                  canField("quantity"),
+                )
+              : null,
+          };
+        }),
+      };
+      const result = await (kind === "pdf" ? shareInvoicePdf(invoice) : shareInvoiceImage(invoice));
+      if (result === "downloaded") toast.info("تم تنزيل الفاتورة؛ يمكنك إرفاقها في واتساب");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "تعذر تجهيز الفاتورة");
+    } finally {
+      setSharingInvoice(false);
     }
-    const result = await shareTextOrFile({
-      title: `فاتورة ${lastInvoice.number}`,
-      text: `فاتورة مبيعات #${lastInvoice.number}\nالإجمالي: ${lastInvoice.total.toFixed(2)}`,
-    });
-    if (result === "shared") toast.success("تمت مشاركة الفاتورة");
-    else if (result === "copied") toast.success("تم نسخ الفاتورة");
-    else toast.info("تم تجهيز الفاتورة للمشاركة");
   }
 
   async function postSale(printAfterPosting = true) {
@@ -496,6 +535,7 @@ export function POSPage() {
       if (!navigator.onLine) {
         const rate = Number(exchangeRates.find((row) => row.currency_code === "YER")?.rate_to_yer);
         await queueNewSale(draft, rate);
+        setLastInvoice(null);
         toast.info("حُفظ البيع على هذا الجهاز؛ سيُرحّل عند عودة الاتصال");
       } else {
         const invoice = await saveSaleDraft(draft);
@@ -513,10 +553,38 @@ export function POSPage() {
             : undefined,
         );
         if (posted === "queued") {
+          setLastInvoice(null);
           toast.info("لا يوجد اتصال؛ سيُرحَّل البيع عند عودة الاتصال");
         } else {
           toast.success(`تم البيع - فاتورة #${invoiceNumber}`);
-          setLastInvoice({ id: invoice.id, number: String(invoiceNumber), total: totals.total });
+          setLastInvoice({
+            locations: cart.map((item) => ({
+              productId: item.product.id,
+              warehouseId: item.warehouseId,
+            })),
+            pdf: {
+              number: String(invoiceNumber),
+              date: new Date().toLocaleString("en-GB"),
+              customer: selectedCustomer?.name || "نقدي",
+              businessName: settings?.business_name || settings?.shop_name || "فاتورة مبيعات",
+              address: settings?.address ?? null,
+              phone: settings?.contact_numbers || settings?.phone || null,
+              logoUrl: settings?.logo_url ?? null,
+              items: cart.map((item) => ({
+                name: item.product.name,
+                unit: item.unitName,
+                bonusQty: item.bonusQty,
+                note: item.note,
+                quantity: item.qty,
+                unitPrice: item.price,
+                total: item.price * item.qty - item.lineDiscountYER,
+              })),
+              subtotal: totals.subtotal,
+              discount: totals.discount,
+              tax: totals.tax,
+              total: totals.total,
+            },
+          });
           if (printAfterPosting) printReceipt(invoice.id, invoiceNumber);
         }
       }
@@ -583,10 +651,20 @@ export function POSPage() {
 
   function handleBarcodeScan(code: string) {
     const product = findByCode(products, code);
-    if (product) addToCart(product);
-    else toast.error("صنف غير موجود");
+    let focusAmount = false;
+    if (product) {
+      focusAmount = addToCart(product) && paymentMethod !== "credit";
+      if (focusAmount) requestAnimationFrame(() => receivedInputRef.current?.focus());
+    } else toast.error("صنف غير موجود");
     if (barcodeInputRef.current) barcodeInputRef.current.value = "";
+    return focusAmount;
   }
+
+  usePrefixedBarcode(
+    !showCustomerDialog && !showNewCustomerDialog && !showCalculator && !showHoldDialog,
+    [barcodeInputRef, receivedInputRef],
+    handleBarcodeScan,
+  );
 
   function handleKeyDown(e: KeyboardEvent) {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
@@ -795,8 +873,14 @@ export function POSPage() {
                     className="pl-8"
                   />
                 </div>
-                <BarcodeScanner onDetected={handleBarcodeScan} />
+                <BarcodeScanner
+                  onDetected={handleBarcodeScan}
+                  focusAfterScan={() => receivedInputRef.current?.focus()}
+                />
               </div>
+              <p className="text-xs text-muted-foreground">
+                للمسح أثناء إدخال المبلغ اضبط الماسح لإرسال F8 قبل الرمز و Enter بعده.
+              </p>
             </div>
 
             {/* Product Grid */}
@@ -1121,10 +1205,26 @@ export function POSPage() {
                   <Button
                     variant="outline"
                     className="w-full"
-                    onClick={shareLastInvoice}
-                    disabled={!lastInvoice}
+                    onClick={() => shareLastInvoice("pdf")}
+                    disabled={!lastInvoice || sharingInvoice}
                   >
-                    مشاركة الفاتورة
+                    مشاركة الفاتورة PDF
+                  </Button>
+                  <Button
+                    variant="outline"
+                    className="w-full"
+                    onClick={() => shareLastInvoice("image")}
+                    disabled={!lastInvoice || sharingInvoice}
+                  >
+                    مشاركة الفاتورة صورة
+                  </Button>
+                  <Button
+                    variant="outline"
+                    className="w-full"
+                    onClick={() => shareLastInvoice("text")}
+                    disabled={!lastInvoice || sharingInvoice}
+                  >
+                    مشاركة الفاتورة نصًا
                   </Button>
                 </div>
 
@@ -1353,9 +1453,27 @@ export function POSPage() {
               setSelectedCustomer(c);
               setShowCustomerDialog(false);
             }}
+            onCreate={
+              canAction("customers.manage")
+                ? () => {
+                    setShowCustomerDialog(false);
+                    setShowNewCustomerDialog(true);
+                  }
+                : undefined
+            }
           />
         </DialogContent>
       </Dialog>
+
+      <NewSalesCustomerDialog
+        key={session?.user.id}
+        open={showNewCustomerDialog}
+        onOpenChange={setShowNewCustomerDialog}
+        onCreated={(customer) => {
+          customerLookup.upsertCustomer(customer);
+          setSelectedCustomer(customer);
+        }}
+      />
 
       {/* Calculator Dialog */}
       <Dialog open={showCalculator} onOpenChange={setShowCalculator}>
@@ -1378,9 +1496,11 @@ export function POSPage() {
 
 function CustomerSelector({
   onSelect,
+  onCreate,
   lookup,
 }: {
   onSelect: (c: Customer) => void;
+  onCreate?: (() => void) | undefined;
   lookup: ReturnType<typeof useSalesCustomers>;
 }) {
   const { customers, loading, offline, missingOffline } = lookup;
@@ -1429,18 +1549,12 @@ function CustomerSelector({
                 : "الأرصدة من آخر تحديث على هذا الجهاز."}
             </p>
           )}
-          {filtered.length === 0 && !loading && !offline && (
-            <Button
-              variant="outline"
-              className="w-full"
-              onClick={() => {
-                /* create new */
-              }}
-            >
-              <UserPlus className="h-4 w-4 mr-2" /> عميل جديد
-            </Button>
-          )}
         </div>
+      )}
+      {onCreate && (
+        <Button variant="outline" className="w-full" onClick={onCreate}>
+          <UserPlus className="h-4 w-4 mr-2" /> عميل جديد
+        </Button>
       )}
     </div>
   );

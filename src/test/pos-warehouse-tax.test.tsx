@@ -6,6 +6,10 @@ const fixture = vi.hoisted(() => ({
   save: vi.fn(),
   post: vi.fn(),
   queue: vi.fn(),
+  customerRpc: vi.fn(),
+  upsertCustomer: vi.fn(),
+  sharePdf: vi.fn(),
+  shareImage: vi.fn(),
   errors: vi.fn(),
   canShelf: true,
   products: [
@@ -57,6 +61,7 @@ vi.mock("@/hooks/use-sales-customers", () => ({
     customers: fixture.customers,
     offline: false,
     missingOffline: false,
+    upsertCustomer: fixture.upsertCustomer,
   }),
 }));
 vi.mock("@/hooks/use-inventory", () => ({
@@ -80,6 +85,8 @@ vi.mock("@/lib/use-auth", () => ({
   }),
 }));
 vi.mock("sonner", () => ({ toast: { error: fixture.errors, success: vi.fn(), info: vi.fn() } }));
+vi.mock("@/lib/invoice-pdf", () => ({ shareInvoicePdf: fixture.sharePdf }));
+vi.mock("@/lib/invoice-image", () => ({ shareInvoiceImage: fixture.shareImage }));
 vi.mock("@/lib/sales-documents", async (original) => ({
   ...(await original<typeof import("@/lib/sales-documents")>()),
   saveSaleDraft: fixture.save,
@@ -88,6 +95,7 @@ vi.mock("@/lib/sales-documents", async (original) => ({
 }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
+    rpc: fixture.customerRpc,
     from: () => {
       const query = {
         select: () => query,
@@ -109,6 +117,12 @@ describe("POS warehouse selection and tax", () => {
     fixture.save.mockReset().mockResolvedValue({ id: "sale-1", number: "42" });
     fixture.post.mockReset().mockResolvedValue("posted");
     fixture.queue.mockReset().mockResolvedValue(undefined);
+    fixture.upsertCustomer.mockReset();
+    fixture.sharePdf.mockReset().mockResolvedValue("downloaded");
+    fixture.shareImage.mockReset().mockResolvedValue("downloaded");
+    fixture.customerRpc
+      .mockReset()
+      .mockImplementation(async (_name, args) => ({ data: args._id, error: null }));
     vi.stubGlobal("PointerEvent", MouseEvent);
     Element.prototype.scrollIntoView = vi.fn();
     Element.prototype.hasPointerCapture = vi.fn(() => false);
@@ -118,6 +132,42 @@ describe("POS warehouse selection and tax", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it("opens the new customer form and selects the confirmed customer", async () => {
+    render(<POSPage />);
+    fireEvent.click(screen.getByRole("button", { name: "اختر عميل (F1)" }));
+    fireEvent.click(await screen.findByRole("button", { name: "عميل جديد" }));
+    fireEvent.change(await screen.findByLabelText("اسم العميل"), {
+      target: { value: "عميل تجريبي" },
+    });
+    fireEvent.change(screen.getByLabelText("رقم الهاتف"), { target: { value: "777123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "حفظ العميل" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "عميل تجريبي" })).toBeInTheDocument(),
+    );
+    expect(fixture.customerRpc).toHaveBeenCalledWith(
+      "save_customer_offline",
+      expect.objectContaining({ _name: "عميل تجريبي" }),
+    );
+    expect(fixture.upsertCustomer).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "عميل تجريبي" }),
+    );
+  });
+
+  it("focuses the amount after a scan and accepts another prefixed scan", async () => {
+    render(<POSPage />);
+    const barcode = screen.getByPlaceholderText("مسح باركود...");
+    fireEvent.change(barcode, { target: { value: "111" } });
+    fireEvent.keyDown(barcode, { key: "Enter" });
+    const received = screen.getByPlaceholderText("0.00");
+    await waitFor(() => expect(received).toHaveFocus());
+    fireEvent.change(received, { target: { value: "500" } });
+    fireEvent.keyDown(received, { key: "F8" });
+    for (const key of "111") fireEvent.keyDown(received, { key });
+    fireEvent.keyDown(received, { key: "Enter" });
+    expect((received as HTMLInputElement).value).toBe("500");
+    expect(screen.getByText("200.00 ر.ي")).toBeInTheDocument();
   });
 
   it("keeps existing line warehouses, recalculates tax, and prints the chosen shelves", async () => {
@@ -155,6 +205,33 @@ describe("POS warehouse selection and tax", () => {
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
     expect(write.mock.calls[0]![0]).toContain("الرئيسي / أ");
     expect(write.mock.calls[0]![0]).toContain("الفرعي / رف &lt;ب&gt;");
+  });
+
+  it("shares the confirmed invoice as PDF or image without exposing restricted shelf data", async () => {
+    fixture.canShelf = false;
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<POSPage />);
+    fireEvent.click(within(screen.getByRole("list")).getByRole("button", { name: /حليب/ }));
+    fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: "100" } });
+    fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
+    const pdf = await screen.findByRole("button", { name: "مشاركة الفاتورة PDF" });
+    await waitFor(() => expect(pdf).toBeEnabled());
+    fireEvent.click(pdf);
+    await waitFor(() =>
+      expect(fixture.sharePdf).toHaveBeenCalledWith(
+        expect.objectContaining({
+          number: "42",
+          showLocation: false,
+          items: [expect.objectContaining({ location: null, name: "حليب" })],
+        }),
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "مشاركة الفاتورة صورة" }));
+    await waitFor(() =>
+      expect(fixture.shareImage).toHaveBeenCalledWith(
+        expect.objectContaining({ number: "42", showLocation: false }),
+      ),
+    );
   });
 
   it("queues the same tax only once when offline", async () => {

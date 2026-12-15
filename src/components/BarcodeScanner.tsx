@@ -3,11 +3,18 @@ import { ScanLine, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
-export function BarcodeScanner({ onDetected }: { onDetected: (code: string) => void }) {
+export function BarcodeScanner({
+  onDetected,
+  focusAfterScan,
+}: {
+  onDetected: (code: string) => void | boolean;
+  focusAfterScan?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const idRef = useRef(`scanner-${Math.random().toString(36).slice(2)}`);
   const onDetectedRef = useRef(onDetected);
+  const focusAfterScanRef = useRef(false);
   const lastScanRef = useRef<{ code: string; at: number } | null>(null);
 
   useEffect(() => {
@@ -61,7 +68,7 @@ export function BarcodeScanner({ onDetected }: { onDetected: (code: string) => v
             const now = Date.now();
             if (lastScanRef.current?.code === code && now - lastScanRef.current.at < 1000) return;
             lastScanRef.current = { code, at: now };
-            onDetectedRef.current(code);
+            focusAfterScanRef.current = onDetectedRef.current(code) === true;
             setOpen(false);
           },
           () => {},
@@ -99,7 +106,16 @@ export function BarcodeScanner({ onDetected }: { onDetected: (code: string) => v
         <ScanLine className="size-5" />
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent dir="rtl">
+        <DialogContent
+          dir="rtl"
+          onCloseAutoFocus={(event) => {
+            if (focusAfterScanRef.current && focusAfterScan) {
+              event.preventDefault();
+              focusAfterScan();
+            }
+            focusAfterScanRef.current = false;
+          }}
+        >
           <DialogHeader>
             <DialogTitle>وجّه الكاميرا نحو الباركود</DialogTitle>
           </DialogHeader>
