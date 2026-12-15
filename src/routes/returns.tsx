@@ -18,6 +18,8 @@ import { useAuth } from "@/lib/use-auth";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
+import { catalogPages } from "@/lib/catalog-pages";
+import { quantitiesExceed } from "@/lib/compare-quantities";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
@@ -64,6 +66,7 @@ type ReturnLine = {
   productId: string;
   warehouseId: string;
   name: string;
+  unitName: string | null;
   soldQty: number;
   unitPrice: number;
   returnQty: string;
@@ -92,7 +95,7 @@ function fmtDate(value: string | null): string {
 }
 
 export function ReturnsPage() {
-  const { canAction } = useAuth();
+  const { canAction, session } = useAuth();
   const { products, warehouses } = useInventory();
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [selected, setSelected] = useState<Invoice | null>(null);
@@ -109,6 +112,16 @@ export function ReturnsPage() {
 
   const productMap = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const scannedRef = useRef<string | null>(null);
+  const submittingRef = useRef(false);
+  const currentUserRef = useRef(session?.user.id);
+  currentUserRef.current = session?.user.id;
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const refreshInvoices = useCallback(async () => {
     setLoadingInvoices(true);
@@ -156,27 +169,37 @@ export function ReturnsPage() {
     }
     let active = true;
     const loadItems = async () => {
-      const { data, error } = await supabase
-        .from("sales_items")
-        .select("*")
-        .eq("invoice_id", selected.id);
-      if (!active) return;
-      if (error) {
-        toast.error(`تعذر تحميل أصناف الفاتورة: ${error.message}`);
-        return;
+      try {
+        const { data } = await catalogPages(
+          (from, to) =>
+            supabase
+              .from("sales_items")
+              .select("*", { count: "exact" })
+              .eq("invoice_id", selected.id)
+              .order("id")
+              .range(from, to),
+          (line) => line.id,
+        );
+        if (!active) return;
+        const built: ReturnLine[] = data.map((line) => ({
+          salesItemId: line.id,
+          productId: line.product_id,
+          warehouseId: line.warehouse_id ?? selected.warehouse_id ?? "",
+          name: productMap.get(line.product_id)?.name ?? line.product_id,
+          unitName: line.unit_name,
+          soldQty: Number(line.quantity),
+          unitPrice: Number(line.unit_price_yer),
+          returnQty: "",
+          condition: "intact",
+          disposition: "restock",
+        }));
+        setLines(built);
+      } catch {
+        if (active) {
+          setLines([]);
+          toast.error("تعذر تحميل أصناف الفاتورة كاملة؛ أعد المحاولة عند الاتصال");
+        }
       }
-      const built: ReturnLine[] = (data ?? []).map((line) => ({
-        salesItemId: line.id,
-        productId: line.product_id,
-        warehouseId: line.warehouse_id ?? selected.warehouse_id ?? "",
-        name: productMap.get(line.product_id)?.name ?? line.product_id,
-        soldQty: Number(line.quantity),
-        unitPrice: Number(line.unit_price_yer),
-        returnQty: "",
-        condition: "intact",
-        disposition: "restock",
-      }));
-      setLines(built);
     };
     void loadItems();
     return () => {
@@ -198,6 +221,7 @@ export function ReturnsPage() {
   };
 
   function handleDetected(rawCode: string) {
+    if (submittingRef.current) return;
     const code = rawCode.trim();
     if (!code) return;
     if (!selected) {
@@ -235,8 +259,65 @@ export function ReturnsPage() {
     warehouseChoice || (sourceWarehouses.size === 1 ? ([...sourceWarehouses][0] ?? "") : "");
   const total = includedLines.reduce((sum, l) => sum + Number(l.returnQty) * l.unitPrice, 0);
   const overReturn = includedLines.some((l) => Number(l.returnQty) > l.soldQty);
+  const invalidQuantity = lines.some(
+    (line) =>
+      line.returnQty.trim() !== "" &&
+      (!Number.isFinite(Number(line.returnQty)) || Number(line.returnQty) < 0),
+  );
+
+  // The current server function validates duplicate products line by line. Check the
+  // combined request against all posted returns as an additional client-side guard.
+  async function duplicateReturnExceedsSold(invoiceId: string) {
+    const requested = new Map<string, number[]>();
+    for (const line of includedLines) {
+      const current = requested.get(line.productId) ?? [];
+      current.push(Number(line.returnQty));
+      requested.set(line.productId, current);
+    }
+    const duplicates = new Map([...requested].filter(([, value]) => value.length > 1));
+    if (!duplicates.size) return false;
+    const { data: previousReturns } = await catalogPages(
+      (from, to) =>
+        supabase
+          .from("sales_returns")
+          .select("id", { count: "exact" })
+          .eq("invoice_id", invoiceId)
+          .eq("status", "posted")
+          .order("id")
+          .range(from, to),
+      (row) => row.id,
+    );
+    const returned = new Map<string, number[]>();
+    for (let offset = 0; offset < previousReturns.length; offset += 100) {
+      const ids = previousReturns.slice(offset, offset + 100).map((row) => row.id);
+      const { data: items } = await catalogPages(
+        (from, to) =>
+          supabase
+            .from("sales_return_items")
+            .select("id,product_id,quantity", { count: "exact" })
+            .in("return_id", ids)
+            .order("id")
+            .range(from, to),
+        (row) => row.id,
+      );
+      for (const item of items) {
+        const quantity = Number(item.quantity);
+        if (!Number.isFinite(quantity) || quantity < 0) throw new Error("invalid return quantity");
+        const current = returned.get(item.product_id) ?? [];
+        current.push(quantity);
+        returned.set(item.product_id, current);
+      }
+    }
+    return [...duplicates].some(([productId, request]) => {
+      const sold = lines.filter((line) => line.productId === productId).map((line) => line.soldQty);
+      if (sold.some((quantity) => !Number.isFinite(quantity) || quantity < 0))
+        throw new Error("invalid sold quantity");
+      return quantitiesExceed([...(returned.get(productId) ?? []), ...request], sold);
+    });
+  }
 
   const selectInvoice = (inv: Invoice) => {
+    if (submittingRef.current) return;
     setSelected(inv);
     setWarehouseChoice("");
     setNotes("");
@@ -245,12 +326,17 @@ export function ReturnsPage() {
   };
 
   const submit = async () => {
+    if (submittingRef.current) return;
     if (!canAction("returns.manage")) {
       toast.error("ليس لديك صلاحية اعتماد المرتجعات");
       return;
     }
     if (!selected) {
       toast.error("اختر فاتورة أولاً");
+      return;
+    }
+    if (invalidQuantity) {
+      toast.error("أدخل كمية مرتجعة صالحة غير سالبة");
       return;
     }
     if (!includedLines.length) {
@@ -291,8 +377,26 @@ export function ReturnsPage() {
       })),
     };
 
+    submittingRef.current = true;
     setBusy(true);
+    const requestingUser = session?.user.id;
+    const isCurrentUser = () => mountedRef.current && currentUserRef.current === requestingUser;
     try {
+      if (navigator.onLine) {
+        try {
+          const exceedsSold = await duplicateReturnExceedsSold(selected.id);
+          if (!isCurrentUser()) return;
+          if (exceedsSold) {
+            toast.error("إجمالي المرتجع مع المرتجعات السابقة يتجاوز كمية الصنف المباعة");
+            return;
+          }
+        } catch {
+          if (isCurrentUser())
+            toast.error("تعذر التحقق من المرتجعات السابقة؛ أعد المحاولة عند توفر الاتصال");
+          return;
+        }
+      }
+      if (!isCurrentUser()) return;
       if (!navigator.onLine) {
         await enqueueRpc({ id: operationId, name: "post_return_offline", args: args as never });
         toast.success("تم حفظ المرتجع محليًا وستتم مزامنته عند عودة الاتصال");
@@ -300,6 +404,7 @@ export function ReturnsPage() {
         return;
       }
       const { error } = await supabase.rpc("post_return" as never, args as never);
+      if (!isCurrentUser()) return;
       if (error) {
         if (/network|fetch|offline|failed/i.test(error.message)) {
           await enqueueRpc({ id: operationId, name: "post_return_offline", args: args as never });
@@ -315,6 +420,7 @@ export function ReturnsPage() {
       void refreshReturns();
       void refreshInvoices();
     } catch (error) {
+      if (!isCurrentUser()) return;
       if (isTransientNetworkError(error)) {
         await enqueueRpc({ id: operationId, name: "post_return_offline", args: args as never });
         toast.success("انقطع الاتصال؛ حُفظ المرتجع للمزامنة");
@@ -325,7 +431,8 @@ export function ReturnsPage() {
         `تعذر الاتصال لاعتماد المرتجع: ${error instanceof Error ? error.message : String(error)}`,
       );
     } finally {
-      setBusy(false);
+      submittingRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
 
@@ -372,6 +479,7 @@ export function ReturnsPage() {
                 <button
                   key={inv.id}
                   type="button"
+                  disabled={busy}
                   onClick={() => selectInvoice(inv)}
                   className={`flex w-full items-center justify-between gap-2 p-3 text-right text-sm hover:bg-accent ${
                     selected?.id === inv.id ? "bg-accent" : ""
@@ -408,7 +516,7 @@ export function ReturnsPage() {
                       {Number(selected.total_yer).toLocaleString("ar")} {selected.currency_code}
                     </div>
                   </div>
-                  <Button variant="ghost" size="sm" onClick={resetBuilder}>
+                  <Button variant="ghost" size="sm" onClick={resetBuilder} disabled={busy}>
                     إلغاء
                   </Button>
                 </div>
@@ -417,7 +525,14 @@ export function ReturnsPage() {
                   {hasRepeatedProduct && (
                     <p role="status" className="text-sm text-amber-700 dark:text-amber-400 mb-2">
                       يظهر الصنف في أكثر من بند. راجع المرتجعات السابقة، وسجّل كل بند في مرتجع مستقل
-                      بالتتابع حتى لا تتجاوز الكمية المباعة.
+                      بالتتابع حتى لا تتجاوز الكمية المباعة. التحقق عند الاتصال لا يشمل عمليات
+                      متزامنة أو مرتجعات معلّقة للمزامنة.
+                    </p>
+                  )}
+                  {lines.some((line) => line.unitName && line.unitName !== "حبة") && (
+                    <p className="text-sm text-amber-700 dark:text-amber-400 mb-2">
+                      قد لا يحوّل الخادم وحدة البيع إلى الوحدة الأساسية عند الإرجاع؛ راجع رصيد
+                      المخزون وتكلفة المرتجع للوحدات الأكبر.
                     </p>
                   )}
                   <table className="w-full text-sm">
@@ -436,7 +551,7 @@ export function ReturnsPage() {
                           <td className="p-2">
                             <div className="max-w-40 truncate">{l.name}</div>
                             <div className="text-xs text-muted-foreground">
-                              {l.unitPrice.toLocaleString("ar")} / وحدة
+                              {l.unitPrice.toLocaleString("ar")} / {l.unitName || "وحدة غير محددة"}
                             </div>
                             <div className="text-xs text-muted-foreground">
                               مستودع البيع:{" "}
@@ -450,6 +565,7 @@ export function ReturnsPage() {
                               min={0}
                               max={l.soldQty}
                               value={l.returnQty}
+                              disabled={busy}
                               onChange={(e) =>
                                 updateLine(l.salesItemId, { returnQty: e.target.value })
                               }
@@ -459,6 +575,7 @@ export function ReturnsPage() {
                           <td className="p-2">
                             <Select
                               value={l.condition}
+                              disabled={busy}
                               onValueChange={(v) =>
                                 updateLine(l.salesItemId, { condition: v as Condition })
                               }
@@ -478,6 +595,7 @@ export function ReturnsPage() {
                           <td className="p-2">
                             <Select
                               value={l.disposition}
+                              disabled={busy}
                               onValueChange={(v) =>
                                 updateLine(l.salesItemId, { disposition: v as Disposition })
                               }
@@ -510,7 +628,11 @@ export function ReturnsPage() {
                 <div className="flex flex-wrap items-end gap-3">
                   <div>
                     <div className="text-xs text-muted-foreground mb-1">مستودع المرتجع</div>
-                    <Select value={returnWarehouse} onValueChange={setWarehouseChoice}>
+                    <Select
+                      value={returnWarehouse}
+                      onValueChange={setWarehouseChoice}
+                      disabled={busy}
+                    >
                       <SelectTrigger aria-label="مستودع المرتجع" className="w-40">
                         <SelectValue placeholder="اختر المستودع" />
                       </SelectTrigger>
@@ -530,6 +652,7 @@ export function ReturnsPage() {
                     <div className="text-xs text-muted-foreground mb-1">طريقة الرد</div>
                     <Select
                       value={refundKind}
+                      disabled={busy}
                       onValueChange={(v) => setRefundKind(v as RefundKind)}
                     >
                       <SelectTrigger className="w-40">
@@ -547,6 +670,7 @@ export function ReturnsPage() {
                     <div className="text-xs text-muted-foreground mb-1">ملاحظات</div>
                     <Input
                       value={notes}
+                      disabled={busy}
                       onChange={(e) => setNotes(e.target.value)}
                       placeholder="سبب الإرجاع / ملاحظات"
                     />

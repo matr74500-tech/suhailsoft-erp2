@@ -211,6 +211,7 @@ function SalesReportsPage() {
   const [dateTo, setDateTo] = useState(new Date().toISOString().slice(0, 10));
   const [selectedRep, setSelectedRep] = useState<string>("");
   const [selectedWarehouse, setSelectedWarehouse] = useState<string>("");
+  const [selectedLineWarehouse, setSelectedLineWarehouse] = useState<string>("");
   const [selectedCustomer, setSelectedCustomer] = useState<string>("");
   const [reps, setReps] = useState<SalesRep[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
@@ -297,6 +298,16 @@ function SalesReportsPage() {
           for (const item of items) byInvoiceId.get(item.invoice_id)?.sales_items.push(item);
         }
 
+        // A line filter is independent of the existing header filter. Header discounts
+        // and taxes have no saved warehouse allocation and must not be attributed here.
+        const filterLines = reportType === "by_warehouse" && Boolean(selectedLineWarehouse);
+        const matchesLine = (invoice: (typeof invoices)[number], item: Tables<"sales_items">) =>
+          !filterLines || (item.warehouse_id ?? invoice.warehouse_id) === selectedLineWarehouse;
+        const reportInvoices = filterLines
+          ? invoices.filter((invoice) =>
+              invoice.sales_items.some((item) => matchesLine(invoice, item)),
+            )
+          : invoices;
         const totalInvoiceTax = (invoice: (typeof invoices)[number]) =>
           Number(invoice.tax_yer || 0) +
           invoice.sales_items.reduce((sum, item) => sum + Number(item.line_tax_yer || 0), 0);
@@ -305,7 +316,7 @@ function SalesReportsPage() {
         const totals = { invoices: 0, qty: 0, sales: 0, discount: 0, tax: 0, net: 0 };
 
         const dailyMap = new Map<string, DailyRow>();
-        for (const inv of invoices) {
+        for (const inv of reportInvoices) {
           const date = inv.invoice_date ?? inv.created_at.slice(0, 10);
           const day = dailyMap.get(date) ?? {
             date,
@@ -319,18 +330,21 @@ function SalesReportsPage() {
           day.invoices++;
           totals.invoices++;
           for (const item of inv.sales_items ?? []) {
+            if (!matchesLine(inv, item)) continue;
             const sales = item.total_yer ?? item.quantity * item.unit_price_yer;
             day.qty += item.quantity;
             day.sales += sales;
             totals.qty += item.quantity;
             totals.sales += sales;
           }
-          day.discount += inv.discount_yer || 0;
-          day.tax += totalInvoiceTax(inv);
-          day.net += inv.total_yer || 0;
-          totals.discount += inv.discount_yer || 0;
-          totals.tax += totalInvoiceTax(inv);
-          totals.net += inv.total_yer || 0;
+          if (!filterLines) {
+            day.discount += inv.discount_yer || 0;
+            day.tax += totalInvoiceTax(inv);
+            day.net += inv.total_yer || 0;
+            totals.discount += inv.discount_yer || 0;
+            totals.tax += totalInvoiceTax(inv);
+            totals.net += inv.total_yer || 0;
+          }
           dailyMap.set(date, day);
         }
 
@@ -349,7 +363,7 @@ function SalesReportsPage() {
           }
         } else if (reportType === "by_product") {
           const prodMap = new Map<string, ProductRow>();
-          for (const inv of invoices || []) {
+          for (const inv of reportInvoices) {
             for (const item of inv.sales_items || []) {
               const key = item.product_id;
               if (!prodMap.has(key))
@@ -411,7 +425,7 @@ function SalesReportsPage() {
           result = Array.from(repMap.values()).sort((a, b) => b.sales - a.sales);
         } else if (reportType === "by_warehouse") {
           const whMap = new Map<string, WarehouseRow>();
-          for (const inv of invoices || []) {
+          for (const inv of reportInvoices) {
             const seenWarehouses = new Set<string>();
             const warehouseRow = (key: string) => {
               if (!whMap.has(key))
@@ -431,6 +445,7 @@ function SalesReportsPage() {
             };
             if (!inv.sales_items.length) warehouseRow(inv.warehouse_id);
             for (const item of inv.sales_items) {
+              if (!matchesLine(inv, item)) continue;
               const w = warehouseRow(item.warehouse_id ?? inv.warehouse_id);
               w.qty += item.quantity;
               w.sales += item.total_yer ?? item.quantity * item.unit_price_yer;
@@ -492,6 +507,7 @@ function SalesReportsPage() {
       dateTo,
       selectedRep,
       selectedWarehouse,
+      selectedLineWarehouse,
       selectedCustomer,
       reps,
       warehouses,
@@ -507,6 +523,7 @@ function SalesReportsPage() {
   }, [runReport]);
 
   const config = REPORT_TYPES.find((r) => r.value === reportType) || REPORT_TYPES[0];
+  const warehouseLineFiltered = reportType === "by_warehouse" && Boolean(selectedLineWarehouse);
 
   function printReport() {
     const win = window.open("", "_blank", "width=1000,height=800");
@@ -597,13 +614,18 @@ function SalesReportsPage() {
           <div><b>فواتير:</b> ${summary.totalInvoices}</div>
           <div><b>كمية:</b> ${summary.totalQty}</div>
           <div><b>مبيعات:</b> ${formatNumber(summary.totalSales)}</div>
-          <div><b>خصم:</b> ${formatNumber(summary.totalDiscount)}</div>
+          ${
+            !warehouseLineFiltered
+              ? `<div><b>خصم:</b> ${formatNumber(summary.totalDiscount)}</div>
           <div><b>ضريبة:</b> ${formatNumber(summary.totalTax)}</div>
-          <div><b>صافي:</b> ${formatNumber(summary.totalNet)}</div>
+          <div><b>صافي:</b> ${formatNumber(summary.totalNet)}</div>`
+              : ""
+          }
         </div>
         ${reportType === "by_warehouse" ? "<p>تُحسب الفاتورة في كل مستودع من بنودها، والإجمالي يحتسب الفاتورة مرة واحدة. فلتر المستودع يعتمد رأس الفاتورة.</p>" : ""}
+        ${warehouseLineFiltered ? `<p>مستودع البند: ${escapePrintText(warehouses.find((warehouse) => warehouse.id === selectedLineWarehouse)?.name ?? "—")}. لا تُعرض خصومات وضرائب وصافي رؤوس الفواتير لعدم حفظ توزيعها على المستودعات.</p>` : ""}
         <table><thead><tr>${columns}</tr></thead><tbody>${rows}</tbody></table>
-        ${reportType !== "summary" ? `<table class="totals"><tr><td>الإجماليات</td><td>${summary.totalInvoices}</td><td>${summary.totalQty}</td><td>${formatNumber(summary.totalSales)}</td><td>${formatNumber(summary.totalDiscount)}</td><td>${formatNumber(summary.totalTax)}</td><td>${formatNumber(summary.totalNet)}</td></tr></table>` : ""}
+        ${reportType !== "summary" ? `<table class="totals"><tr><td>الإجماليات</td><td>${summary.totalInvoices}</td><td>${summary.totalQty}</td><td>${formatNumber(summary.totalSales)}</td>${warehouseLineFiltered ? "" : `<td>${formatNumber(summary.totalDiscount)}</td><td>${formatNumber(summary.totalTax)}</td><td>${formatNumber(summary.totalNet)}</td>`}</tr></table>` : ""}
         </body></html>
     `);
     win.document.close();
@@ -693,7 +715,7 @@ function SalesReportsPage() {
                 <div>
                   <Label>مستودع رأس الفاتورة</Label>
                   <Select value={selectedWarehouse} onValueChange={setSelectedWarehouse}>
-                    <SelectTrigger>
+                    <SelectTrigger aria-label="مستودع رأس الفاتورة">
                       <SelectValue placeholder="الكل" />
                     </SelectTrigger>
                     <SelectContent>
@@ -706,6 +728,24 @@ function SalesReportsPage() {
                     </SelectContent>
                   </Select>
                 </div>
+                {reportType === "by_warehouse" && (
+                  <div>
+                    <Label>مستودع بند البيع</Label>
+                    <Select value={selectedLineWarehouse} onValueChange={setSelectedLineWarehouse}>
+                      <SelectTrigger aria-label="مستودع بند البيع">
+                        <SelectValue placeholder="الكل" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="">الكل</SelectItem>
+                        {warehouses.map((warehouse) => (
+                          <SelectItem key={warehouse.id} value={warehouse.id}>
+                            {warehouse.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
                 <div>
                   <Label>العميل</Label>
                   <Select value={selectedCustomer} onValueChange={setSelectedCustomer}>
@@ -763,56 +803,60 @@ function SalesReportsPage() {
                 </div>
               </CardContent>
             </Card>
-            <Card>
-              <CardContent className="p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-muted-foreground">الخصم</p>
-                    <p className="text-2xl font-bold text-red-600">
-                      {formatNumber(summary.totalDiscount)}
-                    </p>
-                  </div>
-                  <ArrowDownRight className="h-8 w-8 text-red-600" />
-                </div>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-muted-foreground">الضريبة</p>
-                    <p className="text-2xl font-bold text-orange-600">
-                      {formatNumber(summary.totalTax)}
-                    </p>
-                  </div>
-                  <Receipt className="h-8 w-8 text-orange-600" />
-                </div>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-muted-foreground">صافي المبيعات</p>
-                    <p className="text-2xl font-bold text-green-600">
-                      {formatNumber(summary.totalNet)}
-                    </p>
-                  </div>
-                  <DollarSign className="h-8 w-8 text-green-600" />
-                </div>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-muted-foreground">متوسط الفاتورة</p>
-                    <p className="text-2xl font-bold">{formatNumber(summary.avgInvoice)}</p>
-                  </div>
-                  <BarChart3 className="h-8 w-8 text-purple-600" />
-                </div>
-              </CardContent>
-            </Card>
+            {!warehouseLineFiltered && (
+              <>
+                <Card>
+                  <CardContent className="p-4">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-sm text-muted-foreground">الخصم</p>
+                        <p className="text-2xl font-bold text-red-600">
+                          {formatNumber(summary.totalDiscount)}
+                        </p>
+                      </div>
+                      <ArrowDownRight className="h-8 w-8 text-red-600" />
+                    </div>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent className="p-4">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-sm text-muted-foreground">الضريبة</p>
+                        <p className="text-2xl font-bold text-orange-600">
+                          {formatNumber(summary.totalTax)}
+                        </p>
+                      </div>
+                      <Receipt className="h-8 w-8 text-orange-600" />
+                    </div>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent className="p-4">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-sm text-muted-foreground">صافي المبيعات</p>
+                        <p className="text-2xl font-bold text-green-600">
+                          {formatNumber(summary.totalNet)}
+                        </p>
+                      </div>
+                      <DollarSign className="h-8 w-8 text-green-600" />
+                    </div>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent className="p-4">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-sm text-muted-foreground">متوسط الفاتورة</p>
+                        <p className="text-2xl font-bold">{formatNumber(summary.avgInvoice)}</p>
+                      </div>
+                      <BarChart3 className="h-8 w-8 text-purple-600" />
+                    </div>
+                  </CardContent>
+                </Card>
+              </>
+            )}
           </div>
 
           {/* Data Table */}
@@ -1011,6 +1055,12 @@ function SalesReportsPage() {
                     <p className="text-sm text-muted-foreground mb-2">
                       تُحسب الفاتورة في كل مستودع من بنودها، والإجمالي يحتسب الفاتورة مرة واحدة.
                     </p>
+                    {warehouseLineFiltered && (
+                      <p className="text-sm text-muted-foreground mb-2">
+                        يعرض التقرير بنود المستودع المحدد فقط؛ لا تُعرض خصومات وضرائب وصافي رؤوس
+                        الفواتير لعدم حفظ توزيعها على المستودعات.
+                      </p>
+                    )}
                     <Table>
                       <TableHeader>
                         <TableRow>

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { formatNumber } from "@/lib/arabic";
@@ -12,6 +12,8 @@ const fixture = vi.hoisted(() => ({
   includeTax: false,
   zeroLine: false,
   mixedWarehouse: false,
+  lineUsesHeader: false,
+  invoiceFilters: [] as [string, string][],
 }));
 
 vi.mock("@/components/AppShell", () => ({
@@ -25,7 +27,10 @@ vi.mock("@/integrations/supabase/client", () => ({
       let selectedIds: string[] = [];
       const query = {
         select: () => query,
-        eq: () => query,
+        eq: (column: string, value: string) => {
+          if (table === "sales_invoices") fixture.invoiceFilters.push([column, value]);
+          return query;
+        },
         gte: () => query,
         lte: () => query,
         in: (_column: string, ids: string[]) => {
@@ -56,7 +61,7 @@ vi.mock("@/integrations/supabase/client", () => ({
               {
                 id: "item-1",
                 invoice_id: "invoice-0",
-                warehouse_id: "w1",
+                warehouse_id: fixture.lineUsesHeader ? null : "w1",
                 quantity: 1,
                 unit_price_yer: 100,
                 total_yer: fixture.zeroLine ? 0 : 100,
@@ -120,6 +125,8 @@ beforeEach(() => {
   fixture.includeTax = false;
   fixture.zeroLine = false;
   fixture.mixedWarehouse = false;
+  fixture.lineUsesHeader = false;
+  fixture.invoiceFilters = [];
 });
 
 it("includes header and line taxes from every item page exactly once", async () => {
@@ -172,6 +179,75 @@ it("groups each item by its warehouse and counts a mixed invoice in each warehou
   expect(within(primary).getByText(formatNumber(100))).toBeInTheDocument();
   expect(screen.getByText("مستودع رأس الفاتورة")).toBeInTheDocument();
   expect(screen.getByText(/الإجمالي يحتسب الفاتورة مرة واحدة/)).toBeInTheDocument();
+});
+
+it("filters by the line warehouse across invoice headers and prints only allocatable totals", async () => {
+  fixture.mixedWarehouse = true;
+  fixture.includeTax = true;
+  Element.prototype.scrollIntoView = vi.fn();
+  Element.prototype.hasPointerCapture = vi.fn(() => false);
+  Element.prototype.setPointerCapture = vi.fn();
+  Element.prototype.releasePointerCapture = vi.fn();
+  render(<Page />);
+  await screen.findByRole("row", { name: /صافي المبيعات/ });
+  fireEvent.keyDown(screen.getAllByRole("combobox")[0]!, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("option", { name: "مبيعات حسب المستودع" }));
+  await screen.findByRole("row", { name: /الرئيسي/ });
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "مستودع بند البيع" }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("option", { name: "الفرعي" }));
+  const row = await screen.findByRole("row", { name: /الفرعي/ });
+  expect(within(row).getByText(formatNumber(280))).toBeInTheDocument();
+  expect(within(row).getAllByText("2")).toHaveLength(2);
+  expect(screen.queryByRole("row", { name: /الرئيسي/ })).not.toBeInTheDocument();
+  expect(screen.getByText(/لا تُعرض خصومات وضرائب وصافي رؤوس/)).toBeInTheDocument();
+  expect(screen.queryByText("صافي المبيعات")).not.toBeInTheDocument();
+  expect(fixture.invoiceFilters).not.toContainEqual(["warehouse_id", "w2"]);
+  const write = vi.fn();
+  const open = vi
+    .spyOn(window, "open")
+    .mockReturnValue({ document: { write, close: vi.fn() } } as unknown as Window);
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "طباعة" }));
+    const printed = write.mock.calls[0]![0] as string;
+    expect(printed).toContain("مستودع البند: الفرعي");
+    expect(printed).toContain("لا تُعرض خصومات وضرائب وصافي رؤوس الفواتير");
+    expect(printed).not.toContain("<b>صافي:</b>");
+  } finally {
+    open.mockRestore();
+  }
+});
+
+it("uses the invoice warehouse for legacy lines with no line warehouse", async () => {
+  fixture.lineUsesHeader = true;
+  Element.prototype.scrollIntoView = vi.fn();
+  Element.prototype.hasPointerCapture = vi.fn(() => false);
+  Element.prototype.setPointerCapture = vi.fn();
+  Element.prototype.releasePointerCapture = vi.fn();
+  render(<Page />);
+  await screen.findByRole("row", { name: /صافي المبيعات/ });
+  fireEvent.keyDown(screen.getAllByRole("combobox")[0]!, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("option", { name: "مبيعات حسب المستودع" }));
+  await screen.findByRole("row", { name: /الرئيسي/ });
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "مستودع بند البيع" }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("option", { name: "الرئيسي" }));
+  const row = await screen.findByRole("row", { name: /الرئيسي/ });
+  expect(within(row).getByText(formatNumber(100))).toBeInTheDocument();
+  expect(screen.queryByRole("row", { name: /الفرعي/ })).not.toBeInTheDocument();
+});
+
+it("keeps the invoice-header filter on the server for other reports", async () => {
+  Element.prototype.scrollIntoView = vi.fn();
+  Element.prototype.hasPointerCapture = vi.fn(() => false);
+  Element.prototype.setPointerCapture = vi.fn();
+  Element.prototype.releasePointerCapture = vi.fn();
+  render(<Page />);
+  await screen.findByRole("row", { name: /صافي المبيعات/ });
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "مستودع رأس الفاتورة" }), {
+    key: "Enter",
+  });
+  fireEvent.click(await screen.findByRole("option", { name: "الرئيسي" }));
+  await waitFor(() => expect(fixture.invoiceFilters).toContainEqual(["warehouse_id", "w1"]));
+  expect(screen.queryByRole("combobox", { name: "مستودع بند البيع" })).not.toBeInTheDocument();
 });
 
 it("rejects a report if any item page is unavailable", async () => {
