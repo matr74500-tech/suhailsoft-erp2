@@ -177,14 +177,51 @@ function persistRpcItem(item: QueuedRpc) {
 
 type NewRpc = Omit<QueuedRpc, "createdAt" | "attempts" | "ownerId">;
 
+function stableJson(value: Json): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  return `{${Object.keys(value)
+    .sort()
+    .filter((key) => value[key] !== undefined)
+    .map((key) => `${JSON.stringify(key)}:${stableJson(value[key]!)}`)
+    .join(",")}}`;
+}
+
 /** Store dependent operations together, in order, or leave the queue unchanged. */
-export async function enqueueRpcs(operations: NewRpc[]): Promise<void> {
+export async function enqueueRpcs(operations: NewRpc[], expectedOwnerId?: string): Promise<void> {
   const existing = await getRpcQueue();
-  const pending = operations.filter(({ id }) => !existing.some((item) => item.id === id));
-  if (!pending.length) return;
+  const byId = new Map<string, Pick<NewRpc, "id" | "name" | "args" | "after">>(
+    existing.map((item) => [item.id, item]),
+  );
+  const pending: NewRpc[] = [];
+  for (const operation of operations) {
+    const previous = byId.get(operation.id);
+    if (previous) {
+      if (
+        previous.name !== operation.name ||
+        previous.after !== operation.after ||
+        stableJson(previous.args) !== stableJson(operation.args)
+      )
+        throw new Error("توجد عملية معلّقة بالمعرّف نفسه وبيانات مختلفة؛ راجع المزامنة أولًا");
+    } else {
+      pending.push(operation);
+      byId.set(operation.id, operation);
+    }
+  }
+  if (!pending.length && !expectedOwnerId) return;
   const { data: authData } = await supabase.auth.getSession();
   if (!authData.session) throw new Error("سجّل الدخول أولًا ليتم ربط العملية بحسابك وحفظها بأمان");
   const ownerId = authData.session.user.id;
+  if (expectedOwnerId && ownerId !== expectedOwnerId)
+    throw new Error("تغيّر حساب المستخدم؛ لم تُحفظ العملية للمزامنة");
+  if (
+    expectedOwnerId &&
+    operations.some(({ id }) =>
+      existing.some((item) => item.id === id && item.ownerId !== expectedOwnerId),
+    )
+  )
+    throw new Error("العملية محفوظة بحساب مستخدم آخر");
+  if (!pending.length) return;
   let allowed: Set<string> | undefined;
   if (typeof navigator === "undefined" || navigator.onLine) {
     try {
@@ -214,8 +251,8 @@ export async function enqueueRpcs(operations: NewRpc[]): Promise<void> {
   if (typeof window !== "undefined") window.dispatchEvent(new Event(RPC_QUEUE_CHANGED));
 }
 
-export function enqueueRpc(operation: NewRpc): Promise<void> {
-  return enqueueRpcs([operation]);
+export function enqueueRpc(operation: NewRpc, expectedOwnerId?: string): Promise<void> {
+  return enqueueRpcs([operation], expectedOwnerId);
 }
 
 export async function sendOrQueueRpc(

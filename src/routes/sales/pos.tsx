@@ -1,3 +1,6 @@
+import { useActiveSaleOwner } from "@/hooks/use-active-sale-owner";
+import { useUnconfirmedSales } from "@/hooks/use-unconfirmed-sales";
+import { UnconfirmedSalesNotice } from "@/components/UnconfirmedSalesNotice";
 import { SaleLineWarehouse } from "@/components/SaleLineWarehouse";
 import { NewSalesCustomerDialog } from "@/components/NewSalesCustomerDialog";
 import { usePrefixedBarcode } from "@/hooks/use-prefixed-barcode";
@@ -9,7 +12,12 @@ import { useHeldCarts } from "@/hooks/use-held-carts";
 import { availableProductsFirst } from "@/lib/sales-product-order";
 
 import { useSalesCustomers, type SalesCustomer as Customer } from "@/hooks/use-sales-customers";
-import { postSaleDocument, queueNewSale, saveSaleDraft } from "@/lib/sales-documents";
+import {
+  postSaleDocument,
+  SalePostingOutcomeUnknownError,
+  queueNewSale,
+  saveSaleDraft,
+} from "@/lib/sales-documents";
 import { shareTextOrFile } from "@/lib/share";
 import { useState, useEffect, useRef, useCallback, useMemo, useEffectEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
@@ -166,7 +174,14 @@ function calculateLineTax(price: number, quantity: number, discount: number, rat
 }
 
 export function POSPage() {
+  const { session } = useAuth();
+  return <POSScreen key={session?.user.id ?? "anonymous"} />;
+}
+
+function POSScreen() {
   const { canPage, canAction, canField, session } = useAuth();
+  const unconfirmed = useUnconfirmedSales(session?.user.id);
+  const isCurrentSaleOwner = useActiveSaleOwner(session?.user.id);
   const user = session?.user;
   const { setting: theme } = useUiTheme();
   const [productPage, setProductPage] = useState(1);
@@ -476,6 +491,10 @@ export function POSPage() {
   }
 
   async function postSale(printAfterPosting = true) {
+    if (unconfirmed.invoiceIds.length) {
+      toast.error("تحقق من الفواتير التي لم تُؤكد قبل ترحيل بيع جديد");
+      return;
+    }
     if (postingRef.current) return;
     if (!canAction("sales.post")) {
       toast.error("غير مصرح بالترحيل");
@@ -534,11 +553,13 @@ export function POSPage() {
       };
       if (!navigator.onLine) {
         const rate = Number(exchangeRates.find((row) => row.currency_code === "YER")?.rate_to_yer);
-        await queueNewSale(draft, rate);
+        await queueNewSale(draft, rate, session?.user.id);
+        if (!isCurrentSaleOwner()) return;
         setLastInvoice(null);
         toast.info("حُفظ البيع على هذا الجهاز؛ سيُرحّل عند عودة الاتصال");
       } else {
         const invoice = await saveSaleDraft(draft);
+        if (!isCurrentSaleOwner()) return;
         const invoiceNumber = invoice.number;
         const posted = await postSaleDocument(
           invoice.id,
@@ -551,10 +572,12 @@ export function POSPage() {
                   wallet_id: walletOptions.find((w) => w.name === p.method)?.id ?? "",
                 }))
             : undefined,
+          session?.user.id,
         );
+        if (!isCurrentSaleOwner()) return;
         if (posted === "queued") {
           setLastInvoice(null);
-          toast.info("لا يوجد اتصال؛ سيُرحَّل البيع عند عودة الاتصال");
+          toast.info("لم يتأكد ترحيل الفاتورة؛ حُفظ طلب المزامنة");
         } else {
           toast.success(`تم البيع - فاتورة #${invoiceNumber}`);
           setLastInvoice({
@@ -596,6 +619,8 @@ export function POSPage() {
       setSplitMode(false);
       setSplitPayments([]);
     } catch (e: unknown) {
+      if (e instanceof SalePostingOutcomeUnknownError) unconfirmed.mark(e.invoiceId);
+      if (!isCurrentSaleOwner()) return;
       toast.error((e instanceof Error ? e.message : String(e)) || "فشل الترحيل");
     } finally {
       postingRef.current = false;
@@ -742,6 +767,7 @@ export function POSPage() {
 
   return (
     <AppShell>
+      <UnconfirmedSalesNotice {...unconfirmed} />
       <div
         className={cn(
           "h-full flex flex-col",

@@ -1,3 +1,6 @@
+import { useActiveSaleOwner } from "@/hooks/use-active-sale-owner";
+import { useUnconfirmedSales } from "@/hooks/use-unconfirmed-sales";
+import { UnconfirmedSalesNotice } from "@/components/UnconfirmedSalesNotice";
 import { SaleLineWarehouse } from "@/components/SaleLineWarehouse";
 import { NewSalesCustomerDialog } from "@/components/NewSalesCustomerDialog";
 import { shareInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
@@ -49,6 +52,7 @@ import { shareTextOrFile } from "@/lib/share";
 import type { Tables } from "@/integrations/supabase/types";
 import {
   postSaleDocument,
+  SalePostingOutcomeUnknownError,
   queueNewSale,
   saleLinePercentDiscount,
   saveSaleDraft,
@@ -149,7 +153,14 @@ const PRICE_TIER_LABELS: Record<PriceKey, string> = {
 };
 
 export function SalesInvoicePage() {
+  const { session } = useAuth();
+  return <SalesInvoiceScreen key={session?.user.id ?? "anonymous"} />;
+}
+
+function SalesInvoiceScreen() {
   const { canAction, canField, session } = useAuth();
+  const unconfirmed = useUnconfirmedSales(session?.user.id);
+  const isCurrentSaleOwner = useActiveSaleOwner(session?.user.id);
   const user = session?.user;
   const {
     products: inventoryProducts,
@@ -345,8 +356,10 @@ export function SalesInvoicePage() {
 
   async function persistDraft() {
     const saved = await saveSaleDraft(draftInput());
-    setInvoiceId(saved.id);
-    setInvoiceNumber(saved.number);
+    if (isCurrentSaleOwner()) {
+      setInvoiceId(saved.id);
+      setInvoiceNumber(saved.number);
+    }
     return saved;
   }
 
@@ -362,9 +375,9 @@ export function SalesInvoicePage() {
     setIsSaving(true);
     try {
       await persistDraft();
-      toast.success("حُفظ كمسودة");
+      if (isCurrentSaleOwner()) toast.success("حُفظ كمسودة");
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      if (isCurrentSaleOwner()) toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       setIsSaving(false);
     }
@@ -433,6 +446,10 @@ export function SalesInvoicePage() {
   }
 
   async function postInvoice(printAfterPosting: boolean) {
+    if (unconfirmed.invoiceIds.length) {
+      toast.error("تحقق من الفواتير التي لم تُؤكد قبل ترحيل بيع جديد");
+      return;
+    }
     if (isPosting || isSaving) return;
     if (!canAction("sales.post")) {
       toast.error("غير مصرح بالترحيل");
@@ -463,13 +480,15 @@ export function SalesInvoicePage() {
         const rate = Number(
           exchangeRates.find((row) => row.currency_code === currency)?.rate_to_yer,
         );
-        await queueNewSale(draftInput(), rate);
+        await queueNewSale(draftInput(), rate, session?.user.id);
+        if (!isCurrentSaleOwner()) return;
         setLastPostedInvoice(null);
         toast.info("حُفظ البيع على هذا الجهاز؛ سيُرحّل عند عودة الاتصال");
         resetForm();
         return;
       }
       const saved = await persistDraft();
+      if (!isCurrentSaleOwner()) return;
       const invId = saved.id;
       const invNum = saved.number;
       const posted = await postSaleDocument(
@@ -483,10 +502,12 @@ export function SalesInvoicePage() {
                 wallet_id: walletOptions.find((w) => w.name === p.method)?.id ?? "",
               }))
           : undefined,
+        session?.user.id,
       );
+      if (!isCurrentSaleOwner()) return;
       if (posted === "queued") {
         setLastPostedInvoice(null);
-        toast.info("لا يوجد اتصال؛ سيُرحَّل البيع عند عودة الاتصال");
+        toast.info("لم يتأكد ترحيل الفاتورة؛ حُفظ طلب المزامنة");
       } else {
         toast.success(`تم الترحيل - فاتورة #${invNum}`);
         setLastPostedInvoice({
@@ -521,6 +542,8 @@ export function SalesInvoicePage() {
       }
       resetForm();
     } catch (e: unknown) {
+      if (e instanceof SalePostingOutcomeUnknownError) unconfirmed.mark(e.invoiceId);
+      if (!isCurrentSaleOwner()) return;
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       setIsPosting(false);
@@ -717,6 +740,7 @@ export function SalesInvoicePage() {
 
   return (
     <AppShell title="فاتورة مبيعات مفصّلة">
+      <UnconfirmedSalesNotice {...unconfirmed} />
       <div className="space-y-6" dir="rtl">
         {heldInvoices.length > 0 && (
           <div className="rounded-lg border bg-warning-soft p-3">

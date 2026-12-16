@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 
@@ -108,7 +108,7 @@ vi.mock("@/integrations/supabase/client", () => ({
 }));
 
 import { POSPage } from "@/routes/sales/pos";
-import { saleTotalYer } from "@/lib/sales-documents";
+import { saleTotalYer, SalePostingOutcomeUnknownError } from "@/lib/sales-documents";
 
 describe("POS warehouse selection and tax", () => {
   beforeEach(() => {
@@ -132,6 +132,27 @@ describe("POS warehouse selection and tax", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it("blocks a duplicate POS sale when its posting outcome is unknown", async () => {
+    const key = "sales-unconfirmed:v1:user";
+    localStorage.removeItem(key);
+    fixture.post.mockRejectedValueOnce(
+      new SalePostingOutcomeUnknownError("sale-1", new Error("queue failed")),
+    );
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      render(<POSPage />);
+      fireEvent.click(within(screen.getByRole("list")).getByRole("button", { name: /حليب/ }));
+      fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: "100" } });
+      fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("sale-1");
+      fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
+      expect(fixture.save).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanup();
+      localStorage.removeItem(key);
+    }
   });
 
   it("opens the new customer form and selects the confirmed customer", async () => {

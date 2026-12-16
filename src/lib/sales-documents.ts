@@ -1,5 +1,10 @@
 import { supabase } from "@/integrations/supabase/client";
-import { enqueueRpc, enqueueRpcs } from "@/lib/offline/rpc-queue";
+import {
+  enqueueRpc,
+  enqueueRpcs,
+  getRpcQueue,
+  isTransientNetworkError,
+} from "@/lib/offline/rpc-queue";
 
 /**
  * Sales invoices are written only through the permission-checked database
@@ -152,7 +157,11 @@ function saleDraftArgs(input: SaleDraftInput, rate: number) {
 }
 
 /** Queue a new invoice and its posting together; stock and payment are confirmed by the server. */
-export async function queueNewSale(input: SaleDraftInput, rate: number): Promise<void> {
+export async function queueNewSale(
+  input: SaleDraftInput,
+  rate: number,
+  ownerId?: string,
+): Promise<void> {
   if (input.id) throw new Error("تعديل فاتورة محفوظة يتطلب اتصالًا بالإنترنت");
   if (!input.lines.length) throw new Error("الفاتورة فارغة");
   if (!Number.isFinite(rate) || rate <= 0) {
@@ -161,19 +170,22 @@ export async function queueNewSale(input: SaleDraftInput, rate: number): Promise
   const id = crypto.randomUUID();
   const postId = crypto.randomUUID();
   const documentDate = input.documentDate || new Intl.DateTimeFormat("sv-SE").format(new Date());
-  await enqueueRpcs([
-    {
-      id,
-      name: "save_sale_draft_offline",
-      args: saleDraftArgs({ ...input, id, documentDate }, rate),
-    },
-    {
-      id: postId,
-      after: id,
-      name: "post_sale_offline",
-      args: { _id: id, _operation_id: postId },
-    },
-  ]);
+  await enqueueRpcs(
+    [
+      {
+        id,
+        name: "save_sale_draft_offline",
+        args: saleDraftArgs({ ...input, id, documentDate }, rate),
+      },
+      {
+        id: postId,
+        after: id,
+        name: "post_sale_offline",
+        args: { _id: id, _operation_id: postId },
+      },
+    ],
+    ownerId,
+  );
 }
 
 /** Posts a saved draft: deducts stock, updates the customer balance and records the cash. */
@@ -183,28 +195,117 @@ export type SalePaymentAllocation = {
   wallet_id?: string;
 };
 
+/** A sent request may have committed even though its response and local queue write failed. */
+export class SalePostingOutcomeUnknownError extends Error {
+  constructor(
+    readonly invoiceId: string,
+    cause: unknown,
+  ) {
+    super(
+      `تعذّر تأكيد ترحيل الفاتورة ${invoiceId} أو حفظ طلب المزامنة. تحقق من حالتها قبل إعادة البيع.`,
+      { cause },
+    );
+    this.name = "SalePostingOutcomeUnknownError";
+  }
+}
+
+/** Avoid overwriting an invoice while its earlier local save or posting is pending. */
+export async function assertSaleCanBeSaved(id: string): Promise<void> {
+  const queue = await getRpcQueue();
+  if (
+    queue.some(
+      (item) =>
+        item.args["_id"] === id &&
+        ["save_sale_draft_offline", "post_sale_offline", "post_sale_with_payments"].includes(
+          item.name,
+        ),
+    )
+  )
+    throw new Error("توجد عملية معلّقة لهذه الفاتورة؛ راجع المزامنة قبل تعديلها أو ترحيلها");
+}
+
 export async function postSaleDocument(
   id: string,
   payments?: SalePaymentAllocation[],
+  ownerId?: string,
 ): Promise<"posted" | "queued"> {
   const operationId = crypto.randomUUID();
-  if (payments?.length) {
-    const args = { _id: id, _payments: payments, _operation_id: operationId };
-    if (typeof navigator !== "undefined" && !navigator.onLine) {
-      await enqueueRpc({ id: operationId, name: "post_sale_with_payments", args });
+  const name = payments?.length ? "post_sale_with_payments" : "post_sale_offline";
+  const args = payments?.length
+    ? { _id: id, _payments: payments, _operation_id: operationId }
+    : { _id: id, _operation_id: operationId };
+  if (ownerId) {
+    const queue = await getRpcQueue();
+    const { data: authData } = await supabase.auth.getSession();
+    if (authData.session?.user.id !== ownerId)
+      throw new Error("تغيّر حساب المستخدم؛ لم يُرسل طلب الترحيل");
+    const related = queue.filter(
+      (item) =>
+        item.args["_id"] === id &&
+        ["save_sale_draft_offline", "post_sale_offline", "post_sale_with_payments"].includes(
+          item.name,
+        ),
+    );
+    if (related.some((item) => item.ownerId !== ownerId))
+      throw new Error("توجد عملية معلّقة لهذه الفاتورة بحساب آخر أو غير معروف؛ راجع المزامنة");
+    const pendingDraft = related.find((item) => item.name === "save_sale_draft_offline");
+    if (pendingDraft?.status === "manual" || pendingDraft?.stockConflict || pendingDraft?.conflict)
+      throw new Error("مسودة الفاتورة المعلّقة تحتاج مراجعة في المزامنة");
+    const pendingPost = related.find(
+      (item) => item.name === "post_sale_offline" || item.name === "post_sale_with_payments",
+    );
+    if (pendingPost) {
+      if (pendingPost.status === "manual" || pendingPost.stockConflict || pendingPost.conflict)
+        throw new Error("طلب ترحيل هذه الفاتورة يحتاج مراجعة في المزامنة");
+      if (
+        pendingPost.name !== name ||
+        JSON.stringify(pendingPost.args["_payments"] ?? null) !==
+          JSON.stringify(payments?.length ? payments : null)
+      )
+        throw new Error("يوجد طلب ترحيل معلّق بمدفوعات مختلفة؛ راجع المزامنة أولًا");
       return "queued";
     }
-    const { error } = await supabase.rpc("post_sale_with_payments" as never, args as never);
-    if (error) throw new Error(error.message);
-    return "posted";
+    if (pendingDraft) {
+      await enqueueRpc({ id: operationId, name, args, after: pendingDraft.id }, ownerId);
+      return "queued";
+    }
   }
-  const args = { _id: id, _operation_id: operationId };
   if (typeof navigator !== "undefined" && !navigator.onLine) {
-    await enqueueRpc({ id: operationId, name: "post_sale_offline", args });
+    await enqueueRpc({ id: operationId, name, args }, ownerId);
     return "queued";
   }
-  const { error } = await supabase.rpc("post_sale_offline", args);
-  if (error) throw new Error(error.message);
+  const enqueueUncertain = async () => {
+    try {
+      await enqueueRpc({ id: operationId, name, args }, ownerId);
+    } catch (queueError) {
+      throw new SalePostingOutcomeUnknownError(id, queueError);
+    }
+    return "queued" as const;
+  };
+  const uncertainNetwork = (error: unknown) => {
+    const message =
+      error && typeof error === "object" && "message" in error && typeof error.message === "string"
+        ? error.message
+        : "";
+    return (
+      isTransientNetworkError(error) || isTransientNetworkError(message) || /abort/i.test(message)
+    );
+  };
+  let response: { error: { message: string } | null; status?: number };
+  try {
+    response = await supabase.rpc(name as never, args as never);
+  } catch {
+    // An exception can occur after the request was sent, so its outcome is unknown.
+    return enqueueUncertain();
+  }
+  if (response.error) {
+    if (
+      !uncertainNetwork(response.error) &&
+      !(response.status === 0 || (response.status ?? 0) >= 500)
+    )
+      throw new Error(response.error.message);
+    return enqueueUncertain();
+  }
   return "posted";
 }
 

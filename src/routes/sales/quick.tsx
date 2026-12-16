@@ -1,3 +1,6 @@
+import { useActiveSaleOwner } from "@/hooks/use-active-sale-owner";
+import { useUnconfirmedSales } from "@/hooks/use-unconfirmed-sales";
+import { UnconfirmedSalesNotice } from "@/components/UnconfirmedSalesNotice";
 import { SaleLineWarehouse } from "@/components/SaleLineWarehouse";
 import { NewSalesCustomerDialog } from "@/components/NewSalesCustomerDialog";
 import { usePrefixedBarcode } from "@/hooks/use-prefixed-barcode";
@@ -47,6 +50,7 @@ import { useAuth } from "@/lib/use-auth";
 import { findByCode, PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
 import {
   postSaleDocument,
+  SalePostingOutcomeUnknownError,
   queueNewSale,
   saleLinePercentDiscount,
   saveSaleDraft,
@@ -143,7 +147,14 @@ function escapeReceiptText(value: string): string {
 }
 
 export function QuickSalePage() {
+  const { session } = useAuth();
+  return <QuickSaleScreen key={session?.user.id ?? "anonymous"} />;
+}
+
+function QuickSaleScreen() {
   const { canAction, canField, session } = useAuth();
+  const unconfirmed = useUnconfirmedSales(session?.user.id);
+  const isCurrentSaleOwner = useActiveSaleOwner(session?.user.id);
   const { products, qty, settings, warehouses, exchangeRates, shelfStock } = useInventory();
   const { customers, offline, missingOffline, upsertCustomer } = useSalesCustomers();
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -414,6 +425,10 @@ export function QuickSalePage() {
   }
 
   async function postSale(printAfterPosting = true) {
+    if (unconfirmed.invoiceIds.length) {
+      toast.error("تحقق من الفواتير التي لم تُؤكد قبل ترحيل بيع جديد");
+      return;
+    }
     if (postingRef.current) return;
     if (cart.length === 0) {
       toast.error("السلة فارغة");
@@ -459,18 +474,21 @@ export function QuickSalePage() {
       };
       if (!navigator.onLine) {
         const rate = Number(exchangeRates.find((row) => row.currency_code === "YER")?.rate_to_yer);
-        await queueNewSale(draft, rate);
+        await queueNewSale(draft, rate, session?.user.id);
+        if (!isCurrentSaleOwner()) return;
         setLastInvoice(null);
         toast.info("حُفظ البيع على هذا الجهاز؛ سيُرحّل عند عودة الاتصال");
         clearAll(true);
         return;
       }
       const invoice = await saveSaleDraft(draft);
+      if (!isCurrentSaleOwner()) return;
       const invoiceNumber = invoice.number;
-      const posted = await postSaleDocument(invoice.id);
+      const posted = await postSaleDocument(invoice.id, undefined, session?.user.id);
+      if (!isCurrentSaleOwner()) return;
       if (posted === "queued") {
         setLastInvoice(null);
-        toast.info("لا يوجد اتصال؛ سيُرحَّل البيع عند عودة الاتصال");
+        toast.info("لم يتأكد ترحيل الفاتورة؛ حُفظ طلب المزامنة");
       }
       if (posted === "posted") {
         const text = [
@@ -519,6 +537,8 @@ export function QuickSalePage() {
       if (posted === "posted") toast.success(`تم البيع السريع #${invoiceNumber}`);
       clearAll(true);
     } catch (e: unknown) {
+      if (e instanceof SalePostingOutcomeUnknownError) unconfirmed.mark(e.invoiceId);
+      if (!isCurrentSaleOwner()) return;
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       postingRef.current = false;
@@ -745,6 +765,7 @@ export function QuickSalePage() {
 
   return (
     <AppShell title="المبيعات السريعة">
+      <UnconfirmedSalesNotice {...unconfirmed} />
       <div className="space-y-6" dir="rtl">
         <SalesDocumentHeader
           mode="quick"

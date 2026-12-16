@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 
@@ -110,6 +110,7 @@ vi.mock("@/integrations/supabase/client", () => ({
 }));
 
 import { SalesInvoicePage } from "@/routes/sales/invoice";
+import { SalePostingOutcomeUnknownError } from "@/lib/sales-documents";
 
 async function addItem() {
   render(<SalesInvoicePage />);
@@ -133,6 +134,24 @@ describe("invoice shelf preview", () => {
     Element.prototype.hasPointerCapture = vi.fn(() => false);
     Element.prototype.setPointerCapture = vi.fn();
     Element.prototype.releasePointerCapture = vi.fn();
+  });
+
+  it("blocks another detailed invoice while a posting outcome is unknown", async () => {
+    const key = "sales-unconfirmed:v1:u1";
+    localStorage.removeItem(key);
+    fixture.post.mockRejectedValueOnce(
+      new SalePostingOutcomeUnknownError("sale-1", new Error("queue failed")),
+    );
+    try {
+      await addItem();
+      fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("sale-1");
+      fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
+      expect(fixture.save).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanup();
+      localStorage.removeItem(key);
+    }
   });
   it.each([
     ["بطاقة", "card"],
@@ -193,6 +212,7 @@ describe("invoice shelf preview", () => {
         expect(fixture.queue).toHaveBeenCalledWith(
           expect.objectContaining({ notes: expect.stringContaining("المندوب: مندوب تجريبي") }),
           1,
+          "u1",
         ),
       );
       expect(fixture.save).not.toHaveBeenCalled();

@@ -8,7 +8,7 @@ import {
 } from "@/lib/offline/rpc-queue";
 import { syncQueuedRpc } from "@/lib/offline/rpc-sync";
 import { wipeInventoryCache } from "@/lib/offline/inventory-cache";
-import { queueNewSale } from "@/lib/sales-documents";
+import { assertSaleCanBeSaved, postSaleDocument, queueNewSale } from "@/lib/sales-documents";
 
 // --- Supabase fake (record calls, control session + server state) ---
 const rpcCalls: Array<{ name: string; args: unknown }> = [];
@@ -25,6 +25,9 @@ let serverProduct: Record<string, unknown> | null = null;
 let rejectSaleDraft = false;
 let rejectProductLookup = false;
 let shortage = false;
+let loseFirstSaleResponse = false;
+let simulatedSaleCommits = 0;
+const committedOperations = new Set<string>();
 
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
@@ -65,6 +68,17 @@ vi.mock("@/integrations/supabase/client", () => ({
         };
       }
       rpcCalls.push({ name, args });
+      if (name === "post_sale_offline" && loseFirstSaleResponse) {
+        loseFirstSaleResponse = false;
+        committedOperations.add((args as { _operation_id: string })._operation_id);
+        simulatedSaleCommits++;
+        return { error: { message: "TypeError: Failed to fetch" }, status: 0 };
+      }
+      if (
+        name === "post_sale_offline" &&
+        committedOperations.has((args as { _operation_id: string })._operation_id)
+      )
+        return { error: null };
       if (shortage && name === "post_sale_offline")
         return { error: { message: "الرصيد غير كافٍ للصنف" } };
       if (name === "save_sale_draft_offline" && rejectSaleDraft) {
@@ -122,6 +136,9 @@ beforeEach(() => {
   rejectSaleDraft = false;
   rejectProductLookup = false;
   shortage = false;
+  loseFirstSaleResponse = false;
+  simulatedSaleCommits = 0;
+  committedOperations.clear();
   vi.unstubAllGlobals();
 });
 
@@ -135,6 +152,83 @@ describe("offline sync integration", () => {
     documentDate: "2026-12-13",
     lines: [{ productId: "product", quantity: 2, unitPriceYer: 100 }],
   };
+
+  it("replays the same posting operation after a simulated committed response is lost", async () => {
+    loseFirstSaleResponse = true;
+    await expect(postSaleDocument("invoice-1", undefined, "user-1")).resolves.toBe("queued");
+    expect(await getRpcQueue()).toHaveLength(1);
+    expect((await syncQueuedRpc()).synced).toBe(1);
+    expect(simulatedSaleCommits).toBe(1);
+    expect(rpcCalls).toHaveLength(2);
+    expect(rpcCalls[0]).toEqual(rpcCalls[1]);
+    expect(await getRpcQueue()).toHaveLength(0);
+  });
+
+  it("posts a pending draft only after its queued save succeeds", async () => {
+    await enqueueRpc(
+      { id: "draft-op", name: "save_sale_draft_offline", args: { _id: "invoice-pending" } },
+      "user-1",
+    );
+    await expect(postSaleDocument("invoice-pending", undefined, "user-1")).resolves.toBe("queued");
+    await expect(postSaleDocument("invoice-pending", undefined, "user-1")).resolves.toBe("queued");
+    const queue = await getRpcQueue();
+    expect(queue).toHaveLength(2);
+    expect(queue[1]).toMatchObject({ name: "post_sale_offline", after: "draft-op" });
+    expect(rpcCalls).toEqual([]);
+    expect((await syncQueuedRpc()).synced).toBe(2);
+    expect(rpcCalls.map(({ name }) => name)).toEqual([
+      "save_sale_draft_offline",
+      "post_sale_offline",
+    ]);
+  });
+
+  it("does not silently discard a changed operation with the same ID", async () => {
+    await enqueueRpc(
+      { id: "draft-op", name: "save_sale_draft_offline", args: { _id: "sale", _notes: "first" } },
+      "user-1",
+    );
+    await enqueueRpc(
+      { id: "draft-op", name: "save_sale_draft_offline", args: { _notes: "first", _id: "sale" } },
+      "user-1",
+    );
+    await expect(
+      enqueueRpc(
+        {
+          id: "draft-op",
+          name: "save_sale_draft_offline",
+          args: { _id: "sale", _notes: "changed" },
+        },
+        "user-1",
+      ),
+    ).rejects.toThrow("بيانات مختلفة");
+    expect(await getRpcQueue()).toMatchObject([{ args: { _notes: "first" } }]);
+  });
+
+  it("requires review instead of treating a stopped posting as queued", async () => {
+    await enqueueRpc(
+      { id: "post-op", name: "post_sale_offline", args: { _id: "sale" }, status: "manual" },
+      "user-1",
+    );
+    await expect(postSaleDocument("sale", undefined, "user-1")).rejects.toThrow(
+      "مراجعة في المزامنة",
+    );
+    expect(rpcCalls).toEqual([]);
+  });
+
+  it("blocks editing an invoice with an older queued save or posting", async () => {
+    await enqueueRpc(
+      { id: "draft-op", name: "save_sale_draft_offline", args: { _id: "sale" }, status: "manual" },
+      "user-1",
+    );
+    await enqueueRpc(
+      { id: "post-op", name: "post_sale_offline", args: { _id: "sale" }, after: "draft-op" },
+      "user-1",
+    );
+    await expect(assertSaleCanBeSaved("sale")).rejects.toThrow("راجع المزامنة");
+    await expect(assertSaleCanBeSaved("another-sale")).resolves.toBeUndefined();
+    await expect(postSaleDocument("sale", undefined, "user-1")).rejects.toThrow("مسودة الفاتورة");
+    expect(rpcCalls).toEqual([]);
+  });
 
   it("pauses a rejected sale until explicit retry without resending the saved draft", async () => {
     await queueNewSale(sale, 1);
@@ -179,6 +273,19 @@ describe("offline sync integration", () => {
     } finally {
       allowedRpcNames.add("post_sale_offline");
     }
+  });
+
+  it("does not save a posting retry under a different account", async () => {
+    await enqueueRpc({ id: "owned-sale", name: "post_sale_offline", args: {} }, "user-1");
+    sessionUserId = "user-2";
+    await expect(
+      enqueueRpc({ id: "new-sale", name: "post_sale_offline", args: {} }, "user-1"),
+    ).rejects.toThrow("تغيّر حساب المستخدم");
+    await expect(queueNewSale(sale, 1, "user-1")).rejects.toThrow("تغيّر حساب المستخدم");
+    await expect(
+      enqueueRpc({ id: "owned-sale", name: "post_sale_offline", args: {} }, "user-1"),
+    ).rejects.toThrow("تغيّر حساب المستخدم");
+    expect(await getRpcQueue()).toMatchObject([{ id: "owned-sale", ownerId: "user-1" }]);
   });
 
   it("replays an operation once when two screens request sync simultaneously", async () => {

@@ -1,3 +1,11 @@
+import { useActiveSaleOwner } from "@/hooks/use-active-sale-owner";
+import { useUnconfirmedSales } from "@/hooks/use-unconfirmed-sales";
+import { UnconfirmedSalesNotice } from "@/components/UnconfirmedSalesNotice";
+import {
+  assertSaleCanBeSaved,
+  postSaleDocument,
+  SalePostingOutcomeUnknownError,
+} from "@/lib/sales-documents";
 import { usePrefixedBarcode } from "@/hooks/use-prefixed-barcode";
 import { SaleLineWarehouse } from "@/components/SaleLineWarehouse";
 import { shelfLocation } from "@/lib/shelf-location";
@@ -130,7 +138,14 @@ type PrintSettingRow = Tables<"print_settings">;
 type AppSettingsRow = Tables<"app_settings">;
 
 function SalesPage() {
-  const { canAction, canField } = useAuth();
+  const { session } = useAuth();
+  return <SalesScreen key={session?.user.id ?? "anonymous"} />;
+}
+
+function SalesScreen() {
+  const { canAction, canField, session } = useAuth();
+  const unconfirmed = useUnconfirmedSales(session?.user.id);
+  const isCurrentSaleOwner = useActiveSaleOwner(session?.user.id);
   const { setting: uiSetting } = useUiTheme();
   const { products, warehouses, qty, reload, currencies, exchangeRates, settings, shelfStock } =
     useInventory();
@@ -775,6 +790,16 @@ function SalesPage() {
         return null;
       }
       const operationId = draftId ?? crypto.randomUUID();
+      if (draftId) {
+        try {
+          await assertSaleCanBeSaved(operationId);
+        } catch (error) {
+          if (isCurrentSaleOwner())
+            toast.error(error instanceof Error ? error.message : "تعذّر التحقق من المزامنة");
+          return null;
+        }
+        if (!isCurrentSaleOwner()) return null;
+      }
       const args: Record<string, unknown> = {
         _id: operationId,
         _customer_id: customerIdArg,
@@ -806,17 +831,24 @@ function SalesPage() {
         _manual_number: null,
       };
       if (!navigator.onLine) {
-        await enqueueRpc({
-          id: operationId,
-          name: "save_sale_draft_offline",
-          args: args as never,
-        });
+        try {
+          await enqueueRpc(
+            { id: operationId, name: "save_sale_draft_offline", args: args as never },
+            session?.user.id,
+          );
+        } catch (error) {
+          if (isCurrentSaleOwner())
+            toast.error(error instanceof Error ? error.message : "تعذر حفظ المسودة على الجهاز");
+          return null;
+        }
+        if (!isCurrentSaleOwner()) return null;
         setDraftId(operationId);
         toast.success("تم حفظ مسودة البيع محليًا وستتم مزامنتها عند عودة الاتصال");
         return operationId;
       }
       try {
         const { data, error } = await supabase.rpc("save_sale_draft" as never, args as never);
+        if (!isCurrentSaleOwner()) return null;
         if (error) {
           if (
             /لا يمكن تعديل|غير مسودة|not a draft|already posted/i.test(error.message) &&
@@ -827,6 +859,7 @@ function SalesPage() {
             try {
               const retryArgs: Record<string, unknown> = { ...args, _id: retryId };
               const retry = await supabase.rpc("save_sale_draft" as never, retryArgs as never);
+              if (!isCurrentSaleOwner()) return null;
               if (retry.error) {
                 toast.error(`تعذر حفظ المسودة: ${retry.error.message}`);
                 return null;
@@ -836,16 +869,21 @@ function SalesPage() {
               toast.success("تم إنشاء مسودة جديدة (المسودة السابقة لم تعد قابلة للتعديل)");
               return retry.data;
             } catch {
-              toast.error("تعذر إنشاء مسودة جديدة بعد فقدان صلاحية المسودة السابقة");
+              if (isCurrentSaleOwner())
+                toast.error("تعذر إنشاء مسودة جديدة بعد فقدان صلاحية المسودة السابقة");
               return null;
             }
           }
           if (/network|fetch|offline|failed/i.test(error.message)) {
-            await enqueueRpc({
-              id: operationId,
-              name: "save_sale_draft_offline",
-              args: args as never,
-            });
+            await enqueueRpc(
+              {
+                id: operationId,
+                name: "save_sale_draft_offline",
+                args: args as never,
+              },
+              session?.user.id,
+            );
+            if (!isCurrentSaleOwner()) return null;
             setDraftId(operationId);
             toast.success("تعذر الاتصال؛ حُفظت مسودة البيع محليًا للمزامنة");
             return operationId;
@@ -857,12 +895,25 @@ function SalesPage() {
         void refreshDrafts();
         return data;
       } catch (error) {
+        if (!isCurrentSaleOwner()) return null;
         if (isTransientNetworkError(error)) {
-          await enqueueRpc({
-            id: operationId,
-            name: "save_sale_draft_offline",
-            args: args as never,
-          });
+          try {
+            await enqueueRpc(
+              {
+                id: operationId,
+                name: "save_sale_draft_offline",
+                args: args as never,
+              },
+              session?.user.id,
+            );
+          } catch (queueError) {
+            if (isCurrentSaleOwner())
+              toast.error(
+                queueError instanceof Error ? queueError.message : "تعذر حفظ المسودة على الجهاز",
+              );
+            return null;
+          }
+          if (!isCurrentSaleOwner()) return null;
           setDraftId(operationId);
           toast.success("انقطع الاتصال؛ حُفظت مسودة البيع محليًا للمزامنة");
           return operationId;
@@ -888,6 +939,10 @@ function SalesPage() {
   }
 
   async function postDraft(id: string) {
+    if (unconfirmed.invoiceIds.length) {
+      toast.error("تحقق من الفواتير التي لم تُؤكد قبل ترحيل بيع جديد");
+      return;
+    }
     if (!canAction("sales.post")) {
       toast.error("ليس لديك صلاحية ترحيل فاتورة البيع");
       return;
@@ -898,42 +953,28 @@ function SalesPage() {
     }
     postingRef.current = true;
     try {
-      const operationId = crypto.randomUUID();
-      const args = { _operation_id: operationId, _id: id };
-      try {
-        if (!navigator.onLine) {
-          await enqueueRpc({ id: operationId, name: "post_sale_offline", args });
-          toast.success("تم حفظ طلب ترحيل الفاتورة محليًا للمزامنة");
-          return;
-        }
-        const { error } = await supabase.rpc("post_sale_offline", args);
-        if (error) {
-          if (/network|fetch|offline|failed/i.test(error.message)) {
-            await enqueueRpc({ id: operationId, name: "post_sale_offline", args });
-            toast.success("تعذر الاتصال؛ حُفظ طلب الترحيل للمزامنة");
-            return;
-          }
-          toast.error(`تعذر ترحيل الفاتورة؛ حُفظت كمسودة: ${error.message}`);
-          return;
-        }
-        toast.success("تم ترحيل الفاتورة وتحديث المخزون والصندوق");
-        setDraftId(null);
-        void refreshDrafts();
-        setCart([]);
-        setReceivedAmount("");
-        setDiscount("0");
-        setTax("0");
-        reload();
-      } catch (error) {
-        if (isTransientNetworkError(error)) {
-          await enqueueRpc({ id: operationId, name: "post_sale_offline", args });
-          toast.success("انقطع الاتصال؛ حُفظ طلب الترحيل للمزامنة");
-          return;
-        }
-        toast.error(
-          `تعذر الاتصال لترحيل الفاتورة؛ بقيت مسودة: ${error instanceof Error ? error.message : String(error)}`,
-        );
+      const result = await postSaleDocument(id, undefined, session?.user.id);
+      if (!isCurrentSaleOwner()) return;
+      if (result === "queued") {
+        toast.success("تم حفظ طلب ترحيل الفاتورة محليًا للمزامنة");
+        return;
       }
+      toast.success("تم ترحيل الفاتورة وتحديث المخزون والصندوق");
+      setDraftId(null);
+      void refreshDrafts();
+      setCart([]);
+      setReceivedAmount("");
+      setDiscount("0");
+      setTax("0");
+      reload();
+    } catch (error) {
+      if (error instanceof SalePostingOutcomeUnknownError) unconfirmed.mark(error.invoiceId);
+      if (!isCurrentSaleOwner()) return;
+      toast.error(
+        error instanceof SalePostingOutcomeUnknownError
+          ? error.message
+          : `تعذر ترحيل الفاتورة؛ بقيت مسودة: ${error instanceof Error ? error.message : String(error)}`,
+      );
     } finally {
       postingRef.current = false;
     }
@@ -943,7 +984,11 @@ function SalesPage() {
     if (!draftId || !receivedAmountIsValid()) return;
     setBusy(true);
     try {
-      await postDraft(draftId);
+      await assertSaleCanBeSaved(draftId);
+      if (isCurrentSaleOwner()) await postDraft(draftId);
+    } catch (error) {
+      if (isCurrentSaleOwner())
+        toast.error(error instanceof Error ? error.message : "تعذّر التحقق من المزامنة");
     } finally {
       setBusy(false);
     }
@@ -953,7 +998,7 @@ function SalesPage() {
     setBusy(true);
     try {
       const id = await saveDraft();
-      if (id) toast.success("تم حفظ الفاتورة كمسودة");
+      if (id && isCurrentSaleOwner()) toast.success("تم حفظ الفاتورة كمسودة");
     } finally {
       setBusy(false);
     }
@@ -973,11 +1018,15 @@ function SalesPage() {
   }
 
   async function postCurrentSale() {
+    if (unconfirmed.invoiceIds.length) {
+      toast.error("تحقق من الفواتير التي لم تُؤكد قبل ترحيل بيع جديد");
+      return;
+    }
     if (!receivedAmountIsValid()) return;
     setBusy(true);
     try {
       const id = await saveDraft();
-      if (id) await postDraft(id);
+      if (id && isCurrentSaleOwner()) await postDraft(id);
     } finally {
       setBusy(false);
     }
@@ -1285,6 +1334,7 @@ function SalesPage() {
 
   return (
     <AppShell title="وحدة المبيعات والمسودات">
+      <UnconfirmedSalesNotice {...unconfirmed} />
       {drafts.length > 0 && (
         <section className="mb-4 rounded-xl bg-card p-4 shadow-card">
           <h2 className="mb-3 font-bold">المسودات المحفوظة</h2>
