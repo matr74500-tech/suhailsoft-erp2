@@ -55,6 +55,16 @@ export const RPC_BACKOFF_MAX_MS = 5 * 60 * 1000;
 const RPC_PERMISSIONS_KEY = "offline-rpc-permissions";
 export const RPC_QUEUE_CHANGED = "offline-rpc-queue-changed";
 
+export class RpcQueueReadError extends Error {
+  constructor(cause?: unknown) {
+    super(
+      "تعذّرت قراءة عمليات المزامنة المحلية؛ احتفظ ببيانات المتصفح واطلب المساعدة قبل إعادة المحاولة",
+      { cause },
+    );
+    this.name = "RpcQueueReadError";
+  }
+}
+
 export async function getAllowedRpcNames(signal?: AbortSignal): Promise<Set<string>> {
   const query = supabase
     .from("offline_rpc_allowlist" as never)
@@ -108,20 +118,41 @@ async function withFallbackMutex<T>(fn: () => T): Promise<T> {
   }
 }
 
+function parseQueue(value: unknown): QueuedRpc[] {
+  if (
+    !Array.isArray(value) ||
+    !value.every(
+      (item: unknown) =>
+        item !== null &&
+        typeof item === "object" &&
+        typeof (item as QueuedRpc).id === "string" &&
+        Boolean((item as QueuedRpc).id) &&
+        typeof (item as QueuedRpc).name === "string" &&
+        (item as QueuedRpc).args !== null &&
+        typeof (item as QueuedRpc).args === "object" &&
+        !Array.isArray((item as QueuedRpc).args),
+    )
+  )
+    throw new RpcQueueReadError();
+  return value as QueuedRpc[];
+}
+
 function fallbackRead(): QueuedRpc[] {
-  if (typeof localStorage === "undefined") return [];
   let raw: string | null;
   try {
+    if (typeof localStorage === "undefined") {
+      if (typeof window === "undefined") return [];
+      throw new RpcQueueReadError();
+    }
     raw = localStorage.getItem(FALLBACK_KEY);
-  } catch {
-    return [];
+  } catch (error) {
+    throw error instanceof RpcQueueReadError ? error : new RpcQueueReadError(error);
   }
-  if (!raw) return [];
+  if (raw === null) return [];
   try {
-    const value: unknown = JSON.parse(raw);
-    return Array.isArray(value) ? (value as QueuedRpc[]) : [];
-  } catch {
-    return [];
+    return parseQueue(JSON.parse(raw) as unknown);
+  } catch (error) {
+    throw error instanceof RpcQueueReadError ? error : new RpcQueueReadError(error);
   }
 }
 
@@ -275,22 +306,43 @@ export async function sendOrQueueRpc(
 }
 
 export async function getRpcQueue(): Promise<QueuedRpc[]> {
+  const fallback = fallbackRead();
   const db = await openDb();
-  if (!db) return fallbackRead();
-  const items = await new Promise<QueuedRpc[]>((resolve, reject) => {
-    const request = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).getAll();
-    request.onsuccess = () => {
-      const stored = request.result as QueuedRpc[];
-      const merged = new Map([...fallbackRead(), ...stored].map((item) => [item.id, item]));
-      resolve([...merged.values()].sort((a, b) => a.createdAt - b.createdAt));
-    };
-    request.onerror = () => reject(request.error);
-  }).catch(() => fallbackRead());
-  db.close();
-  return items;
+  if (!db) return fallback;
+  try {
+    const stored = await new Promise<unknown>((resolve, reject) => {
+      const request = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).getAll();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    // The fallback may have changed while IndexedDB was being read.
+    const merged = new Map(
+      [...fallbackRead(), ...parseQueue(stored)].map((item) => [item.id, item]),
+    );
+    return [...merged.values()].sort((a, b) => a.createdAt - b.createdAt);
+  } catch (error) {
+    throw error instanceof RpcQueueReadError ? error : new RpcQueueReadError(error);
+  } finally {
+    db.close();
+  }
 }
 
-export async function removeRpc(id: string): Promise<void> {
+async function assertQueueOwner(item: QueuedRpc | undefined, expectedOwnerId?: string) {
+  if (!expectedOwnerId) return;
+  const { data: authData } = await supabase.auth.getSession();
+  if (authData.session?.user.id !== expectedOwnerId)
+    throw new Error("تغيّر حساب المستخدم؛ لم تُعدّل العملية المعلّقة");
+  if (item?.ownerId && item.ownerId !== expectedOwnerId)
+    throw new Error("العملية محفوظة بحساب مستخدم آخر");
+}
+
+export async function removeRpc(id: string, expectedOwnerId?: string): Promise<void> {
+  if (expectedOwnerId) {
+    const item = (await getRpcQueue()).find((entry) => entry.id === id);
+    await assertQueueOwner(item, expectedOwnerId);
+  }
+  // Do not delete an IndexedDB entry if the fallback store cannot be inspected.
+  fallbackRead();
   const db = await openDb();
   if (!db) {
     await withFallbackMutex(() => {
@@ -298,19 +350,20 @@ export async function removeRpc(id: string): Promise<void> {
     });
     return;
   }
-  await new Promise<void>((resolve, reject) => {
-    const request = db.transaction(STORE_NAME, "readwrite").objectStore(STORE_NAME).delete(id);
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject(request.error);
-  }).catch(() =>
-    withFallbackMutex(() => {
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+      tx.onerror = () => reject(tx.error);
+      tx.objectStore(STORE_NAME).delete(id);
+    });
+    await withFallbackMutex(() => {
       fallbackWrite(fallbackRead().filter((item) => item.id !== id));
-    }),
-  );
-  await withFallbackMutex(() => {
-    fallbackWrite(fallbackRead().filter((item) => item.id !== id));
-  });
-  db.close();
+    });
+  } finally {
+    db.close();
+  }
 }
 
 /** زيادة عداد المحاولات لعملية فاشلة (يُستخدم لسياسة التراجع التدريجي). */
@@ -343,18 +396,20 @@ export async function setRpcConflict(id: string, conflict: ConflictInfo): Promis
 }
 
 /** احذف حالة التعارض (مثلاً عند "اعتماد تعديدي" وإعادة التطبيق). */
-export async function clearRpcConflict(id: string): Promise<void> {
+export async function clearRpcConflict(id: string, expectedOwnerId?: string): Promise<void> {
   const queue = await getRpcQueue();
   const item = queue.find((entry) => entry.id === id);
+  await assertQueueOwner(item, expectedOwnerId);
   if (!item || !item.conflict) return;
   const { conflict, ...rest } = item;
   await persistRpcItem(rest);
 }
 
 /** حفظ حالة "تعديد يدوي" — ترك العملية محفوظة للمراجعة اليدوية (المحلي يتحمّل قرار تغيير البيانات). */
-export async function markRpcManual(id: string): Promise<void> {
+export async function markRpcManual(id: string, expectedOwnerId?: string): Promise<void> {
   const queue = await getRpcQueue();
   const item = queue.find((entry) => entry.id === id);
+  await assertQueueOwner(item, expectedOwnerId);
   if (!item) return;
   const { conflict, ...rest } = item;
   await persistRpcItem({ ...rest, status: "manual" });

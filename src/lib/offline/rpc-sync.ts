@@ -90,10 +90,12 @@ type SyncResult = {
 
 let currentSync: Promise<SyncResult> | undefined;
 
-export async function syncQueuedRpc(options?: { forceIds?: string[] }): Promise<SyncResult> {
+type SyncOptions = { forceIds?: string[]; onlyIds?: string[] };
+
+export async function syncQueuedRpc(options?: SyncOptions): Promise<SyncResult> {
   // Online events, the timer and route remounts may all request the same replay.
   if (currentSync) {
-    if (!options?.forceIds?.length) return currentSync;
+    if (!options?.forceIds?.length && !options?.onlyIds?.length) return currentSync;
     await currentSync.catch(() => undefined);
     return syncQueuedRpc(options);
   }
@@ -103,7 +105,7 @@ export async function syncQueuedRpc(options?: { forceIds?: string[] }): Promise<
   return currentSync;
 }
 
-async function runQueuedRpc(options?: { forceIds?: string[] }): Promise<SyncResult> {
+async function runQueuedRpc(options?: SyncOptions): Promise<SyncResult> {
   const queue = await getRpcQueue();
   if (!queue.length) return { synced: 0, remaining: 0, errors: [], failedIds: [] };
   const { data: authData } = await supabase.auth.getSession();
@@ -130,6 +132,7 @@ async function runQueuedRpc(options?: { forceIds?: string[] }): Promise<SyncResu
   const errors: string[] = [];
   const failedIds: string[] = [];
   const force = new Set(options?.forceIds ?? []);
+  const selected = new Set([...(options?.onlyIds ?? []), ...(options?.forceIds ?? [])]);
   const pending = new Set(queue.map((item) => item.id));
   const fail = async (id: string, message: string) => {
     errors.push(message);
@@ -137,7 +140,7 @@ async function runQueuedRpc(options?: { forceIds?: string[] }): Promise<SyncResu
     await recordRpcFailure(id);
   };
   for (const item of queue) {
-    if (options?.forceIds?.length && !force.has(item.id)) continue;
+    if (selected.size && !selected.has(item.id)) continue;
     if ((item.stockConflict || item.conflict) && !force.has(item.id)) continue;
     if (item.status === "manual") continue;
     if (item.after && pending.has(item.after)) continue;

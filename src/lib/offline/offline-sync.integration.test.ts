@@ -4,6 +4,7 @@ import {
   enqueueRpc,
   getAllowedRpcNames,
   getRpcQueue,
+  markRpcManual,
   removeRpc,
 } from "@/lib/offline/rpc-queue";
 import { syncQueuedRpc } from "@/lib/offline/rpc-sync";
@@ -153,6 +154,133 @@ describe("offline sync integration", () => {
     lines: [{ productId: "product", quantity: 2, unitPriceYer: 100 }],
   };
 
+  it.each(["{broken", "", "{}", '[{"id":"missing-fields"}]'])(
+    "preserves an unreadable fallback queue and blocks posting or replay (%s)",
+    async (raw) => {
+      localStorage.setItem("offline_rpc_queue_v1", raw);
+      await expect(getRpcQueue()).rejects.toThrow("تعذّرت قراءة عمليات المزامنة");
+      await expect(enqueueRpc({ id: "new", name: "post_sale_offline", args: {} })).rejects.toThrow(
+        "تعذّرت قراءة عمليات المزامنة",
+      );
+      await expect(postSaleDocument("sale", undefined, "user-1")).rejects.toThrow(
+        "تعذّرت قراءة عمليات المزامنة",
+      );
+      await expect(syncQueuedRpc()).rejects.toThrow("تعذّرت قراءة عمليات المزامنة");
+      await expect(removeRpc("old")).rejects.toThrow("تعذّرت قراءة عمليات المزامنة");
+      expect(localStorage.getItem("offline_rpc_queue_v1")).toBe(raw);
+      expect(rpcCalls).toEqual([]);
+    },
+  );
+
+  it("does not treat blocked local storage as an empty queue", async () => {
+    const getItem = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new DOMException("access denied", "SecurityError");
+    });
+    try {
+      await expect(getRpcQueue()).rejects.toThrow("تعذّرت قراءة عمليات المزامنة");
+      await expect(postSaleDocument("sale", undefined, "user-1")).rejects.toThrow(
+        "تعذّرت قراءة عمليات المزامنة",
+      );
+      expect(rpcCalls).toEqual([]);
+    } finally {
+      getItem.mockRestore();
+    }
+  });
+
+  it("does not hide an IndexedDB read error behind an empty fallback queue", async () => {
+    const close = vi.fn();
+    vi.stubGlobal("indexedDB", {
+      open: () => {
+        const openRequest: Record<string, unknown> = {
+          result: {
+            close,
+            transaction: () => ({
+              objectStore: () => ({
+                getAll: () => {
+                  const readRequest: Record<string, unknown> = { error: new Error("read failed") };
+                  queueMicrotask(() => (readRequest["onerror"] as () => void)());
+                  return readRequest;
+                },
+              }),
+            }),
+          },
+        };
+        queueMicrotask(() => (openRequest["onsuccess"] as () => void)());
+        return openRequest;
+      },
+    });
+    await expect(getRpcQueue()).rejects.toThrow("تعذّرت قراءة عمليات المزامنة");
+    expect(close).toHaveBeenCalledOnce();
+    await expect(syncQueuedRpc()).rejects.toThrow("تعذّرت قراءة عمليات المزامنة");
+    expect(rpcCalls).toEqual([]);
+  });
+
+  it("retains the fallback operation when the IndexedDB delete transaction aborts", async () => {
+    const raw = JSON.stringify([
+      { id: "op", name: "post_sale_offline", args: { _id: "sale" }, createdAt: 1, attempts: 0 },
+    ]);
+    localStorage.setItem("offline_rpc_queue_v1", raw);
+    const close = vi.fn();
+    vi.stubGlobal("indexedDB", {
+      open: () => {
+        const openRequest: Record<string, unknown> = {
+          result: {
+            close,
+            transaction: () => {
+              const tx: Record<string, unknown> = { error: new Error("transaction aborted") };
+              tx["objectStore"] = () => ({
+                delete: () => queueMicrotask(() => (tx["onabort"] as () => void)()),
+              });
+              return tx;
+            },
+          },
+        };
+        queueMicrotask(() => (openRequest["onsuccess"] as () => void)());
+        return openRequest;
+      },
+    });
+    await expect(removeRpc("op")).rejects.toThrow("transaction aborted");
+    expect(localStorage.getItem("offline_rpc_queue_v1")).toBe(raw);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("waits for the IndexedDB delete transaction to commit before removing the fallback", async () => {
+    const raw = JSON.stringify([
+      { id: "op", name: "post_sale_offline", args: { _id: "sale" }, createdAt: 1, attempts: 0 },
+    ]);
+    localStorage.setItem("offline_rpc_queue_v1", raw);
+    let commit: (() => void) | undefined;
+    vi.stubGlobal("indexedDB", {
+      open: () => {
+        const openRequest: Record<string, unknown> = {
+          result: {
+            close: vi.fn(),
+            transaction: () => {
+              const tx: Record<string, unknown> = {};
+              tx["objectStore"] = () => ({
+                delete: () => {
+                  const request: Record<string, unknown> = {};
+                  queueMicrotask(() => (request["onsuccess"] as (() => void) | undefined)?.());
+                  commit = () => (tx["oncomplete"] as () => void)();
+                  return request;
+                },
+              });
+              return tx;
+            },
+          },
+        };
+        queueMicrotask(() => (openRequest["onsuccess"] as () => void)());
+        return openRequest;
+      },
+    });
+    const removal = removeRpc("op");
+    await vi.waitFor(() => expect(commit).toBeTypeOf("function"));
+    expect(localStorage.getItem("offline_rpc_queue_v1")).toBe(raw);
+    commit!();
+    await removal;
+    expect(localStorage.getItem("offline_rpc_queue_v1")).toBe("[]");
+  });
+
   it("replays the same posting operation after a simulated committed response is lost", async () => {
     loseFirstSaleResponse = true;
     await expect(postSaleDocument("invoice-1", undefined, "user-1")).resolves.toBe("queued");
@@ -288,6 +416,16 @@ describe("offline sync integration", () => {
     expect(await getRpcQueue()).toMatchObject([{ id: "owned-sale", ownerId: "user-1" }]);
   });
 
+  it("prevents another account from removing or resolving a user's queued operation", async () => {
+    await enqueueRpc({ id: "owned-sale", name: "post_sale_offline", args: {} }, "user-1");
+    sessionUserId = "user-2";
+    await expect(removeRpc("owned-sale", "user-2")).rejects.toThrow("حساب مستخدم آخر");
+    await expect(markRpcManual("owned-sale", "user-2")).rejects.toThrow("حساب مستخدم آخر");
+    await expect(clearRpcConflict("owned-sale", "user-2")).rejects.toThrow("حساب مستخدم آخر");
+    await expect(removeRpc("owned-sale", "user-1")).rejects.toThrow("تغيّر حساب المستخدم");
+    expect(await getRpcQueue()).toMatchObject([{ id: "owned-sale", ownerId: "user-1" }]);
+  });
+
   it("replays an operation once when two screens request sync simultaneously", async () => {
     sessionUserId = "sync-user";
     await enqueueRpc({ id: "shared-sync", name: "post_sale_offline", args: {} });
@@ -353,6 +491,21 @@ describe("offline sync integration", () => {
 
     rejectProductLookup = false;
     expect(await syncQueuedRpc()).toMatchObject({ synced: 1, remaining: 0 });
+  });
+
+  it("retries only the selected operation without bypassing conflict checks", async () => {
+    serverProduct = { id: "p1", updated_at: "2026-01-03T00:00:00Z", price: 99 };
+    await enqueueRpc({ id: "other", name: "post_sale_offline", args: { _id: "sale" } });
+    await enqueueRpc({
+      id: "edit",
+      name: "save_product_offline",
+      args: { _id: "p1", _product: { updated_at: "2026-01-01T00:00:00Z", price: 10 } },
+    });
+    expect(await syncQueuedRpc({ onlyIds: ["edit"] })).toMatchObject({ synced: 0, remaining: 2 });
+    expect(rpcCalls).toEqual([]);
+    expect((await getRpcQueue()).find((item) => item.id === "edit")?.conflict).toBeTruthy();
+    expect(await syncQueuedRpc({ onlyIds: ["other"] })).toMatchObject({ synced: 1, remaining: 1 });
+    expect(rpcCalls.map(({ name }) => name)).toEqual(["post_sale_offline"]);
   });
 
   it("product price/quantity conflict: server newer → conflict saved, no silent overwrite; accept local → apply; accept server → removed", async () => {

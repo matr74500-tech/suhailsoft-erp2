@@ -22,12 +22,17 @@ export function useOfflineQueueState() {
   const [syncError, setSyncError] = useState("");
 
   const refresh = async () => {
-    const rpcQueue = await getRpcQueue();
-    const mainQueue = getQueue();
-    setPendingCount(mainQueue.length + rpcQueue.length);
-    setConflicts(rpcQueue.filter((item) => item.conflict));
-    setManuals(rpcQueue.filter((item) => item.status === "manual"));
     setOnline(navigator.onLine);
+    try {
+      const rpcQueue = await getRpcQueue();
+      const mainQueue = getQueue();
+      setPendingCount(mainQueue.length + rpcQueue.length);
+      setConflicts(rpcQueue.filter((item) => item.conflict));
+      setManuals(rpcQueue.filter((item) => item.status === "manual"));
+      setSyncError("");
+    } catch (error) {
+      setSyncError(error instanceof Error ? error.message : "تعذّرت قراءة عمليات المزامنة المحلية");
+    }
   };
 
   useEffect(() => {
@@ -51,14 +56,18 @@ export function useOfflineQueueState() {
   }, []);
 
   const retryFailed = async () => {
-    const rpcQueue = await getRpcQueue();
-    const dueRpc = rpcQueue.filter(
-      (item) => item.status !== "manual" && rpcShouldAutoRetry(item.attempts),
-    );
-    if (dueRpc.length > 0) {
-      await triggerSync();
+    try {
+      const rpcQueue = await getRpcQueue();
+      const dueRpc = rpcQueue.filter(
+        (item) => item.status !== "manual" && rpcShouldAutoRetry(item.attempts),
+      );
+      if (dueRpc.length > 0) {
+        await triggerSync();
+      }
+      await refresh();
+    } catch (error) {
+      setSyncError(error instanceof Error ? error.message : "تعذّرت قراءة عمليات المزامنة المحلية");
     }
-    await refresh();
   };
 
   return { online, pendingCount, conflicts, manuals, syncError, refresh, retryFailed };

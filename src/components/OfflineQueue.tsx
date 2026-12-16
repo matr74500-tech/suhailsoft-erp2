@@ -5,25 +5,34 @@ import { AlertTriangle, RefreshCw, Trash2, Clock } from "lucide-react";
 import {
   getRpcQueue,
   removeRpc,
-  enqueueRpc,
   rpcBackoffDelayMs,
   rpcShouldAutoRetry,
   type QueuedRpc,
 } from "@/lib/offline/rpc-queue";
 import { toast } from "sonner";
+import { useAuth } from "@/lib/use-auth";
+import { syncQueuedRpc } from "@/lib/offline/rpc-sync";
 
 export function OfflineQueue() {
+  const { session } = useAuth();
   const [queue, setQueue] = useState<QueuedRpc[]>([]);
   const [loading, setLoading] = useState(true);
+  const [readError, setReadError] = useState("");
 
   useEffect(() => {
     let active = true;
     const load = async () => {
       try {
         const items = await getRpcQueue();
-        if (active) setQueue(items);
-      } catch {
-        if (active) setQueue([]);
+        if (active) {
+          setQueue(items);
+          setReadError("");
+        }
+      } catch (error) {
+        if (active)
+          setReadError(
+            error instanceof Error ? error.message : "تعذّرت قراءة عمليات المزامنة المحلية",
+          );
       } finally {
         if (active) setLoading(false);
       }
@@ -40,19 +49,29 @@ export function OfflineQueue() {
     try {
       const items = await getRpcQueue();
       setQueue(items);
-    } catch {
-      // ignore
+      setReadError("");
+    } catch (error) {
+      setReadError(error instanceof Error ? error.message : "تعذّرت قراءة عمليات المزامنة المحلية");
     }
   };
 
   const retry = async (item: QueuedRpc) => {
+    if (!session?.user.id) return;
+    if (!navigator.onLine) {
+      toast.error("اتصل بالإنترنت لإعادة المزامنة");
+      return;
+    }
+    if (item.conflict) {
+      toast.error("راجع تعارض العملية قبل إعادة مزامنتها");
+      return;
+    }
     try {
-      await enqueueRpc({
-        id: item.id,
-        name: item.name,
-        args: item.args,
-      });
-      toast.success(`تم إعادة جدولة "${item.name}"`);
+      const result = await syncQueuedRpc(
+        item.stockConflict ? { forceIds: [item.id] } : { onlyIds: [item.id] },
+      );
+      if (result.errors.length) toast.error(result.errors[0]);
+      else if (result.synced) toast.success("تمت مزامنة العملية");
+      else toast.info("لم يُؤكَّد تنفيذ العملية؛ راجع العمليات السابقة وحالتها في المزامنة");
       await refreshQueue();
     } catch (error) {
       toast.error(`فشل إعادة الجدولة: ${error instanceof Error ? error.message : String(error)}`);
@@ -60,12 +79,30 @@ export function OfflineQueue() {
   };
 
   const remove = async (id: string) => {
-    await removeRpc(id);
-    toast.success("تم حذف العملية من الطابور");
-    await refreshQueue();
+    if (!session?.user.id) return;
+    try {
+      await removeRpc(id, session.user.id);
+      toast.success("تم حذف العملية من الطابور");
+      await refreshQueue();
+    } catch (error) {
+      setReadError(error instanceof Error ? error.message : "تعذّرت قراءة عمليات المزامنة المحلية");
+    }
   };
 
-  if (loading || queue.length === 0) return <></>;
+  if (loading) return <></>;
+  if (readError)
+    return (
+      <div
+        role="alert"
+        className="mb-4 rounded-lg border border-destructive bg-card p-4 text-sm text-destructive"
+      >
+        {readError}
+      </div>
+    );
+  const visibleQueue = session?.user.id
+    ? queue.filter((item) => !item.ownerId || item.ownerId === session.user.id)
+    : [];
+  if (visibleQueue.length === 0) return <></>;
 
   return (
     <div className="w-full mb-4">
@@ -76,11 +113,11 @@ export function OfflineQueue() {
             <span className="font-semibold text-sm">عمليات معلّقة</span>
           </div>
           <Badge variant="destructive" className="text-xs">
-            {queue.length}
+            {visibleQueue.length}
           </Badge>
         </div>
         <div className="space-y-2 max-h-64 overflow-y-auto">
-          {queue.map((item) => {
+          {visibleQueue.map((item) => {
             const canRetry = rpcShouldAutoRetry(item.attempts ?? 0);
             const backoff = rpcBackoffDelayMs(item.attempts ?? 0);
             return (
