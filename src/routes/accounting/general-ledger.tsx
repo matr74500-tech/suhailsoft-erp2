@@ -1,10 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Eye } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectTrigger,
+  SelectContent,
+  SelectItem,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Table,
   TableBody,
@@ -15,12 +22,22 @@ import {
 } from "@/components/ui/table";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
+import { toast } from "sonner";
 
 type GeneralLedgerSearch = {
   page: number;
   from: string;
   to: string;
   account: string;
+  account_type?: string;
+};
+
+type AccountLookup = {
+  id: string;
+  code: string;
+  name_ar: string;
+  name_en: string;
+  account_type: string;
 };
 
 export const Route = createFileRoute("/accounting/general-ledger")({
@@ -42,6 +59,7 @@ export const Route = createFileRoute("/accounting/general-ledger")({
     from: typeof search["from"] === "string" ? search["from"] : "",
     to: typeof search["to"] === "string" ? search["to"] : "",
     account: typeof search["account"] === "string" ? search["account"] : "",
+    account_type: typeof search["account_type"] === "string" ? search["account_type"] : "",
   }),
   component: GeneralLedgerPage,
 });
@@ -54,21 +72,83 @@ export function GeneralLedgerPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const limit = 20;
+  const [accounts, setAccounts] = useState<AccountLookup[] | null>(null);
+  const [accountsError, setAccountsError] = useState("");
+  const accountTypes = new Set(
+    (accounts ?? []).map((account) => account.account_type).filter(Boolean),
+  );
+  const accountCodes = useMemo(() => {
+    if (!search.account_type) return null;
+    if (!accounts) return undefined;
+    return accounts
+      .filter((account) => account.account_type === search.account_type)
+      .map((account) => account.code);
+  }, [accounts, search.account_type]);
+
+  useEffect(() => {
+    let active = true;
+    void supabase
+      .from("accounts")
+      .select("id, code, name_ar, name_en, account_type")
+      .order("code")
+      .then(({ data, error: queryError }) => {
+        if (!active) return;
+        if (queryError) {
+          setAccountsError(queryError.message);
+          toast.error(queryError.message);
+          return;
+        }
+        setAccounts(
+          (data ?? []).map((account) => ({
+            id: account.id,
+            code: account.code,
+            name_ar: account.name_ar,
+            name_en: account.name_en || "",
+            account_type: account.account_type || "",
+          })),
+        );
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError("");
+    if (accountCodes === undefined) {
+      if (accountsError) {
+        setError(accountsError);
+        setEntries([]);
+        setTotal(0);
+        setLoading(false);
+      }
+      return () => {
+        active = false;
+      };
+    }
+    if (accountCodes && accountCodes.length === 0) {
+      setEntries([]);
+      setTotal(0);
+      setLoading(false);
+      return () => {
+        active = false;
+      };
+    }
     const offset = (search.page - 1) * limit;
     let query = supabase
       .from("general_ledger")
       .select("*", { count: "exact" })
       .order("source_date", { ascending: false })
       .range(offset, offset + limit - 1);
+
     if (search.from) query = query.gte("source_date", search.from);
     if (search.to) query = query.lte("source_date", `${search.to}T23:59:59.999Z`);
     if (search.account) query = query.eq("account_code", search.account);
-    query.then(({ data, count, error: queryError }) => {
+    if (accountCodes) query = query.in("account_code", accountCodes);
+
+    void query.then(({ data, count, error: queryError }) => {
       if (!active) return;
       if (queryError) setError(queryError.message);
       setEntries(data ?? []);
@@ -78,7 +158,7 @@ export function GeneralLedgerPage() {
     return () => {
       active = false;
     };
-  }, [search.page, search.from, search.to, search.account]);
+  }, [search.page, search.from, search.to, search.account, accountCodes, accountsError]);
 
   function updateFilters(patch: Partial<GeneralLedgerSearch>) {
     void navigate({
@@ -94,11 +174,34 @@ export function GeneralLedgerPage() {
       : `${date.getDate()}/${date.getMonth() + 1}/${date.getFullYear()}`;
   };
 
+  function downloadCsv() {
+    const rows = entries.map((entry) => [
+      formatDate(entry.source_date),
+      entry.description,
+      entry.account_code,
+      Number(entry.debit).toLocaleString(),
+      Number(entry.credit).toLocaleString(),
+      entry.currency_code,
+      entry.source_table,
+      entry.source_key,
+    ]);
+    const header = ["التاريخ", "الوصف", "كود الحساب", "مدين", "دائن", "عملة", "المصدر", "المفتاح"];
+    const rowsWithHeader = [header, ...rows];
+    const csvContent = rowsWithHeader
+      .map((r) => r.map((field) => `"${String(field ?? "").replace(/"/g, '""')}"`).join(","))
+      .join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "general-ledger.csv";
+    link.click();
+  }
+
   return (
     <AppShell title="السجل المحاسبي العام">
       <div className="p-4 space-y-4">
         <h2 className="text-xl font-bold">السجل المحاسبي العام</h2>
-        <div className="flex flex-wrap gap-4">
+        <div className="flex flex-wrap gap-4 items-end">
           <div>
             <Label>من التاريخ</Label>
             <Input
@@ -119,9 +222,54 @@ export function GeneralLedgerPage() {
             <Label>كود الحساب</Label>
             <Input
               value={search.account}
-              placeholder="1000"
+              placeholder="بحث في كود الحساب"
               onChange={(event) => updateFilters({ account: event.target.value })}
             />
+          </div>
+          <div>
+            <Label>نوع الحساب</Label>
+            <Select
+              value={search.account_type || "__all__"}
+              onValueChange={(v) => updateFilters({ account_type: v === "__all__" ? "" : v })}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__all__">الجميع</SelectItem>
+                {Array.from(accountTypes).map((t) => (
+                  <SelectItem key={t} value={t}>
+                    {t}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={downloadCsv}
+              disabled={entries.length === 0}
+            >
+              تنزيل الصفحة CSV
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={search.page <= 1}
+              onClick={() => updateFilters({ page: Math.max(1, search.page - 1) })}
+            >
+              السابق
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={search.page * limit >= total}
+              onClick={() => updateFilters({ page: search.page + 1 })}
+            >
+              التالي
+            </Button>
           </div>
         </div>
         {loading && <p>جاري تحميل البيانات...</p>}
@@ -165,27 +313,32 @@ export function GeneralLedgerPage() {
             </TableBody>
           </Table>
         )}
-        <div className="flex items-center justify-between">
-          <span>
-            {entries.length} من {total} قيد
-          </span>
-          <div className="flex gap-2">
-            <Button
-              variant="outline"
-              disabled={search.page <= 1}
-              onClick={() => updateFilters({ page: Math.max(1, search.page - 1) })}
-            >
-              السابق
-            </Button>
-            <Button
-              variant="outline"
-              disabled={search.page * limit >= total}
-              onClick={() => updateFilters({ page: search.page + 1 })}
-            >
-              التالي
-            </Button>
+        {entries.length > 0 && (
+          <div className="mt-4 p-3 border rounded">
+            <div className="flex justify-between">
+              <span>
+                {entries.length} من {total} قيد
+              </span>
+              <button onClick={downloadCsv} className="text-primary hover:underline text-sm">
+                تنزيل الصفحة كـ CSV
+              </button>
+            </div>
+            <div className="mt-2">
+              <div className="flex items-center justify-between">
+                <span>مدين الصفحة:</span>
+                <span className="text-right font-bold">
+                  {entries.reduce((s, e) => s + (e.debit || 0), 0).toLocaleString()}
+                </span>
+              </div>
+              <div className="flex items-center justify-between mt-1">
+                <span>دائن الصفحة:</span>
+                <span className="text-right font-bold">
+                  {entries.reduce((s, e) => s + (e.credit || 0), 0).toLocaleString()}
+                </span>
+              </div>
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </AppShell>
   );
