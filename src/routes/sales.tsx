@@ -1,3 +1,4 @@
+import { useSaleWarehouse } from "@/hooks/use-sale-warehouse";
 import { useActiveSaleOwner } from "@/hooks/use-active-sale-owner";
 import { useUnconfirmedSales } from "@/hooks/use-unconfirmed-sales";
 import { UnconfirmedSalesNotice } from "@/components/UnconfirmedSalesNotice";
@@ -201,10 +202,22 @@ function SalesScreen() {
 
   const paymentMethods = (settings?.payment_methods as string[]) ?? DEFAULT_PAYMENT_METHODS;
   const saleWarehouse = warehouse ?? warehouses[0]?.id;
+  const { automatic: autoWarehouse, pick: pickWarehouse } = useSaleWarehouse(
+    session?.user.id,
+    canField("quantity"),
+    warehouses,
+    qty,
+    cart,
+  );
+  const availableStock = useCallback(
+    (productId: string) =>
+      autoWarehouse ? Number(Boolean(pickWarehouse(productId, 1))) : qty(productId, saleWarehouse),
+    [autoWarehouse, pickWarehouse, qty, saleWarehouse],
+  );
   const orderedProducts = useMemo(() => {
     const matches = products.filter(catalogMatcher(products, q));
-    return availableProductsFirst(matches, (p) => qty(p.id, saleWarehouse) > 0);
-  }, [products, q, qty, saleWarehouse]);
+    return availableProductsFirst(matches, (p) => availableStock(p.id) > 0);
+  }, [products, q, availableStock]);
   const searchResults = q.trim() ? orderedProducts.slice(0, 8) : [];
 
   useEffect(() => {
@@ -493,11 +506,23 @@ function SalesScreen() {
   const addToCart = useCallback(
     (p: Product, delta = 1, tier: PriceKey = defaultTier, whId?: string) => {
       const itemPrice = Number(getPriceByKey(p, tier) ?? p.price ?? 0);
-      const lineWh = whId ?? warehouse ?? p.warehouse_id ?? warehouses[0]?.id ?? "";
+      const lineWh =
+        whId ??
+        (autoWarehouse && delta > 0
+          ? pickWarehouse(p.id, delta)
+          : (warehouse ?? p.warehouse_id ?? warehouses[0]?.id));
+      if (!lineWh && autoWarehouse && delta > 0) {
+        toast.error("لا يوجد مستودع لديه رصيد يكفي الكمية المطلوبة");
+        return false;
+      }
       const baseUnit = "حبة";
       setCart((items) => {
         const idx = items.findIndex(
-          (i) => i.product.id === p.id && i.tier === tier && i.warehouseId === lineWh,
+          (i) =>
+            i.product.id === p.id &&
+            i.tier === tier &&
+            i.warehouseId === lineWh &&
+            (!autoWarehouse || whId !== undefined || i.unitName === baseUnit),
         );
         if (idx >= 0) {
           const next = [...items];
@@ -530,8 +555,9 @@ function SalesScreen() {
         ];
       });
       setQ("");
+      return true;
     },
-    [defaultTier, warehouse, warehouses],
+    [defaultTier, warehouse, warehouses, autoWarehouse, pickWarehouse],
   );
 
   const onScan = useCallback(
@@ -602,6 +628,12 @@ function SalesScreen() {
         toast.message("الإضافة التلقائية بالمسح معطّلة من إعدادات المبيعات. أضف يدوياً.");
         return;
       }
+      if (autoWarehouse) {
+        if (!addToCart(p, 1, defaultTier)) return;
+        if (paymentMethod !== "آجل") requestAnimationFrame(() => receivedInputRef.current?.focus());
+        toast.success(`تمت الإضافة: ${p.name} (+1)`);
+        return paymentMethod !== "آجل";
+      }
       const wh = warehouse ?? p.warehouse_id ?? warehouses[0]?.id;
       const stockAtWh = qty(p.id, wh);
       const reserved = cartRef.current
@@ -617,6 +649,7 @@ function SalesScreen() {
       return paymentMethod !== "آجل";
     },
     [
+      autoWarehouse,
       products,
       addToCart,
       defaultTier,
@@ -1398,10 +1431,10 @@ function SalesScreen() {
                               )
                               .reduce((sum, item) => sum + item.qty + item.bonusQty, 0)
                           : 0;
-                        if (p && qty(p.id, saleWarehouse) < reserved + 1) {
+                        if (p && !autoWarehouse && qty(p.id, saleWarehouse) < reserved + 1) {
                           toast.error(`غير متوفر في المستودع المحدد: ${p.name}`);
                         } else if (p) {
-                          addToCart(p, 1, defaultTier);
+                          if (!addToCart(p, 1, defaultTier)) return;
                           if (paymentMethod !== "آجل")
                             requestAnimationFrame(() => receivedInputRef.current?.focus());
                           setShowSearchDropdown(false);
@@ -1417,7 +1450,7 @@ function SalesScreen() {
                   {showSearchDropdown && searchResults.length > 0 && (
                     <div className="absolute z-50 mt-1 w-full bg-card border border-border rounded-xl shadow-xl max-h-48 overflow-y-auto">
                       {searchResults.map((p) => {
-                        const stock = qty(p.id, saleWarehouse);
+                        const stock = availableStock(p.id);
                         return (
                           <button
                             key={p.id}
@@ -1443,7 +1476,9 @@ function SalesScreen() {
                             </div>
                             {stock && stock > 0 ? (
                               <span className="text-xs font-bold text-primary">
-                                {stock.toLocaleString()}
+                                {!autoWarehouse && canField("quantity")
+                                  ? stock.toLocaleString()
+                                  : "متوفر"}
                               </span>
                             ) : (
                               <span className="text-xs text-muted-foreground">نفد</span>
@@ -1474,8 +1509,12 @@ function SalesScreen() {
 
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 max-h-[70vh] overflow-y-auto p-2">
                 {orderedProducts.slice(0, 36).map((p) => {
-                  const stock = qty(p.id, saleWarehouse);
-                  const lowStock = Number(p.reorder_level) > 0 && stock <= Number(p.reorder_level);
+                  const stock = availableStock(p.id);
+                  const lowStock =
+                    !autoWarehouse &&
+                    canField("quantity") &&
+                    Number(p.reorder_level) > 0 &&
+                    stock <= Number(p.reorder_level);
                   return (
                     <button
                       key={p.id}
@@ -1500,7 +1539,13 @@ function SalesScreen() {
                           variant={lowStock ? "destructive" : "secondary"}
                           className="text-xs px-2 py-1"
                         >
-                          {stock <= 0 ? "نافد" : lowStock ? "ناقص" : `رصيد: ${stock}`}
+                          {stock <= 0
+                            ? "نافد"
+                            : lowStock
+                              ? "ناقص"
+                              : autoWarehouse || !canField("quantity")
+                                ? "متوفر"
+                                : `رصيد: ${stock}`}
                         </Badge>
                       </div>
                     </button>

@@ -1,3 +1,5 @@
+import { useSaleWarehouse } from "@/hooks/use-sale-warehouse";
+import { unitFactor as warehouseUnitFactor } from "@/lib/product-units";
 import { useActiveSaleOwner } from "@/hooks/use-active-sale-owner";
 import { useUnconfirmedSales } from "@/hooks/use-unconfirmed-sales";
 import { UnconfirmedSalesNotice } from "@/components/UnconfirmedSalesNotice";
@@ -187,6 +189,13 @@ function SalesInvoiceScreen() {
   const selectedWarehouse = warehouses.some((warehouse) => warehouse.id === warehouseChoice)
     ? warehouseChoice
     : (warehouses[0]?.id ?? "");
+  const { automatic: autoWarehouse, pick: pickWarehouse } = useSaleWarehouse(
+    session?.user.id,
+    canField("quantity"),
+    warehouses,
+    qty,
+    cart,
+  );
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10));
   const [dueDate, setDueDate] = useState("");
   const [paymentTerms, setPaymentTerms] = useState("cash");
@@ -244,7 +253,15 @@ function SalesInvoiceScreen() {
   const splitBalanced = Math.abs(splitRemaining) < 0.01;
 
   async function addToCart(product: Product) {
-    const stock = qty(product.id, selectedWarehouse);
+    const warehouseId = autoWarehouse
+      ? pickWarehouse(product.id, warehouseUnitFactor(product, product.unit))
+      : selectedWarehouse;
+    if (!warehouseId && autoWarehouse) {
+      toast.error("لا يوجد مستودع لديه رصيد يكفي الكمية المطلوبة");
+      return;
+    }
+    if (!warehouseId) return;
+    const stock = qty(product.id, warehouseId);
     if (stock <= 0) {
       toast.error("غير متوفر في المخزن المحدد");
       return;
@@ -253,10 +270,11 @@ function SalesInvoiceScreen() {
       (i) =>
         i.product.id === product.id &&
         i.price === product.price &&
-        i.warehouseId === selectedWarehouse,
+        i.warehouseId === warehouseId &&
+        (!autoWarehouse || i.unitName === product.unit),
     );
     if (existing) {
-      if (existing.qty >= stock) {
+      if (!autoWarehouse && existing.qty >= stock) {
         toast.error("الكمية تتجاوز المخزون");
         return;
       }
@@ -282,7 +300,7 @@ function SalesInvoiceScreen() {
           qty: 1,
           price: product.price,
           tier: "price",
-          warehouseId: selectedWarehouse,
+          warehouseId: warehouseId,
           unitName: product.unit,
           bonusQty: 0,
           lineDiscountPct: 0,
@@ -907,6 +925,9 @@ function SalesInvoiceScreen() {
                 </div>
                 <div>
                   <Label htmlFor="invoice-field-3">المستودع</Label>
+                  {autoWarehouse && (
+                    <p className="text-xs text-muted-foreground">اختيار تلقائي للبنود الجديدة</p>
+                  )}
                   <Select value={selectedWarehouse} onValueChange={setSelectedWarehouse}>
                     <SelectTrigger id="invoice-field-3">
                       <SelectValue placeholder="اختر" />
@@ -1107,12 +1128,21 @@ function SalesInvoiceScreen() {
               <ProductSearch
                 products={products.map((product) => ({
                   ...product,
-                  attributes: { stock: qty(product.id, selectedWarehouse) },
+                  attributes: {
+                    stock: autoWarehouse
+                      ? Number(
+                          Boolean(
+                            pickWarehouse(product.id, warehouseUnitFactor(product, product.unit)),
+                          ),
+                        )
+                      : qty(product.id, selectedWarehouse),
+                  },
                 }))}
                 onSelect={(product) => {
                   const selected = products.find((item) => item.id === product.id);
                   if (selected) void addToCart(selected);
                 }}
+                showStock={canField("quantity") && !autoWarehouse}
                 minStock={1}
                 placeholder="ابحث باسم الصنف أو الكود أو الباركود"
                 maxResults={20}

@@ -1,3 +1,5 @@
+import { useSaleWarehouse } from "@/hooks/use-sale-warehouse";
+import { unitFactor as warehouseUnitFactor } from "@/lib/product-units";
 import { useActiveSaleOwner } from "@/hooks/use-active-sale-owner";
 import { useUnconfirmedSales } from "@/hooks/use-unconfirmed-sales";
 import { UnconfirmedSalesNotice } from "@/components/UnconfirmedSalesNotice";
@@ -237,6 +239,13 @@ function POSScreen() {
   const selectedWarehouse = warehouses.some((warehouse) => warehouse.id === warehouseChoice)
     ? warehouseChoice
     : (warehouses[0]?.id ?? "");
+  const { automatic: autoWarehouse, pick: pickWarehouse } = useSaleWarehouse(
+    session?.user.id,
+    canField("quantity"),
+    warehouses,
+    qty,
+    cart,
+  );
   useEffect(() => {
     const update = () => setOfflineMode(!navigator.onLine);
     update();
@@ -253,11 +262,20 @@ function POSScreen() {
     const matches = products.filter(
       (p) => (selectedCategory === "all" || p.category_id === selectedCategory) && match(p),
     );
-    return availableProductsFirst(
-      matches,
-      (product) => Boolean(selectedWarehouse) && qty(product.id, selectedWarehouse) > 0,
+    return availableProductsFirst(matches, (product) =>
+      autoWarehouse
+        ? Boolean(pickWarehouse(product.id, warehouseUnitFactor(product, product.unit)))
+        : Boolean(selectedWarehouse) && qty(product.id, selectedWarehouse) > 0,
     );
-  }, [products, selectedCategory, searchQuery, qty, selectedWarehouse]);
+  }, [
+    products,
+    selectedCategory,
+    searchQuery,
+    qty,
+    selectedWarehouse,
+    autoWarehouse,
+    pickWarehouse,
+  ]);
   const pageSize = 48;
   const pageCount = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
   const page = Math.min(productPage, pageCount);
@@ -300,7 +318,13 @@ function POSScreen() {
   }, []);
 
   function addToCart(product: Product, quantity = 1, priceOverride?: number) {
-    const warehouseId = selectedWarehouse;
+    const warehouseId = autoWarehouse
+      ? pickWarehouse(product.id, quantity * warehouseUnitFactor(product, product.unit))
+      : selectedWarehouse;
+    if (!warehouseId && autoWarehouse) {
+      toast.error("لا يوجد مستودع لديه رصيد يكفي الكمية المطلوبة");
+      return false;
+    }
     if (!warehouseId) {
       toast.error("اختر مستودعاً أولاً");
       return false;
@@ -309,19 +333,25 @@ function POSScreen() {
     const reserved = cart
       .filter((item) => item.product.id === product.id && item.warehouseId === warehouseId)
       .reduce((sum, item) => sum + item.qty + item.bonusQty, 0);
-    if (stock < reserved + quantity) {
-      toast.error(`مخزون غير كافٍ لـ ${product.name} (متاح: ${stock})`);
+    if (!autoWarehouse && stock < reserved + quantity) {
+      toast.error(
+        `مخزون غير كافٍ لـ ${product.name}${canField("quantity") ? ` (متاح: ${stock})` : ""}`,
+      );
       return false;
     }
     const tier: PriceKey = "price";
     const price = priceOverride ?? product.price;
     const existingIndex = cart.findIndex(
-      (i) => i.product.id === product.id && i.price === price && i.warehouseId === warehouseId,
+      (i) =>
+        i.product.id === product.id &&
+        i.price === price &&
+        i.warehouseId === warehouseId &&
+        (!autoWarehouse || i.unitName === product.unit),
     );
     const existing = cart[existingIndex];
     if (existing) {
       const newQty = existing.qty + quantity;
-      if (newQty > stock) {
+      if (!autoWarehouse && newQty > stock) {
         toast.error("الكمية تتجاوز المخزون");
         return false;
       }
@@ -830,8 +860,11 @@ function POSScreen() {
           <aside className="min-w-0 border-b lg:border-b-0 lg:border-l flex flex-col">
             <div className="flex flex-wrap items-center gap-2 border-b p-3">
               <Label htmlFor="pos-warehouse" className="text-sm">
-                المستودع
+                {autoWarehouse ? "مستودع رأس الفاتورة" : "المستودع"}
               </Label>
+              {autoWarehouse && (
+                <span className="text-xs text-muted-foreground">اختيار تلقائي للبنود الجديدة</span>
+              )}
               <Select
                 value={selectedWarehouse}
                 onValueChange={(id) => {
@@ -918,45 +951,48 @@ function POSScreen() {
                 </div>
               ) : (
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4" role="list">
-                  {visibleProducts.map((product) => (
-                    <Button
-                      key={product.id}
-                      variant="outline"
-                      className={cn(
-                        buttonSize[density],
-                        "h-auto flex flex-col items-center gap-1 py-3 text-start",
-                        (!selectedWarehouse || qty(product.id, selectedWarehouse) <= 0) &&
-                          "opacity-50",
-                      )}
-                      onClick={() => addToCart(product)}
-                      onContextMenu={(e) => {
-                        e.preventDefault(); /* could open detail */
-                      }}
-                      disabled={!selectedWarehouse || qty(product.id, selectedWarehouse) <= 0}
-                    >
-                      <div className="font-medium whitespace-normal [overflow-wrap:anywhere] w-full leading-snug">
-                        <bdi>{product.name}</bdi>
-                      </div>
-                      <div className="text-xs text-muted-foreground">{product.code}</div>
-                      <div className="text-xs font-bold text-primary">
-                        {Number(product.price).toFixed(2)} ر.ي
-                      </div>
-                      <div
+                  {visibleProducts.map((product) => {
+                    const available = autoWarehouse
+                      ? Boolean(
+                          pickWarehouse(product.id, warehouseUnitFactor(product, product.unit)),
+                        )
+                      : Boolean(selectedWarehouse) && qty(product.id, selectedWarehouse) > 0;
+                    return (
+                      <Button
+                        key={product.id}
+                        variant="outline"
                         className={cn(
-                          "text-xs",
-                          qty(product.id, selectedWarehouse) > 0
-                            ? "text-success"
-                            : "text-destructive",
+                          buttonSize[density],
+                          "h-auto flex flex-col items-center gap-1 py-3 text-start",
+                          !available && "opacity-50",
                         )}
+                        onClick={() => addToCart(product)}
+                        onContextMenu={(e) => {
+                          e.preventDefault(); /* could open detail */
+                        }}
+                        disabled={!available}
                       >
-                        {!selectedWarehouse
-                          ? "اختر المستودع"
-                          : qty(product.id, selectedWarehouse) > 0
-                            ? `المتوفر: ${qty(product.id, selectedWarehouse)}`
-                            : "نافد"}
-                      </div>
-                    </Button>
-                  ))}
+                        <div className="font-medium whitespace-normal [overflow-wrap:anywhere] w-full leading-snug">
+                          <bdi>{product.name}</bdi>
+                        </div>
+                        <div className="text-xs text-muted-foreground">{product.code}</div>
+                        <div className="text-xs font-bold text-primary">
+                          {Number(product.price).toFixed(2)} ر.ي
+                        </div>
+                        <div
+                          className={cn("text-xs", available ? "text-success" : "text-destructive")}
+                        >
+                          {!selectedWarehouse
+                            ? "اختر المستودع"
+                            : available
+                              ? canField("quantity") && !autoWarehouse
+                                ? `المتوفر: ${qty(product.id, selectedWarehouse)}`
+                                : "متوفر"
+                              : "نافد"}
+                        </div>
+                      </Button>
+                    );
+                  })}
                 </div>
               )}
               {pageCount > 1 && (

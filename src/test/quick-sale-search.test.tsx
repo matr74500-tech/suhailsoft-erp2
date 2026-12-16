@@ -98,7 +98,8 @@ vi.mock("@/hooks/use-inventory", () => ({
     warehouses: fixtures.warehouses,
     shelfStock: fixtures.shelves,
     exchangeRates: [{ currency_code: "YER", rate_to_yer: 1 }],
-    qty: (id: string) => (id === "empty" ? 0 : 10),
+    qty: (id: string, warehouse?: string) =>
+      id === "empty" ? 0 : warehouse === "priority" ? 1 : 10,
   }),
 }));
 vi.mock("@/lib/use-auth", () => ({
@@ -252,6 +253,8 @@ describe("quick sale product search", () => {
   });
 });
 
+import { SaleWarehouseSettings } from "@/components/SaleWarehouseSettings";
+
 describe("quick sale checkout", () => {
   beforeEach(() => {
     fixtures.userId = "test";
@@ -264,6 +267,68 @@ describe("quick sale checkout", () => {
     fixtures.post.mockReset().mockResolvedValue("posted");
     fixtures.sharePdf.mockReset().mockResolvedValue("downloaded");
     fixtures.shareImage.mockReset().mockResolvedValue("downloaded");
+  });
+
+  it("uses the saved priority, switches when its balance is reserved, and preserves a manual line override", async () => {
+    const key = "sale-warehouse-preference:v1:test";
+    fixtures.warehouses.push({ id: "priority", name: "الأولوية" }, { id: "manual", name: "يدوي" });
+    try {
+      render(
+        <>
+          <SaleWarehouseSettings owner="test" warehouses={fixtures.warehouses} />
+          <QuickSalePage />
+        </>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "رفع أولوية الأولوية" }));
+      fireEvent.click(
+        screen.getByRole("checkbox", { name: "اختيار المستودع تلقائيًا حسب الرصيد" }),
+      );
+      const product = within(screen.getByLabelText("نتائج بحث الأصناف")).getByRole("button", {
+        name: /علبة حليب/,
+      });
+      fireEvent.click(product);
+      fireEvent.click(product);
+      const selectors = screen.getAllByLabelText("مستودع علبة حليب");
+      expect(selectors.map((select) => (select as HTMLSelectElement).value)).toEqual([
+        "priority",
+        "w1",
+      ]);
+      fireEvent.change(selectors[1]!, { target: { value: "manual" } });
+      fireEvent.click(screen.getByRole("button", { name: "المبلغ كاملًا" }));
+      fireEvent.click(screen.getByRole("button", { name: "ترحيل الفاتورة بدون طباعة" }));
+      await waitFor(() =>
+        expect(fixtures.save).toHaveBeenCalledWith(
+          expect.objectContaining({
+            lines: [
+              expect.objectContaining({ productId: "milk", warehouseId: "priority", quantity: 1 }),
+              expect.objectContaining({ productId: "milk", warehouseId: "manual", quantity: 1 }),
+            ],
+          }),
+        ),
+      );
+    } finally {
+      cleanup();
+      localStorage.removeItem(key);
+    }
+  });
+
+  it("keeps manual selection when the account cannot read quantities", () => {
+    const key = "sale-warehouse-preference:v1:test";
+    fixtures.canQuantity = false;
+    fixtures.warehouses.push({ id: "priority", name: "الأولوية" });
+    localStorage.setItem(key, JSON.stringify({ automatic: true, priority: ["priority"] }));
+    try {
+      render(<QuickSalePage />);
+      fireEvent.click(
+        within(screen.getByLabelText("نتائج بحث الأصناف")).getByRole("button", {
+          name: /علبة حليب/,
+        }),
+      );
+      expect(screen.getByLabelText("مستودع علبة حليب")).toHaveValue("w1");
+    } finally {
+      cleanup();
+      localStorage.removeItem(key);
+    }
   });
 
   it("does not post a saved draft after the active account changes", async () => {

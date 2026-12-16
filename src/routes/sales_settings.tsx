@@ -1,3 +1,4 @@
+import { SaleWarehouseSettings } from "@/components/SaleWarehouseSettings";
 import { SettingsNav } from "@/components/SettingsNav";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
@@ -113,8 +114,8 @@ function labelForPrinter(value: string) {
 }
 
 function SalesSettingsPage() {
-  const { canAction } = useAuth();
-  const { currencies } = useInventory();
+  const { canAction, session } = useAuth();
+  const { currencies, warehouses } = useInventory();
   const activeCurrencies = currencies.filter((c) => c.active);
 
   const [salesDefaults, setSalesDefaults] = useState<SalesDefault[]>([]);
@@ -324,6 +325,9 @@ function SalesSettingsPage() {
           </div>
         </div>
 
+        {session?.user.id && canAction("settings.manage") && (
+          <SaleWarehouseSettings owner={session.user.id} warehouses={warehouses} />
+        )}
         <Tabs defaultValue="sales" onValueChange={setActiveTab} className="w-full">
           <TabsList className="flex-wrap">
             <TabsTrigger value="sales">

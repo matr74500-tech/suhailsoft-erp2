@@ -1,3 +1,5 @@
+import { useSaleWarehouse } from "@/hooks/use-sale-warehouse";
+import { unitFactor as warehouseUnitFactor } from "@/lib/product-units";
 import { useActiveSaleOwner } from "@/hooks/use-active-sale-owner";
 import { useUnconfirmedSales } from "@/hooks/use-unconfirmed-sales";
 import { UnconfirmedSalesNotice } from "@/components/UnconfirmedSalesNotice";
@@ -165,6 +167,13 @@ function QuickSaleScreen() {
   const selectedWarehouse = warehouses.some((w) => w.id === warehouseChoice)
     ? warehouseChoice
     : (warehouses[0]?.id ?? "");
+  const { automatic: autoWarehouse, pick: pickWarehouse } = useSaleWarehouse(
+    session?.user.id,
+    canField("quantity"),
+    warehouses,
+    qty,
+    cart,
+  );
   const [paymentMethod, setPaymentMethod] = useState<"cash" | "card" | "wallet" | "credit">("cash");
   const [receivedAmount, setReceivedAmount] = useState(0);
   const [isPosting, setIsPosting] = useState(false);
@@ -217,11 +226,12 @@ function QuickSaleScreen() {
 
   const orderedProducts = useMemo(
     () =>
-      availableProductsFirst(
-        matchingProducts,
-        (product) => Boolean(selectedWarehouse) && qty(product.id, selectedWarehouse) > 0,
+      availableProductsFirst(matchingProducts, (product) =>
+        autoWarehouse
+          ? Boolean(pickWarehouse(product.id, warehouseUnitFactor(product, product.unit)))
+          : Boolean(selectedWarehouse) && qty(product.id, selectedWarehouse) > 0,
       ),
-    [matchingProducts, qty, selectedWarehouse],
+    [matchingProducts, qty, selectedWarehouse, autoWarehouse, pickWarehouse],
   );
 
   const postSaleEvent = useEffectEvent(postSale);
@@ -297,19 +307,26 @@ function QuickSaleScreen() {
   const change = receivedAmount - totals.total;
 
   function addToCart(product: Product, quantity = 1, priceOverride?: number) {
-    if (!selectedWarehouse) {
+    const warehouseId = autoWarehouse
+      ? pickWarehouse(product.id, quantity * warehouseUnitFactor(product, product.unit))
+      : selectedWarehouse;
+    if (!warehouseId && autoWarehouse) {
+      toast.error("لا يوجد مستودع لديه رصيد يكفي الكمية المطلوبة");
+      return false;
+    }
+    if (!warehouseId) {
       toast.error("اختر مستودع أولاً");
       return false;
     }
-    const stock = qty(product.id, selectedWarehouse);
+    const stock = qty(product.id, warehouseId);
     const reserved = cart
-      .filter((item) => item.product.id === product.id && item.warehouseId === selectedWarehouse)
+      .filter((item) => item.product.id === product.id && item.warehouseId === warehouseId)
       .reduce((sum, item) => sum + item.qty, 0);
     if (stock <= 0) {
       toast.error(`غير متوفر في المخزن المحدد: ${product.name}`);
       return false;
     }
-    if (reserved + quantity > stock) {
+    if (!autoWarehouse && reserved + quantity > stock) {
       toast.error("الكمية تتجاوز المخزون");
       return false;
     }
@@ -320,12 +337,13 @@ function QuickSaleScreen() {
         i.product.id === product.id &&
         i.price === price &&
         i.tier === tier &&
-        i.warehouseId === selectedWarehouse,
+        i.warehouseId === warehouseId &&
+        (!autoWarehouse || i.unitName === product.unit),
     );
     const existing = cart[existingIndex];
     if (existing) {
       const newQty = existing.qty + quantity;
-      if (newQty > stock) {
+      if (!autoWarehouse && newQty > stock) {
         toast.error("الكمية تتجاوز المخزون");
         return false;
       }
@@ -351,7 +369,7 @@ function QuickSaleScreen() {
           qty: quantity,
           price,
           tier,
-          warehouseId: selectedWarehouse,
+          warehouseId: warehouseId,
           unitName: product.unit,
           lineDiscountPct: 0,
           lineDiscountYER: 0,
@@ -778,8 +796,13 @@ function QuickSaleScreen() {
             <>
               <div className="flex flex-wrap items-center gap-3">
                 <Label htmlFor="quick-warehouse" className="text-muted-foreground">
-                  المستودع
+                  {autoWarehouse ? "مستودع رأس الفاتورة" : "المستودع"}
                 </Label>
+                {autoWarehouse && (
+                  <span className="text-xs text-muted-foreground">
+                    اختيار تلقائي للبنود الجديدة
+                  </span>
+                )}
                 <Select value={selectedWarehouse} onValueChange={setSelectedWarehouse}>
                   <SelectTrigger id="quick-warehouse" className="w-56 max-w-full">
                     <SelectValue placeholder="اختر المستودع" />
@@ -866,7 +889,10 @@ function QuickSaleScreen() {
                     <div className="min-w-0 flex-1">
                       <div className="font-bold">{p.name}</div>
                       <div className="text-xs text-muted-foreground">
-                        {p.code} · المتوفر: {formatNumber(qty(p.id, selectedWarehouse))}
+                        {p.code}
+                        {canField("quantity") &&
+                          !autoWarehouse &&
+                          ` · المتوفر: ${formatNumber(qty(p.id, selectedWarehouse))}`}
                       </div>
                     </div>
                     <span className="font-bold tabular-nums text-primary">
@@ -1437,7 +1463,9 @@ function QuickSaleScreen() {
                       {p.code} • {p.price.toFixed(2)} ر.ي
                     </div>
                   </div>
-                  <Badge variant="secondary">{formatNumber(qty(p.id, selectedWarehouse))}</Badge>
+                  {canField("quantity") && !autoWarehouse && (
+                    <Badge variant="secondary">{formatNumber(qty(p.id, selectedWarehouse))}</Badge>
+                  )}
                 </Button>
               ))}
             </div>
