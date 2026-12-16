@@ -143,7 +143,7 @@ export function OfflineQueue() {
                   )}
                 </div>
                 <div className="flex gap-1">
-                  {canRetry && (
+                  {item.status !== "manual" && !item.conflict && (
                     <Button
                       size="icon"
                       variant="outline"

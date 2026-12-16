@@ -1,20 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { syncPending } from "./sync";
 import { getQueue } from "./store";
-import {
-  getRpcQueue,
-  rpcBackoffDelayMs,
-  rpcShouldAutoRetry,
-  RPC_QUEUE_CHANGED,
-  RpcQueueReadError,
-  type QueuedRpc,
-} from "./rpc-queue";
+import { getRpcQueue, RPC_QUEUE_CHANGED, RpcQueueReadError, type QueuedRpc } from "./rpc-queue";
 import { syncQueuedRpc } from "./rpc-sync";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
-
-// The banner remounts when navigating; keep retry timing across pages in this tab.
-const lastAttemptedAt = new Map<string, number>();
 
 export function useOfflineSync() {
   const [online, setOnline] = useState(true);
@@ -88,7 +78,7 @@ export function useOfflineSync() {
         const { data: authData } = await supabase.auth.getSession();
         if (!authData.session) return;
         const res = await syncPending();
-        const rpcRes = await syncQueuedRpc();
+        const rpcRes = await syncQueuedRpc({ automatic: true });
         if ("errors" in res && res.errors.length > 0) {
           showErrorOnce(
             `main:${res.errors[0]}`,
@@ -116,37 +106,13 @@ export function useOfflineSync() {
           const queue = getQueue();
           const rpcQueue = await getRpcQueue();
           if (queue.length === 0 && rpcQueue.length === 0) return;
-          const now = Date.now();
-          // توقف المحاولة التلقائية بعد الحد الأقصى من الفشل، وانتظر backoff تدريجي بناءً على attempts
-          const dueRpc = rpcQueue.filter((item) => {
-            if (
-              item.stockConflict ||
-              item.status === "manual" ||
-              item.conflict ||
-              !rpcShouldAutoRetry(item.attempts)
-            )
-              return false;
-            const last = lastAttemptedAt.get(item.id) ?? item.createdAt;
-            return now - last >= rpcBackoffDelayMs(item.attempts);
-          });
-          if (dueRpc.length) for (const item of rpcQueue) lastAttemptedAt.set(item.id, now);
-          const rpcRes =
-            dueRpc.length > 0
-              ? await syncQueuedRpc()
-              : {
-                  synced: 0,
-                  remaining: rpcQueue.length,
-                  errors: [] as string[],
-                  failedIds: [] as string[],
-                };
+          const rpcRes = rpcQueue.length
+            ? await syncQueuedRpc({ automatic: true })
+            : { synced: 0, remaining: 0, errors: [], failedIds: [] };
           rpcRes.failedIds.forEach((id, index) =>
             showErrorOnce(`rpc:${id}`, `تعذرت مزامنة بعض العمليات: ${rpcRes.errors[index]}`),
           );
           const remainingIds = (await getRpcQueue()).map((item) => item.id);
-          const remaining = new Set(remainingIds);
-          for (const id of lastAttemptedAt.keys()) {
-            if (!remaining.has(id)) lastAttemptedAt.delete(id);
-          }
           clearFailures(remainingIds);
           if (queue.length > 0) {
             const res = await syncPending();

@@ -7,6 +7,8 @@ import {
   pauseStockConflict,
   recordRpcFailure,
   removeRpc,
+  rpcBackoffDelayMs,
+  rpcShouldAutoRetry,
   setRpcConflict,
   type ConflictInfo,
   type QueuedRpc,
@@ -90,7 +92,7 @@ type SyncResult = {
 
 let currentSync: Promise<SyncResult> | undefined;
 
-type SyncOptions = { forceIds?: string[]; onlyIds?: string[] };
+type SyncOptions = { forceIds?: string[]; onlyIds?: string[]; automatic?: boolean };
 
 export async function syncQueuedRpc(options?: SyncOptions): Promise<SyncResult> {
   // Online events, the timer and route remounts may all request the same replay.
@@ -117,6 +119,21 @@ async function runQueuedRpc(options?: SyncOptions): Promise<SyncResult> {
       failedIds: [],
     };
   }
+  const ownerId = authData.session.user.id;
+  const now = Date.now();
+  const candidates = options?.automatic
+    ? queue.filter(
+        (item) =>
+          (!item.ownerId || item.ownerId === ownerId) &&
+          !item.stockConflict &&
+          !item.conflict &&
+          item.status !== "manual" &&
+          rpcShouldAutoRetry(item.attempts) &&
+          (item.attempts === 0 ||
+            now - (item.lastAttemptedAt ?? item.createdAt) >= rpcBackoffDelayMs(item.attempts)),
+      )
+    : queue;
+  if (!candidates.length) return { synced: 0, remaining: queue.length, errors: [], failedIds: [] };
   let allowedRpcNames: Set<string>;
   try {
     allowedRpcNames = await getAllowedRpcNames();
@@ -139,7 +156,7 @@ async function runQueuedRpc(options?: SyncOptions): Promise<SyncResult> {
     failedIds.push(id);
     await recordRpcFailure(id);
   };
-  for (const item of queue) {
+  for (const item of candidates) {
     if (selected.size && !selected.has(item.id)) continue;
     if ((item.stockConflict || item.conflict) && !force.has(item.id)) continue;
     if (item.status === "manual") continue;

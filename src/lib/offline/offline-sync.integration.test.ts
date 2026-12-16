@@ -493,6 +493,56 @@ describe("offline sync integration", () => {
     expect(await syncQueuedRpc()).toMatchObject({ synced: 1, remaining: 0 });
   });
 
+  it("backs off each failing operation even when remote failure tracking is unavailable", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+    try {
+      await enqueueRpc({ id: "failing", name: "save_sale_draft_offline", args: {} });
+      rejectSaleDraft = true;
+      expect(await syncQueuedRpc({ automatic: true })).toMatchObject({ failedIds: ["failing"] });
+      for (let attempts = 1; attempts <= 6; attempts++) {
+        expect(await getRpcQueue()).toMatchObject([
+          { id: "failing", attempts, lastAttemptedAt: Date.now() },
+        ]);
+        if (attempts === 1) {
+          await enqueueRpc({ id: "ready", name: "post_sale_offline", args: {} });
+          expect(await syncQueuedRpc({ automatic: true })).toMatchObject({ synced: 1 });
+          expect(rpcCalls.map(({ name }) => name)).toEqual([
+            "save_sale_draft_offline",
+            "post_sale_offline",
+          ]);
+        }
+        const before = rpcCalls.length;
+        clock.mockReturnValue(Date.now() + 4_000 * 2 ** attempts - 1);
+        expect((await syncQueuedRpc({ automatic: true })).failedIds).toEqual([]);
+        expect(rpcCalls).toHaveLength(before);
+        clock.mockReturnValue(Date.now() + 1);
+        if (attempts < 6) {
+          expect((await syncQueuedRpc({ automatic: true })).failedIds).toEqual(["failing"]);
+        }
+      }
+      clock.mockReturnValue(Date.now() + 600_000);
+      expect((await syncQueuedRpc({ automatic: true })).failedIds).toEqual([]);
+      expect(rpcCalls.filter(({ name }) => name === "save_sale_draft_offline")).toHaveLength(6);
+      rejectSaleDraft = false;
+      expect(await syncQueuedRpc({ onlyIds: ["failing"] })).toMatchObject({
+        synced: 1,
+        remaining: 0,
+      });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("does not post while the prerequisite draft is cooling down", async () => {
+    await queueNewSale(sale, 1, "user-1");
+    rejectSaleDraft = true;
+    await syncQueuedRpc({ automatic: true });
+    rejectSaleDraft = false;
+    await syncQueuedRpc({ automatic: true });
+    expect(rpcCalls.map(({ name }) => name)).toEqual(["save_sale_draft_offline"]);
+    expect(await getRpcQueue()).toHaveLength(2);
+  });
+
   it("retries only the selected operation without bypassing conflict checks", async () => {
     serverProduct = { id: "p1", updated_at: "2026-01-03T00:00:00Z", price: 99 };
     await enqueueRpc({ id: "other", name: "post_sale_offline", args: { _id: "sale" } });

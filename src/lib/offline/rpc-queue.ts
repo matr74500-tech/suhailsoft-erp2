@@ -41,6 +41,7 @@ export type QueuedRpc = {
   args: Record<string, Json>;
   createdAt: number;
   attempts: number;
+  lastAttemptedAt?: number;
   ownerId?: string;
   after?: string;
   conflict?: ConflictInfo;
@@ -206,7 +207,7 @@ function persistRpcItem(item: QueuedRpc) {
   return persistRpcItems([item]);
 }
 
-type NewRpc = Omit<QueuedRpc, "createdAt" | "attempts" | "ownerId">;
+type NewRpc = Omit<QueuedRpc, "createdAt" | "attempts" | "lastAttemptedAt" | "ownerId">;
 
 function stableJson(value: Json): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
@@ -368,23 +369,28 @@ export async function removeRpc(id: string, expectedOwnerId?: string): Promise<v
 
 /** زيادة عداد المحاولات لعملية فاشلة (يُستخدم لسياسة التراجع التدريجي). */
 export async function recordRpcFailure(id: string): Promise<void> {
-  const { data: current } = await supabase
-    .from("offline_rpc_failures" as never)
-    .select("attempts")
-    .eq("operation_id", id)
-    .single();
-  const attempts = Math.max(
-    0,
-    (((current as Record<string, unknown> | null)?.["attempts"] as number | undefined) ?? 0) + 1,
-  );
-  await supabase
-    .from("offline_rpc_failures" as never)
-    .upsert({ operation_id: id, attempts, last_attempted_at: new Date().toISOString() } as never, {
-      onConflict: "operation_id",
-    });
-  const queue = await getRpcQueue();
-  const item = queue.find((entry) => entry.id === id);
-  if (item) await persistRpcItem({ ...item, attempts: Math.max(item.attempts, attempts) });
+  const item = (await getRpcQueue()).find((entry) => entry.id === id);
+  if (!item) return;
+  const lastAttemptedAt = Date.now();
+  const attempts = item.attempts + 1;
+  await persistRpcItem({ ...item, attempts, lastAttemptedAt });
+  try {
+    const { data: current } = await supabase
+      .from("offline_rpc_failures")
+      .select("attempts")
+      .eq("operation_id", id)
+      .maybeSingle();
+    await supabase.from("offline_rpc_failures").upsert(
+      {
+        operation_id: id,
+        attempts: Math.max(attempts, (current?.attempts ?? 0) + 1),
+        last_attempted_at: new Date(lastAttemptedAt).toISOString(),
+      },
+      { onConflict: "operation_id" },
+    );
+  } catch {
+    // Remote tracking may be unavailable; the local retry schedule is already saved.
+  }
 }
 
 /** حفظ حالة تعارض: السجل على الخادم أحدث من التعديل المحلي — توقف عن الاستبدال الصامت واحتفظ بالعملية في الطابور. */

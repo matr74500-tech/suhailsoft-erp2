@@ -65,7 +65,7 @@ async function performSync(): Promise<{
     };
   }
 
-  const rpcResult = await syncQueuedRpc();
+  const rpcResult = await syncQueuedRpc({ automatic: true });
   const mainQueue = getQueue();
 
   let mainSynced = 0;
