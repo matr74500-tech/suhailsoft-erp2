@@ -40,6 +40,7 @@ import { useAuth } from "@/lib/use-auth";
 import { findByCode, PRICE_TIERS, getPriceByKey, type PriceKey } from "@/lib/inventory-utils";
 import { supabase } from "@/integrations/supabase/client";
 import { shareTextOrFile } from "@/lib/share";
+import { unitsForProduct, unitFactor } from "@/lib/product-units";
 import type { Tables } from "@/integrations/supabase/types";
 import { postSaleDocument, queueNewSale, saveSaleDraft } from "@/lib/sales-documents";
 import { Input } from "@/components/ui/input";
@@ -161,6 +162,7 @@ function SalesInvoicePage() {
   const [exchangeRate, setExchangeRate] = useState(1);
   const [notes, setNotes] = useState("");
   const [referenceNo, setReferenceNo] = useState("");
+  const [productUnitFactors, setProductUnitFactors] = useState<Record<string, number>>({});
   const [editingLine, setEditingLine] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isPosting, setIsPosting] = useState(false);
@@ -230,6 +232,14 @@ function SalesInvoicePage() {
         ),
       );
     } else {
+      const cap = product.pack_capacity ?? 1;
+      const factor = unitsForProduct({ pack_capacity: Number(cap) }).find(
+        (u) => u.name === product.unit
+      )?.factor ?? 1;
+      setProductUnitFactors((prev) => ({
+        ...prev,
+        [product.id]: factor,
+      }));
       setCart((c) => [
         ...c,
         {
@@ -289,6 +299,10 @@ function SalesInvoicePage() {
         tier: item.tier,
         warehouseId: item.warehouseId,
         unitName: item.unitName,
+        conversionFactor: productUnitFactors[item.product.id] ?? unitFactor(
+          { pack_capacity: item.product.pack_capacity },
+          item.unitName
+        ),
         bonusQty: item.bonusQty,
         lineDiscountYer: item.lineDiscountYER,
         note: item.note,
@@ -973,13 +987,27 @@ function SalesInvoicePage() {
                               <div className="text-xs text-muted-foreground">{item.note}</div>
                             )}
                           </TableCell>
-                          <TableCell>
-                            <Select
-                              value={item.unitName}
-                              onValueChange={(v) => {
-                                updateLine(item.id, { unitName: v });
-                              }}
-                            >
+                           <TableCell>
+                             <Select
+                               value={item.unitName}
+                               onValueChange={(v) => {
+                                 const oldFactor = productUnitFactors[item.product.id] ?? unitFactor(
+                                   { pack_capacity: item.product.pack_capacity },
+                                   item.unitName
+                                 );
+                                 const newFactor = unitFactor(
+                                   { pack_capacity: item.product.pack_capacity },
+                                   v
+                                 );
+                                 const priceAdjustment = oldFactor / newFactor;
+                                 const newPrice = Math.round((item.price * priceAdjustment) * 100) / 100;
+                                 setProductUnitFactors((prev) => ({
+                                   ...prev,
+                                   [item.product.id]: newFactor,
+                                 }));
+                                 updateLine(item.id, { unitName: v, price: newPrice });
+                               }}
+                             >
                               <SelectTrigger className="w-full h-8 text-xs">
                                 <SelectValue />
                               </SelectTrigger>

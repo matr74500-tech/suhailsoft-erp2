@@ -102,3 +102,4 @@ function Root() {
 }
 
 export default Root;
+export { Route };

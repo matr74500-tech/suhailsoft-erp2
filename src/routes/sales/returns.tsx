@@ -48,6 +48,7 @@ import { findByCode, PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { enqueueRpc } from "@/lib/offline/rpc-queue";
+import { unitsForProduct, unitFactor } from "@/lib/product-units";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -149,6 +150,7 @@ function SalesReturnsPage() {
   const [selectedRep, setSelectedRep] = useState<string>("");
   const [selectedWarehouse, setSelectedWarehouse] = useState<string>("");
   const [selectedInvoice, setSelectedInvoice] = useState<SalesInvoice | null>(null);
+  const [initialReturnFactor, setInitialReturnFactor] = useState<Record<string, number>>({});
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10));
   const [returnReason, setReturnReason] = useState<
     "defective" | "wrong_item" | "damaged" | "expired" | "customer_changed_mind" | "other"
@@ -268,6 +270,15 @@ function SalesReturnsPage() {
           note: "",
         },
       ]);
+      // Calculate initial unit factor for potential unit change
+      const cap = product.pack_capacity ?? 1;
+      const initialFactor = unitsForProduct({ pack_capacity: Number(cap) }).find(
+        (u) => u.name === product.unit
+      )?.factor ?? 1;
+      setInitialReturnFactor((prev) => ({
+        ...prev,
+        [product.id]: initialFactor,
+      }));
     }
     setShowInvoiceSearch(false);
     setSearchQuery("");
@@ -284,6 +295,33 @@ function SalesReturnsPage() {
       toast.error("غير متوفر في المخزن المحدد");
       return;
     }
+    if (selectedInvoice) {
+      const invItem = selectedInvoice.items?.find((i: any) => (i as any).product_id === product.id);
+      if (invItem) {
+        setCart((c: ReturnItem[]) => [
+          ...c,
+          {
+            id: crypto.randomUUID(),
+            product: product,
+            qty: 1,
+            price: invItem.unit_price_yer,
+            tier: "price",
+            warehouseId: selectedWarehouse,
+            unitName: invItem.unit_name,
+            lineDiscountPct: 0,
+            lineDiscountYER: 0,
+            originalInvoiceId: selectedInvoice.id,
+            originalInvoiceNumber: selectedInvoice.number?.toString() || "",
+            originalLineId: invItem.id,
+            note: "",
+          } as ReturnItem,
+        ]);
+        setShowInvoiceSearch(false);
+        setSearchQuery("");
+        toast.success(`أضيف ${product.name} من فاتورة #${selectedInvoice.number}`);
+        return;
+      }
+    }
     const existing = cart.find(
       (i) => i.product.id === product.id && i.price === product.price && i.tier === "price",
     );
@@ -294,6 +332,14 @@ function SalesReturnsPage() {
       }
       setCart((c) => c.map((i) => (i.id === existing.id ? { ...i, qty: i.qty + 1 } : i)));
     } else {
+      const cap = product.pack_capacity ?? 1;
+      const initialFactor = unitsForProduct({ pack_capacity: Number(cap) }).find(
+        (u) => u.name === product.unit
+      )?.factor ?? 1;
+      setInitialReturnFactor((prev) => ({
+        ...prev,
+        [product.id]: initialFactor,
+      }));
       setCart((c) => [
         ...c,
         {

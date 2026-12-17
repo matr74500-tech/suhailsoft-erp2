@@ -1,16 +1,20 @@
 # PENDING DATABASE CHANGES
+
 ## ⚠️ DO NOT EXECUTE DIRECTLY ON PRODUCTION
+
 ## Apply via migration files after review
 
 ## SAFE_PARTS - can be applied now (idempotent, no guard dependencies)
 
 ### 1. conversion_factor column
+
 ```sql
 ALTER TABLE public.sales_items ADD COLUMN IF NOT EXISTS conversion_factor numeric CHECK (conversion_factor > 0);
 COMMENT ON COLUMN public.sales_items.conversion_factor IS 'Base units per sold unit at posting';
 ```
 
 ### 2. sale_line_snapshots table
+
 ```sql
 CREATE TABLE IF NOT EXISTS public.sale_line_snapshots (
   line_id uuid PRIMARY KEY REFERENCES public.sales_items(id) ON DELETE CASCADE,
@@ -29,11 +33,13 @@ CREATE POLICY sale_shelf_read ON public.sale_line_snapshots FOR SELECT TO authen
 ```
 
 ### 3. sale_warehouse_preference
+
 ```sql
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS sale_warehouse_preference jsonb;
 ```
 
 ### 4. general_ledger RLS
+
 ```sql
 ALTER TABLE public.general_ledger ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "read general ledger" ON public.general_ledger;
@@ -62,29 +68,29 @@ DO $patch$DECLARE
 BEGIN
   -- Inside the loop processing each return item, before stock insertion:
   -- Read conversion_factor from sales_items if column exists
-  IF EXISTS (SELECT 1 FROM information_schema.columns 
+  IF EXISTS (SELECT 1 FROM information_schema.columns
              WHERE table_name = 'sales_items' AND column_name = 'conversion_factor') THEN
-    SELECT coalesce(si.conversion_factor, 1) INTO v_factor 
-    FROM public.sales_items si 
+    SELECT coalesce(si.conversion_factor, 1) INTO v_factor
+    FROM public.sales_items si
     WHERE si.id = line_id OR si.invoice_id = _invoice_id AND si.product_id = v_product;
   ELSE
     -- Fallback to product_units factor
-    SELECT coalesce(u.factor, 1) INTO v_factor 
-    FROM public.product_units u 
-    WHERE u.product_id = v_product AND u.unit_name = si.unit_name 
+    SELECT coalesce(u.factor, 1) INTO v_factor
+    FROM public.product_units u
+    WHERE u.product_id = v_product AND u.unit_name = si.unit_name
     LIMIT 1;
   END IF;
-  
+
   v_base_qty := v_qty * v_factor;
-  
+
   -- Use v_base_qty instead of v_qty in all stock operations:
   INSERT INTO public.stock (product_id, warehouse_id, quantity, updated_at)
     VALUES (v_product, v_wh, v_base_qty, now())
     ON CONFLICT (product_id, warehouse_id) DO UPDATE SET quantity = public.stock.quantity + excluded.quantity, updated_at = now();
-  
+
   INSERT INTO public.stock_movements (product_id, warehouse_id, kind, quantity, user_id, note)
     VALUES (v_product, v_wh, 'return_in', v_base_qty, auth.uid(), 'مرتجع');
-  
+
   -- For return_out (scrap/supplier_return), also use v_base_qty:
   IF v_disposition = 'scrap' THEN
     UPDATE public.stock SET quantity = quantity - v_base_qty, updated_at = now()
@@ -101,6 +107,7 @@ END $patch$;
 ```
 
 **⚠️ Guards ( mandatory )**:
+
 - ✅ **Keep atomic check**: `IF v_returned + v_qty > v_sold THEN RAISE EXCEPTION 'كمية المرتجع تتجاوز الكمية المباعة'` - **لا يلمس**
 - ✅ **Keep post_sale** - فيه conversion_factor أصلاً
 - ✅ **لا تستبدل الدالة بالكامل** - استخدم CREATE OR REPLACE لنسخة معدّلةcontaining OpenCode + إضافة v_base_qty فقط
@@ -110,6 +117,7 @@ END $patch$;
 ## NOT APPLICABLE (will not execute)
 
 ### ❌ Will not execute:
+
 - `erp-staging.sql` - halted until `journal_unit_cost`, `trg_journal_return`, `trg_journal_supplier_return` created
 - Creating `journal_unit_cost` function - missing from database
 - Creating `trg_journal_return` trigger - missing from database
@@ -123,14 +131,17 @@ END $patch$;
 ## PENDING_verification
 
 ### 1. conversion_factor in sales_items: **لا** (العمود غير موجود حالياً)
+
 - الحالة: column absent → سيضاف عبر migration SAFE_PARTS
 - الإجراء: سيAdded in next migration file
 
 ### 2. product_units عمود unit_name: **نعم** ( موجود )
+
 - الحالة: عمود `unit_name` text exists في table product_units
 - الإجراء: يمكن استخدام fallback في patch إذا falt conversion_factor
 
 ### 3. post_return current state: **review** (from preflight)
+
 - الحالة: md5 لا يطابق الهاشين المتوقعين (modified/customized)
 - الإجراء: سيتم تطبيق patch selective فقط (لا استبدال كامل)
 
@@ -140,16 +151,16 @@ END $patch$;
 
 ```typescript
 // stock-return-quantity.test.ts
-import { supabase } from '@/integrations/supabase/client';
+import { supabase } from "@/integrations/supabase/client";
 
-describe('Return stock quantity fix', () => {
-  test('1 crate (12 beads) returned → stock.quantity decreases by 12', async () => {
+describe("Return stock quantity fix", () => {
+  test("1 crate (12 beads) returned → stock.quantity decreases by 12", async () => {
     // Setup: Create 1 crate with 12 beads, record initial stock
     // Action: Return 1 crate via post_return
     // Assert: stock.quantity should decrease by 12, not 1
   });
 
-  test('1 bead returned → stock.quantity increases by 1', async () => {
+  test("1 bead returned → stock.quantity increases by 1", async () => {
     // Setup: Create 1 bead record
     // Action: Return 1 bead via post_return
     // Assert: stock.quantity should increase by 1

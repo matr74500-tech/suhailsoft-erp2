@@ -53,6 +53,7 @@ import { findByCode, PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
 import { isContactPickerSupported, pickPhoneContact } from "@/lib/contacts";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
+import { unitsForProduct, unitFactor } from "@/lib/product-units";
 import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
 import { getPrivateSnapshot, savePrivateSnapshot } from "@/lib/offline/inventory-cache";
 import { Input } from "@/components/ui/input";
@@ -170,6 +171,7 @@ function POSPage() {
   const [walletOptions, setWalletOptions] = useState<{ id: string; name: string }[]>([]);
   const [splitMode, setSplitMode] = useState(false);
   const [splitPayments, setSplitPayments] = useState<SplitPayment[]>([]);
+  const [initialUnitFactors, setInitialUnitFactors] = useState<Record<string, number>>({});
   const [lastInvoice, setLastInvoice] = useState<{
     id: string;
     number: string;
@@ -206,6 +208,7 @@ function POSPage() {
     qty,
     warehouses,
     exchangeRates,
+    units,
   } = useInventory();
   const selectedWarehouse = warehouses.some((warehouse) => warehouse.id === warehouseChoice)
     ? warehouseChoice
@@ -302,6 +305,14 @@ function POSPage() {
         c.map((item, idx) => (idx === existingIndex ? { ...item, qty: newQty } : item)),
       );
     } else {
+      const cap = product.pack_capacity ?? 1;
+      const factor = unitsForProduct({ pack_capacity: Number(cap) }).find(
+        (u) => u.name === product.unit
+      )?.factor ?? 1;
+      setInitialUnitFactors((prev) => ({
+        ...prev,
+        [product.id]: factor,
+      }));
       setCart((c) => [
         ...c,
         {
@@ -950,6 +961,46 @@ function POSPage() {
                             <span>{item.price.toFixed(2)}</span>
                           )}
                           <span className="text-xs text-muted-foreground">ر.ي × {item.qty}</span>
+                        </div>
+                        <div className="mt-2">
+                          <Select
+                            value={item.unitName}
+                            onValueChange={(v) => {
+                              const oldFactor = initialUnitFactors[item.product.id] ?? unitFactor(
+                                { pack_capacity: item.product.pack_capacity },
+                                item.unitName
+                              );
+                              const newFactor = unitFactor(
+                                { pack_capacity: item.product.pack_capacity },
+                                v
+                              );
+                              const priceAdjustment = oldFactor / newFactor;
+                              const newPrice = Math.round((item.price * priceAdjustment) * 100) / 100;
+                              setCart((c) =>
+                                c.map((i) => {
+                                  if (i.id !== item.id) return i;
+                                  const updated = { ...i, unitName: v, price: newPrice };
+                                  updated.lineTaxYER =
+                                    Math.round(
+                                      updated.price * updated.qty * (taxRate / 100) * 100,
+                                    ) / 100;
+                                  return updated;
+                                }),
+                              );
+                            }}
+                          >
+                            <SelectTrigger className="w-full h-8 text-xs">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value={item.product.unit}>{item.product.unit}</SelectItem>
+                              {units.map((u) => (
+                                <SelectItem key={u.name} value={u.name}>
+                                  {u.name}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
                         </div>
                       </div>
                       <div className="text-right">

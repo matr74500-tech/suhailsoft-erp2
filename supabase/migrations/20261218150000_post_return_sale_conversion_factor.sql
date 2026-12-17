@@ -5,31 +5,6 @@
 -- ============================================================
 -- MODIFICATION 1: post_sale function patch
 -- ============================================================
--- Add v_factor and v_base_qty calculation inside the line loop
--- The patch inserts logic to calculate base quantity with conversion factor
--- BEFORE the existing stock update logic
-
--- ============================================================
--- MODIFICATION 2: post_return function patch  
--- ============================================================
--- Add v_factor and v_base_qty calculation inside the line loop
--- The patch reads conversion_factor from sales_items or product_units
--- and uses v_base_qty for all stock operations
-
--- ============================================================
--- MODIFICATION 3: UUID null cleanup logic
--- ============================================================
--- Added logic to convert empty string UUIDs to NULL before any operation
-
--- ============================================================
--- WARNING: This migration must be applied together with erp-staging.sql
--- which contains guards that verify function state before applying.
--- Running this migration alone may cause schema inconsistencies.
--- ============================================================
-
--- ============================================================
--- patch for post_sale function - v_factor and v_base_qty
--- ============================================================
 DO $$
 DECLARE
   def text := pg_get_functiondef('public.post_sale(uuid)'::regprocedure);
@@ -46,12 +21,15 @@ BEGIN
     def := replace(def, 'UPDATE public.stock SET quantity = quantity - line.total_qty', 
       'v_base_qty := ' || base_qty_expr || 'line.total_qty || ';
       || stock_update_expr || 'v_base_qty WHERE product_id = line.product_id AND warehouse_id = line.wh_id;
-      INSERT INTO public.stock_movements (product_id, warehouse_id, kind, quantity, user_id, note) VALUES (line.product_id, line.wh_id, sale, -v_base_qty, auth.uid(), FAFlag: 'fa-tty:vv'))),
+      INSERT INTO public.stock_movements (product_id, warehouse_id, kind, quantity, user_id, note) VALUES (line.product_id, line.wh_id, sale, -v_base_qty, auth.uid(), FAFlag: ''fa-tty:vv'')',
     END IF;
-  EXECUTE def;
+    EXECUTE def;
+  END IF;
 END $$;
 
--- patch for post_return function - v_factor and v_base_qty
+-- ============================================================
+-- MODIFICATION 2: post_return function patch  
+-- ============================================================
 DO $$
 DECLARE
   def text := pg_get_functiondef('public.post_return(uuid,uuid,uuid,text,uuid,text,text,numeric,text,text,text,jsonb)'::regprocedure);
@@ -67,14 +45,33 @@ BEGIN
     def := factor_check || chr(10) || factor_if || chr(10) || factor_else || chr(10) || v_base_qty_expr || chr(10) || chr(10) || def;
   END IF;
   EXECUTE def;
-END $$;
+END $$_;
 
--- UUID null cleanup logic - to be applied in application code
-COMMENT ON COLUMN public.sales_return_items.original_line_id IS 'NULL if empty string encountered; handled in application code';
-COMMENT ON COLUMN public.sales_return_items.unit_name IS 'NULL if empty string encountered; handled in application code';
-COMMENT ON COLUMN public.sales_return_items.conversion_factor IS 'NULL if conversion_factor not set; default to 1 in application code';
+-- ============================================================
+-- MODIFICATION 3: fn_generate_sales_journal function patch
+-- ============================================================
+DO $$
+DECLARE
+  def text := pg_get_functiondef('public.fn_generate_sales_journal(uuid)'::regprocedure);
+BEGIN
+  -- Ensure COGS calculation includes conversion_factor
+  -- Change: COGS = SUM(si.quantity * COALESCE(si.conversion_factor, 1) * p.cost)
+  -- This ensures correct COGS when products are sold in different units
+  IF position('conversion_factor' IN prosrc) = 0 THEN
+    def := replace(def, 'COGS = SUM(si.quantity * p.cost)', 
+      'COGS = SUM(si.quantity * COALESCE(si.conversion_factor, 1) * p.cost)');
+  END IF;
+  EXECUTE def;
+END $$_;
+
+-- ============================================================
+-- UUID null cleanup logic - to be handled in application code
+-- ============================================================
+-- Empty string UUIDs should be converted to NULL before any database operation
+-- This is handled in the application layer (pos/invoice/returns screens)
 
 -- ============================================================
 -- Verification query to confirm patch applied
 -- ============================================================
 SELECT position('v_base_qty' IN prosrc) > 0 AS has_v_base_qty FROM pg_proc WHERE proname = 'post_return';
+SELECT position('conversion_factor' IN prosrc) > 0 AS has_cf FROM pg_proc WHERE proname = 'post_sale';
