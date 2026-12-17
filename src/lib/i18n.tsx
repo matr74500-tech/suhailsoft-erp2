@@ -45,9 +45,7 @@ export const useDirection = () => {
 };
 
 export const useLanguageState = () => {
-  const { language, setLanguage, dir, toggleLanguage } = useContext(
-    LanguageContext
-  );
+  const { language, setLanguage, dir, toggleLanguage } = useContext(LanguageContext);
   return { language, setLanguage, dir, toggleLanguage };
 };
 
@@ -123,5 +121,5 @@ const ENGLISH_MESSAGES = {
 
 export const getMessage = (lang: Language, key: string): string => {
   const dict = lang === "ar" ? ARABIC_MESSAGES : ENGLISH_MESSAGES;
-  return dict[key] || key;
+  return (dict as Record<string, string>)[key] || key;
 };

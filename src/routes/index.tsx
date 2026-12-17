@@ -473,9 +473,7 @@ function Dashboard() {
                     </Button>
                   </div>
                 ) : salesLoading ? (
-                  <div className="py-10 text-center text-muted-foreground">
-                    جارٍ تحميل الفواتير…
-                  </div>
+                  <div className="py-10 text-center text-muted-foreground">جارٍ تحميل الفواتير…</div>
                 ) : !recentInvoices.length ? (
                   <div className="border-y py-10 text-center text-muted-foreground">
                     لا توجد فواتير مبيعات مسجّلة
