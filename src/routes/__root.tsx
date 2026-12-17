@@ -101,5 +101,9 @@ function Root() {
   );
 }
 
+export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
+  component: Root,
+  notFoundComponent: NotFoundComponent,
+});
+
 export default Root;
-export { Route };
