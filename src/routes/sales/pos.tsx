@@ -1,9 +1,26 @@
+import { useSaleWarehouse } from "@/hooks/use-sale-warehouse";
+import { unitFactor as warehouseUnitFactor } from "@/lib/product-units";
+import { useActiveSaleOwner } from "@/hooks/use-active-sale-owner";
+import { useUnconfirmedSales } from "@/hooks/use-unconfirmed-sales";
+import { UnconfirmedSalesNotice } from "@/components/UnconfirmedSalesNotice";
+import { SaleLineWarehouse } from "@/components/SaleLineWarehouse";
+import { NewSalesCustomerDialog } from "@/components/NewSalesCustomerDialog";
+import { usePrefixedBarcode } from "@/hooks/use-prefixed-barcode";
+import { shareInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
+import { shareInvoiceImage } from "@/lib/invoice-image";
+import { invoiceLocation } from "@/lib/invoice-location";
 import { catalogMatcher } from "@/lib/catalog-search";
 import { useHeldCarts } from "@/hooks/use-held-carts";
 import { availableProductsFirst } from "@/lib/sales-product-order";
 
 import { useSalesCustomers, type SalesCustomer as Customer } from "@/hooks/use-sales-customers";
-import { postSaleDocument, queueNewSale, saveSaleDraft } from "@/lib/sales-documents";
+import {
+  singleSalePayment,
+  postSaleDocument,
+  SalePostingOutcomeUnknownError,
+  queueNewSale,
+  saveSaleDraft,
+} from "@/lib/sales-documents";
 import { shareTextOrFile } from "@/lib/share";
 import { useState, useEffect, useRef, useCallback, useMemo, useEffectEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
@@ -53,7 +70,6 @@ import { findByCode, PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
 import { isContactPickerSupported, pickPhoneContact } from "@/lib/contacts";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
-import { unitsForProduct, unitFactor } from "@/lib/product-units";
 import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
 import { getPrivateSnapshot, savePrivateSnapshot } from "@/lib/offline/inventory-cache";
 import { Input } from "@/components/ui/input";
@@ -156,8 +172,19 @@ function escapeReceiptText(value: string): string {
   );
 }
 
-function POSPage() {
-  const { canPage, canAction, session } = useAuth();
+function calculateLineTax(price: number, quantity: number, discount: number, rate: number) {
+  return Math.round(Math.max(0, price * quantity - discount) * (rate / 100) * 100) / 100;
+}
+
+export function POSPage() {
+  const { session } = useAuth();
+  return <POSScreen key={session?.user.id ?? "anonymous"} />;
+}
+
+function POSScreen() {
+  const { canPage, canAction, canField, session } = useAuth();
+  const unconfirmed = useUnconfirmedSales(session?.user.id);
+  const isCurrentSaleOwner = useActiveSaleOwner(session?.user.id);
   const user = session?.user;
   const { setting: theme } = useUiTheme();
   const [productPage, setProductPage] = useState(1);
@@ -171,12 +198,11 @@ function POSPage() {
   const [walletOptions, setWalletOptions] = useState<{ id: string; name: string }[]>([]);
   const [splitMode, setSplitMode] = useState(false);
   const [splitPayments, setSplitPayments] = useState<SplitPayment[]>([]);
-  const [initialUnitFactors, setInitialUnitFactors] = useState<Record<string, number>>({});
   const [lastInvoice, setLastInvoice] = useState<{
-    id: string;
-    number: string;
-    total: number;
+    pdf: InvoicePdfData;
+    locations: { full: string | null; basic: string | null }[];
   } | null>(null);
+  const [sharingInvoice, setSharingInvoice] = useState(false);
   const [taxRate, setTaxRate] = useState(0);
   const [receivedAmount, setReceivedAmount] = useState(0);
   const [showPayment, setShowPayment] = useState(false);
@@ -191,6 +217,7 @@ function POSPage() {
   }>(session?.user.id, "pos");
   const [showHoldDialog, setShowHoldDialog] = useState(false);
   const [showCustomerDialog, setShowCustomerDialog] = useState(false);
+  const [showNewCustomerDialog, setShowNewCustomerDialog] = useState(false);
   const [showCalculator, setShowCalculator] = useState(false);
   const [highContrast, setHighContrast] = useState(false);
   const [density, setDensity] = useState<"compact" | "comfortable" | "spacious">("comfortable");
@@ -208,11 +235,18 @@ function POSPage() {
     qty,
     warehouses,
     exchangeRates,
-    units,
+    shelfStock,
   } = useInventory();
   const selectedWarehouse = warehouses.some((warehouse) => warehouse.id === warehouseChoice)
     ? warehouseChoice
     : (warehouses[0]?.id ?? "");
+  const { automatic: autoWarehouse, pick: pickWarehouse } = useSaleWarehouse(
+    session?.user.id,
+    canField("quantity"),
+    warehouses,
+    qty,
+    cart,
+  );
   useEffect(() => {
     const update = () => setOfflineMode(!navigator.onLine);
     update();
@@ -229,11 +263,20 @@ function POSPage() {
     const matches = products.filter(
       (p) => (selectedCategory === "all" || p.category_id === selectedCategory) && match(p),
     );
-    return availableProductsFirst(
-      matches,
-      (product) => Boolean(selectedWarehouse) && qty(product.id, selectedWarehouse) > 0,
+    return availableProductsFirst(matches, (product) =>
+      autoWarehouse
+        ? Boolean(pickWarehouse(product.id, warehouseUnitFactor(product, product.unit)))
+        : Boolean(selectedWarehouse) && qty(product.id, selectedWarehouse) > 0,
     );
-  }, [products, selectedCategory, searchQuery, qty, selectedWarehouse]);
+  }, [
+    products,
+    selectedCategory,
+    searchQuery,
+    qty,
+    selectedWarehouse,
+    autoWarehouse,
+    pickWarehouse,
+  ]);
   const pageSize = 48;
   const pageCount = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
   const page = Math.min(productPage, pageCount);
@@ -252,12 +295,7 @@ function POSPage() {
     setCart((c) =>
       c.map((item) => ({
         ...item,
-        lineTaxYER:
-          Math.round(
-            Math.max(0, item.price * item.qty - (item.lineDiscountYER || 0)) *
-              (taxRate / 100) *
-              100,
-          ) / 100,
+        lineTaxYER: calculateLineTax(item.price, item.qty, item.lineDiscountYER || 0, taxRate),
       })),
     );
   }, [taxRate]);
@@ -265,7 +303,9 @@ function POSPage() {
   const change = receivedAmount - totals.total;
   const splitTotal = splitPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
   const splitRemaining = Math.round((totals.total - splitTotal) * 100) / 100;
-  const splitBalanced = Math.abs(splitRemaining) < 0.01;
+  const splitBalanced =
+    Math.abs(splitRemaining) < 0.01 &&
+    splitPayments.every((p) => Number.isFinite(p.amount) && p.amount >= 0);
 
   async function loadWallets() {
     const { data } = await supabase
@@ -281,38 +321,60 @@ function POSPage() {
   }, []);
 
   function addToCart(product: Product, quantity = 1, priceOverride?: number) {
-    const warehouseId = selectedWarehouse;
+    const warehouseId = autoWarehouse
+      ? pickWarehouse(product.id, quantity * warehouseUnitFactor(product, product.unit))
+      : selectedWarehouse;
+    if (!warehouseId && autoWarehouse) {
+      toast.error("لا يوجد مستودع لديه رصيد يكفي الكمية المطلوبة");
+      return false;
+    }
     if (!warehouseId) {
       toast.error("اختر مستودعاً أولاً");
-      return;
+      return false;
     }
     const stock = qty(product.id, warehouseId);
-    if (stock < quantity) {
-      toast.error(`مخزون غير كافٍ لـ ${product.name} (متاح: ${stock})`);
-      return;
+    const reserved = cart
+      .filter((item) => item.product.id === product.id && item.warehouseId === warehouseId)
+      .reduce((sum, item) => sum + item.qty + item.bonusQty, 0);
+    if (!autoWarehouse && stock < reserved + quantity) {
+      toast.error(
+        `مخزون غير كافٍ لـ ${product.name}${canField("quantity") ? ` (متاح: ${stock})` : ""}`,
+      );
+      return false;
     }
     const tier: PriceKey = "price";
     const price = priceOverride ?? product.price;
-    const existingIndex = cart.findIndex((i) => i.product.id === product.id && i.price === price);
+    const existingIndex = cart.findIndex(
+      (i) =>
+        i.product.id === product.id &&
+        i.price === price &&
+        i.warehouseId === warehouseId &&
+        (!autoWarehouse || i.unitName === product.unit),
+    );
     const existing = cart[existingIndex];
     if (existing) {
       const newQty = existing.qty + quantity;
-      if (newQty > stock) {
+      if (!autoWarehouse && newQty > stock) {
         toast.error("الكمية تتجاوز المخزون");
-        return;
+        return false;
       }
       setCart((c) =>
-        c.map((item, idx) => (idx === existingIndex ? { ...item, qty: newQty } : item)),
+        c.map((item, idx) =>
+          idx === existingIndex
+            ? {
+                ...item,
+                qty: newQty,
+                lineTaxYER: calculateLineTax(
+                  item.price,
+                  newQty,
+                  item.lineDiscountYER || 0,
+                  taxRate,
+                ),
+              }
+            : item,
+        ),
       );
     } else {
-      const cap = product.pack_capacity ?? 1;
-      const factor = unitsForProduct({ pack_capacity: Number(cap) }).find(
-        (u) => u.name === product.unit
-      )?.factor ?? 1;
-      setInitialUnitFactors((prev) => ({
-        ...prev,
-        [product.id]: factor,
-      }));
       setCart((c) => [
         ...c,
         {
@@ -325,12 +387,13 @@ function POSPage() {
           unitName: product.unit,
           bonusQty: 0,
           lineDiscountYER: 0,
-          lineTaxYER: Math.round(price * quantity * (taxRate / 100) * 100) / 100,
+          lineTaxYER: calculateLineTax(price, quantity, 0, taxRate),
           note: "",
         },
       ]);
     }
     toast.success(`أضيف ${product.name} × ${quantity}`);
+    return true;
   }
 
   function updateQty(id: string, delta: number) {
@@ -346,7 +409,7 @@ function POSPage() {
         return {
           ...item,
           qty: newQty,
-          lineTaxYER: Math.round(item.price * newQty * (taxRate / 100) * 100) / 100,
+          lineTaxYER: calculateLineTax(item.price, newQty, item.lineDiscountYER || 0, taxRate),
         };
       }),
     );
@@ -416,21 +479,47 @@ function POSPage() {
     return true;
   }
 
-  async function shareLastInvoice() {
-    if (!lastInvoice) {
-      toast.error("لا توجد فاتورة للمشاركة");
-      return;
+  async function shareLastInvoice(kind: "pdf" | "image" | "text") {
+    if (!lastInvoice || sharingInvoice) return;
+    setSharingInvoice(true);
+    try {
+      if (kind === "text") {
+        const result = await shareTextOrFile({
+          title: `فاتورة ${lastInvoice.pdf.number}`,
+          text: `فاتورة مبيعات #${lastInvoice.pdf.number}\nالإجمالي: ${lastInvoice.pdf.total.toFixed(2)}`,
+        });
+        if (result === "shared") toast.success("تمت مشاركة الفاتورة");
+        else if (result === "copied") toast.success("تم نسخ الفاتورة");
+        else toast.info("تم تجهيز الفاتورة للمشاركة");
+        return;
+      }
+      const showLocation = canField("shelf");
+      const invoice: InvoicePdfData = {
+        ...lastInvoice.pdf,
+        showLocation,
+        items: lastInvoice.pdf.items.map((item, index) => {
+          return {
+            ...item,
+            location: showLocation
+              ? (lastInvoice.locations[index]?.[canField("quantity") ? "full" : "basic"] ?? null)
+              : null,
+          };
+        }),
+      };
+      const result = await (kind === "pdf" ? shareInvoicePdf(invoice) : shareInvoiceImage(invoice));
+      if (result === "downloaded") toast.info("تم تنزيل الفاتورة؛ يمكنك إرفاقها في واتساب");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "تعذر تجهيز الفاتورة");
+    } finally {
+      setSharingInvoice(false);
     }
-    const result = await shareTextOrFile({
-      title: `فاتورة ${lastInvoice.number}`,
-      text: `فاتورة مبيعات #${lastInvoice.number}\nالإجمالي: ${lastInvoice.total.toFixed(2)}`,
-    });
-    if (result === "shared") toast.success("تمت مشاركة الفاتورة");
-    else if (result === "copied") toast.success("تم نسخ الفاتورة");
-    else toast.info("تم تجهيز الفاتورة للمشاركة");
   }
 
   async function postSale(printAfterPosting = true) {
+    if (unconfirmed.invoiceIds.length) {
+      toast.error("تحقق من الفواتير التي لم تُؤكد قبل ترحيل بيع جديد");
+      return;
+    }
     if (postingRef.current) return;
     if (!canAction("sales.post")) {
       toast.error("غير مصرح بالترحيل");
@@ -471,8 +560,13 @@ function POSPage() {
         warehouseId: selectedWarehouse,
         paymentMethod: splitMode ? "mixed" : paymentMethod,
         onCredit: splitMode ? false : paymentMethod === "credit",
+        affectsDrawer: splitMode
+          ? splitPayments.some((p) => p.method === "cash" && p.amount > 0)
+          : paymentMethod === "cash",
+        walletId: walletOptions.find((w) => w.name === paymentMethod)?.id,
         notes: splitMode ? `POS - mixed split payment` : `POS - ${paymentMethod}`,
-        headerTaxYer: totals.tax,
+        // The tax is already included in each line; do not charge it again on the header.
+        headerTaxYer: 0,
         lines: cart.map((item) => ({
           productId: item.product.id,
           quantity: item.qty,
@@ -488,10 +582,13 @@ function POSPage() {
       };
       if (!navigator.onLine) {
         const rate = Number(exchangeRates.find((row) => row.currency_code === "YER")?.rate_to_yer);
-        await queueNewSale(draft, rate);
+        await queueNewSale(draft, rate, session?.user.id);
+        if (!isCurrentSaleOwner()) return;
+        setLastInvoice(null);
         toast.info("حُفظ البيع على هذا الجهاز؛ سيُرحّل عند عودة الاتصال");
       } else {
         const invoice = await saveSaleDraft(draft);
+        if (!isCurrentSaleOwner()) return;
         const invoiceNumber = invoice.number;
         const posted = await postSaleDocument(
           invoice.id,
@@ -503,13 +600,57 @@ function POSPage() {
                   amount: Number(p.amount) || 0,
                   wallet_id: walletOptions.find((w) => w.name === p.method)?.id ?? "",
                 }))
-            : undefined,
+            : singleSalePayment(draft, invoice.paidAmount),
+          session?.user.id,
         );
+        if (!isCurrentSaleOwner()) return;
         if (posted === "queued") {
-          toast.info("لا يوجد اتصال؛ سيُرحَّل البيع عند عودة الاتصال");
+          setLastInvoice(null);
+          toast.info("لم يتأكد ترحيل الفاتورة؛ حُفظ طلب المزامنة");
         } else {
           toast.success(`تم البيع - فاتورة #${invoiceNumber}`);
-          setLastInvoice({ id: invoice.id, number: String(invoiceNumber), total: totals.total });
+          setLastInvoice({
+            locations: cart.map((item) => ({
+              full: invoiceLocation(
+                item.product,
+                item.warehouseId,
+                warehouses,
+                shelfStock,
+                canField("shelf"),
+                canField("quantity"),
+              ),
+              basic: invoiceLocation(
+                item.product,
+                item.warehouseId,
+                warehouses,
+                [],
+                canField("shelf"),
+                false,
+              ),
+            })),
+            pdf: {
+              number: String(invoiceNumber),
+              date: new Date().toLocaleString("en-GB"),
+              customer: selectedCustomer?.name || "نقدي",
+              businessName: settings?.business_name || settings?.shop_name || "فاتورة مبيعات",
+              address: settings?.address ?? null,
+              phone: settings?.contact_numbers || settings?.phone || null,
+              logoUrl: settings?.logo_url ?? null,
+              items: cart.map((item) => ({
+                name: item.product.name,
+                unit: item.unitName,
+                bonusQty: item.bonusQty,
+                note: item.note,
+                quantity: item.qty,
+                unitPrice: item.price,
+                total: item.price * item.qty - item.lineDiscountYER,
+              })),
+              subtotal: totals.subtotal,
+              discount: totals.discount,
+              tax: totals.tax,
+              total: totals.total,
+            },
+          });
           if (printAfterPosting) printReceipt(invoice.id, invoiceNumber);
         }
       }
@@ -521,6 +662,8 @@ function POSPage() {
       setSplitMode(false);
       setSplitPayments([]);
     } catch (e: unknown) {
+      if (e instanceof SalePostingOutcomeUnknownError) unconfirmed.mark(e.invoiceId);
+      if (!isCurrentSaleOwner()) return;
       toast.error((e instanceof Error ? e.message : String(e)) || "فشل الترحيل");
     } finally {
       postingRef.current = false;
@@ -546,7 +689,7 @@ function POSPage() {
         <div class="center">فاتورة مبيعات #${escapeReceiptText(number)}</div>
         <div class="center">${new Date().toLocaleString("ar-SA")}</div>
         <hr>
-        ${cart.map((i) => `<div class="line">${escapeReceiptText(i.product.name)} x${i.qty}<span>${(i.price * i.qty).toFixed(2)}</span></div>`).join("")}
+        ${cart.map((i) => `<div class="line">${escapeReceiptText(i.product.name)} x${i.qty}<span>${(i.price * i.qty).toFixed(2)}</span></div>${canField("shelf") ? `<div>المستودع / الرف: ${escapeReceiptText(invoiceLocation(i.product, i.warehouseId, warehouses, shelfStock, true, canField("quantity")) ?? "—")}</div>` : ""}`).join("")}
         <hr>
         <div class="line">المجموع<span>${totals.subtotal.toFixed(2)}</span></div>
         <div class="line">الخصم<span>-${totals.discount.toFixed(2)}</span></div>
@@ -576,10 +719,20 @@ function POSPage() {
 
   function handleBarcodeScan(code: string) {
     const product = findByCode(products, code);
-    if (product) addToCart(product);
-    else toast.error("صنف غير موجود");
+    let focusAmount = false;
+    if (product) {
+      focusAmount = addToCart(product) && paymentMethod !== "credit";
+      if (focusAmount) requestAnimationFrame(() => receivedInputRef.current?.focus());
+    } else toast.error("صنف غير موجود");
     if (barcodeInputRef.current) barcodeInputRef.current.value = "";
+    return focusAmount;
   }
+
+  usePrefixedBarcode(
+    !showCustomerDialog && !showNewCustomerDialog && !showCalculator && !showHoldDialog,
+    [barcodeInputRef, receivedInputRef],
+    handleBarcodeScan,
+  );
 
   function handleKeyDown(e: KeyboardEvent) {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
@@ -657,6 +810,7 @@ function POSPage() {
 
   return (
     <AppShell>
+      <UnconfirmedSalesNotice {...unconfirmed} />
       <div
         className={cn(
           "h-full flex flex-col",
@@ -719,15 +873,17 @@ function POSPage() {
           <aside className="min-w-0 border-b lg:border-b-0 lg:border-l flex flex-col">
             <div className="flex flex-wrap items-center gap-2 border-b p-3">
               <Label htmlFor="pos-warehouse" className="text-sm">
-                المستودع
+                {autoWarehouse ? "مستودع رأس الفاتورة" : "المستودع"}
               </Label>
+              {autoWarehouse && (
+                <span className="text-xs text-muted-foreground">اختيار تلقائي للبنود الجديدة</span>
+              )}
               <Select
                 value={selectedWarehouse}
                 onValueChange={(id) => {
                   setWarehouseChoice(id);
                   setProductPage(1);
                 }}
-                disabled={cart.length > 0}
               >
                 <SelectTrigger id="pos-warehouse" className="w-52 max-w-full">
                   <SelectValue placeholder="اختر المستودع" />
@@ -740,9 +896,9 @@ function POSPage() {
                   ))}
                 </SelectContent>
               </Select>
-              {cart.length > 0 && (
-                <span className="text-xs text-muted-foreground">أفرغ السلة لتغيير المستودع</span>
-              )}
+              <span className="text-xs text-muted-foreground">
+                يُستخدم للأصناف التي تضيفها لاحقًا
+              </span>
             </div>
 
             <div className="p-3 border-b">
@@ -789,8 +945,14 @@ function POSPage() {
                     className="pl-8"
                   />
                 </div>
-                <BarcodeScanner onDetected={handleBarcodeScan} />
+                <BarcodeScanner
+                  onDetected={handleBarcodeScan}
+                  focusAfterScan={() => receivedInputRef.current?.focus()}
+                />
               </div>
+              <p className="text-xs text-muted-foreground">
+                للمسح أثناء إدخال المبلغ اضبط الماسح لإرسال F8 قبل الرمز و Enter بعده.
+              </p>
             </div>
 
             {/* Product Grid */}
@@ -802,45 +964,48 @@ function POSPage() {
                 </div>
               ) : (
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4" role="list">
-                  {visibleProducts.map((product) => (
-                    <Button
-                      key={product.id}
-                      variant="outline"
-                      className={cn(
-                        buttonSize[density],
-                        "h-auto flex flex-col items-center gap-1 py-3 text-start",
-                        (!selectedWarehouse || qty(product.id, selectedWarehouse) <= 0) &&
-                          "opacity-50",
-                      )}
-                      onClick={() => addToCart(product)}
-                      onContextMenu={(e) => {
-                        e.preventDefault(); /* could open detail */
-                      }}
-                      disabled={!selectedWarehouse || qty(product.id, selectedWarehouse) <= 0}
-                    >
-                      <div className="font-medium whitespace-normal [overflow-wrap:anywhere] w-full leading-snug">
-                        <bdi>{product.name}</bdi>
-                      </div>
-                      <div className="text-xs text-muted-foreground">{product.code}</div>
-                      <div className="text-xs font-bold text-primary">
-                        {Number(product.price).toFixed(2)} ر.ي
-                      </div>
-                      <div
+                  {visibleProducts.map((product) => {
+                    const available = autoWarehouse
+                      ? Boolean(
+                          pickWarehouse(product.id, warehouseUnitFactor(product, product.unit)),
+                        )
+                      : Boolean(selectedWarehouse) && qty(product.id, selectedWarehouse) > 0;
+                    return (
+                      <Button
+                        key={product.id}
+                        variant="outline"
                         className={cn(
-                          "text-xs",
-                          qty(product.id, selectedWarehouse) > 0
-                            ? "text-success"
-                            : "text-destructive",
+                          buttonSize[density],
+                          "h-auto flex flex-col items-center gap-1 py-3 text-start",
+                          !available && "opacity-50",
                         )}
+                        onClick={() => addToCart(product)}
+                        onContextMenu={(e) => {
+                          e.preventDefault(); /* could open detail */
+                        }}
+                        disabled={!available}
                       >
-                        {!selectedWarehouse
-                          ? "اختر المستودع"
-                          : qty(product.id, selectedWarehouse) > 0
-                            ? `المتوفر: ${qty(product.id, selectedWarehouse)}`
-                            : "نافد"}
-                      </div>
-                    </Button>
-                  ))}
+                        <div className="font-medium whitespace-normal [overflow-wrap:anywhere] w-full leading-snug">
+                          <bdi>{product.name}</bdi>
+                        </div>
+                        <div className="text-xs text-muted-foreground">{product.code}</div>
+                        <div className="text-xs font-bold text-primary">
+                          {Number(product.price).toFixed(2)} ر.ي
+                        </div>
+                        <div
+                          className={cn("text-xs", available ? "text-success" : "text-destructive")}
+                        >
+                          {!selectedWarehouse
+                            ? "اختر المستودع"
+                            : available
+                              ? canField("quantity") && !autoWarehouse
+                                ? `المتوفر: ${qty(product.id, selectedWarehouse)}`
+                                : "متوفر"
+                              : "نافد"}
+                        </div>
+                      </Button>
+                    );
+                  })}
                 </div>
               )}
               {pageCount > 1 && (
@@ -934,6 +1099,21 @@ function POSPage() {
                       </Button>
                       <div className="flex-1 min-w-0">
                         <div className="font-medium truncate">{item.product.name}</div>
+                        <SaleLineWarehouse
+                          productName={item.product.name}
+                          productId={item.product.id}
+                          warehouseId={item.warehouseId}
+                          warehouses={warehouses}
+                          qty={qty}
+                          canSeeQuantity={canField("quantity")}
+                          onChange={(warehouseId) =>
+                            setCart((items) =>
+                              items.map((line) =>
+                                line.id === item.id ? { ...line, warehouseId } : line,
+                              ),
+                            )
+                          }
+                        />
                         <div className="flex items-baseline gap-1 text-xs text-muted-foreground">
                           {canAction("sales.override_price") ? (
                             <Input
@@ -946,10 +1126,12 @@ function POSPage() {
                                   c.map((i) => {
                                     if (i.id !== item.id) return i;
                                     const updated = { ...i, price: n };
-                                    updated.lineTaxYER =
-                                      Math.round(
-                                        updated.price * updated.qty * (taxRate / 100) * 100,
-                                      ) / 100;
+                                    updated.lineTaxYER = calculateLineTax(
+                                      updated.price,
+                                      updated.qty,
+                                      updated.lineDiscountYER || 0,
+                                      taxRate,
+                                    );
                                     return updated;
                                   }),
                                 );
@@ -961,46 +1143,6 @@ function POSPage() {
                             <span>{item.price.toFixed(2)}</span>
                           )}
                           <span className="text-xs text-muted-foreground">ر.ي × {item.qty}</span>
-                        </div>
-                        <div className="mt-2">
-                          <Select
-                            value={item.unitName}
-                            onValueChange={(v) => {
-                              const oldFactor = initialUnitFactors[item.product.id] ?? unitFactor(
-                                { pack_capacity: item.product.pack_capacity },
-                                item.unitName
-                              );
-                              const newFactor = unitFactor(
-                                { pack_capacity: item.product.pack_capacity },
-                                v
-                              );
-                              const priceAdjustment = oldFactor / newFactor;
-                              const newPrice = Math.round((item.price * priceAdjustment) * 100) / 100;
-                              setCart((c) =>
-                                c.map((i) => {
-                                  if (i.id !== item.id) return i;
-                                  const updated = { ...i, unitName: v, price: newPrice };
-                                  updated.lineTaxYER =
-                                    Math.round(
-                                      updated.price * updated.qty * (taxRate / 100) * 100,
-                                    ) / 100;
-                                  return updated;
-                                }),
-                              );
-                            }}
-                          >
-                            <SelectTrigger className="w-full h-8 text-xs">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value={item.product.unit}>{item.product.unit}</SelectItem>
-                              {units.map((u) => (
-                                <SelectItem key={u.name} value={u.name}>
-                                  {u.name}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
                         </div>
                       </div>
                       <div className="text-right">
@@ -1138,10 +1280,26 @@ function POSPage() {
                   <Button
                     variant="outline"
                     className="w-full"
-                    onClick={shareLastInvoice}
-                    disabled={!lastInvoice}
+                    onClick={() => shareLastInvoice("pdf")}
+                    disabled={!lastInvoice || sharingInvoice}
                   >
-                    مشاركة الفاتورة
+                    مشاركة الفاتورة PDF
+                  </Button>
+                  <Button
+                    variant="outline"
+                    className="w-full"
+                    onClick={() => shareLastInvoice("image")}
+                    disabled={!lastInvoice || sharingInvoice}
+                  >
+                    مشاركة الفاتورة صورة
+                  </Button>
+                  <Button
+                    variant="outline"
+                    className="w-full"
+                    onClick={() => shareLastInvoice("text")}
+                    disabled={!lastInvoice || sharingInvoice}
+                  >
+                    مشاركة الفاتورة نصًا
                   </Button>
                 </div>
 
@@ -1186,6 +1344,7 @@ function POSPage() {
                         )}
                         onClick={() => {
                           setPaymentMethod(m.id);
+                          if (m.id === "credit") setSplitMode(false);
                           if (m.id !== "credit") setShowPayment(true);
                         }}
                       >
@@ -1370,9 +1529,27 @@ function POSPage() {
               setSelectedCustomer(c);
               setShowCustomerDialog(false);
             }}
+            onCreate={
+              canAction("customers.manage")
+                ? () => {
+                    setShowCustomerDialog(false);
+                    setShowNewCustomerDialog(true);
+                  }
+                : undefined
+            }
           />
         </DialogContent>
       </Dialog>
+
+      <NewSalesCustomerDialog
+        key={session?.user.id}
+        open={showNewCustomerDialog}
+        onOpenChange={setShowNewCustomerDialog}
+        onCreated={(customer) => {
+          customerLookup.upsertCustomer(customer);
+          setSelectedCustomer(customer);
+        }}
+      />
 
       {/* Calculator Dialog */}
       <Dialog open={showCalculator} onOpenChange={setShowCalculator}>
@@ -1395,9 +1572,11 @@ function POSPage() {
 
 function CustomerSelector({
   onSelect,
+  onCreate,
   lookup,
 }: {
   onSelect: (c: Customer) => void;
+  onCreate?: (() => void) | undefined;
   lookup: ReturnType<typeof useSalesCustomers>;
 }) {
   const { customers, loading, offline, missingOffline } = lookup;
@@ -1446,18 +1625,12 @@ function CustomerSelector({
                 : "الأرصدة من آخر تحديث على هذا الجهاز."}
             </p>
           )}
-          {filtered.length === 0 && !loading && !offline && (
-            <Button
-              variant="outline"
-              className="w-full"
-              onClick={() => {
-                /* create new */
-              }}
-            >
-              <UserPlus className="h-4 w-4 mr-2" /> عميل جديد
-            </Button>
-          )}
         </div>
+      )}
+      {onCreate && (
+        <Button variant="outline" className="w-full" onClick={onCreate}>
+          <UserPlus className="h-4 w-4 mr-2" /> عميل جديد
+        </Button>
       )}
     </div>
   );

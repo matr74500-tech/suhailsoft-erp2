@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { useAuth } from "@/lib/use-auth";
@@ -65,10 +65,27 @@ export function useSalesCustomers() {
   }, [userId]);
 
   const current = lookup?.userId === userId ? lookup : undefined;
+  const upsertCustomer = useCallback(
+    (customer: SalesCustomer) => {
+      if (!userId) return;
+      setLookup((previous) => ({
+        userId,
+        customers: [
+          ...(previous?.userId === userId ? (previous.customers ?? []) : []).filter(
+            (item) => item.id !== customer.id,
+          ),
+          customer,
+        ],
+        offline: false,
+      }));
+    },
+    [userId],
+  );
   return {
     customers: current?.customers ?? EMPTY,
     loading: Boolean(userId && !current),
     offline: current?.offline ?? false,
     missingOffline: Boolean(current?.offline && !current.customers),
+    upsertCustomer,
   };
 }

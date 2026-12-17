@@ -26,6 +26,7 @@ export type ReorderAnalysisResult =
       suggestions: ReorderSuggestion[];
       itemsAnalyzed: number;
       salesLines: number;
+      salesAvailable: boolean;
     };
 
 export const MAX_REORDER_ROWS = 300;

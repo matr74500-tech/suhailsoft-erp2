@@ -1,5 +1,5 @@
 import type { Tables } from "@/integrations/supabase/types";
-import { supabase } from "@/integrations/supabase/client";
+import { loadVisibleProducts } from "./visible-products";
 
 export type Product = Tables<"products">;
 
@@ -73,7 +73,7 @@ export function findByCode(products: Product[], code: string): Product | undefin
   return products.find((p) => p.barcode === c || p.custom_barcode === c || p.code === c);
 }
 
-/** Server-side product search via Supabase - returns products matching the search code. */
+/** Finds matching codes in the permission-filtered product catalog. */
 export async function searchProductsByCode(
   code: string,
   pageSize = 100,
@@ -81,19 +81,7 @@ export async function searchProductsByCode(
   const c = code.trim().toUpperCase();
   if (!c) return { products: [], total: 0 };
 
-  // Read products through the permission-aware visible_products lookup
-  // (per project guidelines: never use from("products").select directly)
-  const { data: allProducts, error } = (await supabase.rpc("visible_products")) as {
-    data: Product[] | null;
-    error: Error | null;
-  };
-
-  if (error) {
-    console.error("Server product search error:", error.message);
-    return { products: [], total: 0 };
-  }
-
-  const products = (allProducts ?? []) as Product[];
+  const { data: products } = await loadVisibleProducts();
 
   // Client-side filter for the search code across barcode, custom_barcode, and code fields
   const filtered = products.filter(

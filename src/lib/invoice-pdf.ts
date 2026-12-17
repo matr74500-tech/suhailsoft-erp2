@@ -8,12 +8,32 @@ export type InvoicePdfData = {
   address?: string | null;
   phone?: string | null;
   logoUrl?: string | null;
-  items: { name: string; quantity: number; unitPrice: number; total: number }[];
+  items: {
+    name: string;
+    quantity: number;
+    unitPrice: number;
+    total: number;
+    location?: string | null;
+    unit?: string | null;
+    bonusQty?: number;
+    note?: string | null;
+  }[];
+  showLocation?: boolean;
   subtotal: number;
   discount: number;
   tax: number;
   total: number;
 };
+
+export function invoiceItemDescription(item: InvoicePdfData["items"][number]): string {
+  return [
+    `${item.name}${item.unit ? ` (${item.unit})` : ""}`,
+    item.bonusQty ? `مجاني: ${item.bonusQty}` : "",
+    item.note?.trim() || "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
 
 async function fontBase64(): Promise<string> {
   const response = await fetch(fontUrl);
@@ -140,6 +160,7 @@ export async function createInvoicePdf(invoice: InvoicePdfData): Promise<Blob> {
   y += 7;
   doc.setFontSize(10);
   textRight("الصنف", right, y);
+  if (invoice.showLocation) fitRight("المستودع / الرف", 144, y, 45);
   textRight("الكمية", 87, y);
   textRight("السعر", 58, y);
   textRight("الإجمالي", 32, y);
@@ -147,10 +168,17 @@ export async function createInvoicePdf(invoice: InvoicePdfData): Promise<Blob> {
   doc.line(15, y, right, y);
   y += 6;
   for (const item of invoice.items) {
-    const lines = doc.splitTextToSize(item.name, 102) as string[];
-    for (let i = 0; i < lines.length; i++) {
+    const lines = doc.splitTextToSize(
+      invoiceItemDescription(item),
+      invoice.showLocation ? 45 : 102,
+    ) as string[];
+    const locations = invoice.showLocation
+      ? (doc.splitTextToSize(item.location || "—", 45) as string[])
+      : [];
+    for (let i = 0; i < Math.max(lines.length, locations.length); i++) {
       ensure(7);
-      textRight(lines[i]!, right, y);
+      if (lines[i]) textRight(lines[i]!, right, y);
+      if (locations[i]) textRight(locations[i]!, 144, y);
       if (i === 0) {
         fitRight(String(item.quantity), 87, y, 24);
         fitRight(money(item.unitPrice), 58, y, 24);
@@ -182,7 +210,15 @@ export async function shareInvoicePdf(
 ): Promise<"shared" | "downloaded" | "cancelled"> {
   const blob = await createInvoicePdf(invoice);
   const filename = `invoice-${invoice.number.replace(/[^a-zA-Z0-9_-]/g, "_") || "sale"}.pdf`;
-  const file = new File([blob], filename, { type: "application/pdf" });
+  return shareInvoiceFile(blob, filename, invoice.number);
+}
+
+export async function shareInvoiceFile(
+  blob: Blob,
+  filename: string,
+  number: string,
+): Promise<"shared" | "downloaded" | "cancelled"> {
+  const file = new File([blob], filename, { type: blob.type });
   let canShare = false;
   try {
     canShare = Boolean(navigator.canShare?.({ files: [file] }) && navigator.share);
@@ -191,7 +227,7 @@ export async function shareInvoicePdf(
   }
   if (canShare) {
     try {
-      await navigator.share({ title: `فاتورة ${invoice.number}`, files: [file] });
+      await navigator.share({ title: `فاتورة ${number}`, files: [file] });
       return "shared";
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return "cancelled";

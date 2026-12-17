@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 
@@ -12,6 +12,8 @@ const fixtures = vi.hoisted(() => ({
       custom_barcode: "99001",
       price: 100,
       unit: "حبة",
+      shelf: "الافتراضي",
+      warehouse_id: "w1",
     },
     {
       id: "milk2",
@@ -42,14 +44,45 @@ const fixtures = vi.hoisted(() => ({
     },
   ],
   errors: vi.fn(),
+  warehouses: [{ id: "w1", name: "الرئيسي" }],
+  shelves: [] as { product_id: string; warehouse_id: string; shelf: string; quantity: number }[],
+  canShelf: true,
+  canQuantity: true,
+  userId: "test",
   save: vi.fn(),
   queue: vi.fn(),
   post: vi.fn(),
   sharePdf: vi.fn(),
+  shareImage: vi.fn(),
 }));
 
 vi.mock("@/components/AppShell", () => ({
   AppShell: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+vi.mock("@/components/SaleLineWarehouse", () => ({
+  SaleLineWarehouse: ({
+    productName,
+    warehouseId,
+    warehouses,
+    onChange,
+  }: {
+    productName: string;
+    warehouseId: string;
+    warehouses: { id: string; name: string }[];
+    onChange: (id: string) => void;
+  }) => (
+    <select
+      aria-label={`مستودع ${productName}`}
+      value={warehouseId}
+      onChange={(event) => onChange(event.target.value)}
+    >
+      {warehouses.map((warehouse) => (
+        <option key={warehouse.id} value={warehouse.id}>
+          {warehouse.name}
+        </option>
+      ))}
+    </select>
+  ),
 }));
 vi.mock("@/components/SalesWorkspace", () => ({
   SalesDocumentHeader: ({ actions }: { actions: ReactNode }) => <>{actions}</>,
@@ -62,16 +95,19 @@ vi.mock("@/components/SalesWorkspace", () => ({
 vi.mock("@/hooks/use-inventory", () => ({
   useInventory: () => ({
     products: fixtures.products,
-    warehouses: [{ id: "w1", name: "الرئيسي" }],
+    warehouses: fixtures.warehouses,
+    shelfStock: fixtures.shelves,
     exchangeRates: [{ currency_code: "YER", rate_to_yer: 1 }],
-    qty: (id: string) => (id === "empty" ? 0 : 10),
+    qty: (id: string, warehouse?: string) =>
+      id === "empty" ? 0 : warehouse === "priority" ? 1 : 10,
   }),
 }));
 vi.mock("@/lib/use-auth", () => ({
   useAuth: () => ({
-    session: { user: { id: "test" } },
+    session: { user: { id: fixtures.userId } },
     canAction: () => true,
-    canField: () => true,
+    canField: (field: string) =>
+      field === "shelf" ? fixtures.canShelf : field === "quantity" ? fixtures.canQuantity : true,
     canPage: () => true,
   }),
 }));
@@ -83,6 +119,7 @@ vi.mock("@/lib/sales-documents", async (importOriginal) => ({
   postSaleDocument: fixtures.post,
 }));
 vi.mock("@/lib/invoice-pdf", () => ({ shareInvoicePdf: fixtures.sharePdf }));
+vi.mock("@/lib/invoice-image", () => ({ shareInvoiceImage: fixtures.shareImage }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     from: (table: string) => {
@@ -94,7 +131,7 @@ vi.mock("@/integrations/supabase/client", () => ({
 }));
 
 import { QuickSalePage } from "@/routes/sales/quick";
-import { saleTotalYer } from "@/lib/sales-documents";
+import { saleTotalYer, SalePostingOutcomeUnknownError } from "@/lib/sales-documents";
 
 async function openPage() {
   render(<QuickSalePage />);
@@ -104,10 +141,16 @@ async function openPage() {
 
 describe("quick sale product search", () => {
   beforeEach(() => {
+    fixtures.userId = "test";
+    fixtures.canShelf = true;
+    fixtures.canQuantity = true;
+    fixtures.shelves = [];
+    fixtures.warehouses.splice(0, fixtures.warehouses.length, { id: "w1", name: "الرئيسي" });
     fixtures.errors.mockClear();
     fixtures.save.mockReset().mockResolvedValue({ id: "invoice-1", number: "42" });
     fixtures.post.mockReset().mockResolvedValue("posted");
     fixtures.sharePdf.mockReset().mockResolvedValue("downloaded");
+    fixtures.shareImage.mockReset().mockResolvedValue("downloaded");
   });
 
   it("matches Arabic spelling and adds the only match with Enter", async () => {
@@ -130,6 +173,24 @@ describe("quick sale product search", () => {
     fireEvent.keyDown(search, { key: "Enter" });
     expect(within(screen.getByLabelText("أصناف البيع")).getByText("علبة حليب")).toBeInTheDocument();
     expect(search.value).toBe("");
+  });
+
+  it("focuses the received amount after scans and accepts a prefixed second scan without changing the amount", async () => {
+    await openPage();
+    const barcode = screen.getByLabelText("الباركود") as HTMLInputElement;
+    fireEvent.change(barcode, { target: { value: "111" } });
+    fireEvent.keyDown(barcode, { key: "Enter" });
+    const received = screen.getByLabelText("المبلغ المستلم / ر.ي") as HTMLInputElement;
+    await waitFor(() => expect(received).toHaveFocus());
+    fireEvent.change(received, { target: { value: "500" } });
+    fireEvent.keyDown(received, { key: "F8" });
+    for (const key of "333") fireEvent.keyDown(received, { key });
+    fireEvent.keyDown(received, { key: "Enter" });
+    expect(within(screen.getByLabelText("أصناف البيع")).getByText("أرز")).toBeInTheDocument();
+    expect(received.value).toBe("500");
+    await waitFor(() => expect(received).toHaveFocus());
+    fireEvent.keyDown(received, { key: "Enter" });
+    expect(received.value).toBe("500");
   });
 
   it("does not add an ambiguous result or clear the query", async () => {
@@ -192,12 +253,383 @@ describe("quick sale product search", () => {
   });
 });
 
+import { SaleWarehouseSettings } from "@/components/SaleWarehouseSettings";
+
 describe("quick sale checkout", () => {
   beforeEach(() => {
+    fixtures.userId = "test";
+    fixtures.canShelf = true;
+    fixtures.canQuantity = true;
+    fixtures.shelves = [];
+    fixtures.warehouses.splice(0, fixtures.warehouses.length, { id: "w1", name: "الرئيسي" });
     fixtures.errors.mockClear();
     fixtures.save.mockReset().mockResolvedValue({ id: "invoice-1", number: "42" });
     fixtures.post.mockReset().mockResolvedValue("posted");
     fixtures.sharePdf.mockReset().mockResolvedValue("downloaded");
+    fixtures.shareImage.mockReset().mockResolvedValue("downloaded");
+  });
+
+  it("uses the saved priority, switches when its balance is reserved, and preserves a manual line override", async () => {
+    const key = "sale-warehouse-preference:v1:test";
+    fixtures.warehouses.push({ id: "priority", name: "الأولوية" }, { id: "manual", name: "يدوي" });
+    try {
+      render(
+        <>
+          <SaleWarehouseSettings owner="test" warehouses={fixtures.warehouses} />
+          <QuickSalePage />
+        </>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "رفع أولوية الأولوية" }));
+      fireEvent.click(
+        screen.getByRole("checkbox", { name: "اختيار المستودع تلقائيًا حسب الرصيد" }),
+      );
+      const product = within(screen.getByLabelText("نتائج بحث الأصناف")).getByRole("button", {
+        name: /علبة حليب/,
+      });
+      fireEvent.click(product);
+      fireEvent.click(product);
+      const selectors = screen.getAllByLabelText("مستودع علبة حليب");
+      expect(selectors.map((select) => (select as HTMLSelectElement).value)).toEqual([
+        "priority",
+        "w1",
+      ]);
+      fireEvent.change(selectors[1]!, { target: { value: "manual" } });
+      fireEvent.click(screen.getByRole("button", { name: "المبلغ كاملًا" }));
+      fireEvent.click(screen.getByRole("button", { name: "ترحيل الفاتورة بدون طباعة" }));
+      await waitFor(() =>
+        expect(fixtures.save).toHaveBeenCalledWith(
+          expect.objectContaining({
+            lines: [
+              expect.objectContaining({ productId: "milk", warehouseId: "priority", quantity: 1 }),
+              expect.objectContaining({ productId: "milk", warehouseId: "manual", quantity: 1 }),
+            ],
+          }),
+        ),
+      );
+    } finally {
+      cleanup();
+      localStorage.removeItem(key);
+    }
+  });
+
+  it("keeps manual selection when the account cannot read quantities", () => {
+    const key = "sale-warehouse-preference:v1:test";
+    fixtures.canQuantity = false;
+    fixtures.warehouses.push({ id: "priority", name: "الأولوية" });
+    localStorage.setItem(key, JSON.stringify({ automatic: true, priority: ["priority"] }));
+    try {
+      render(<QuickSalePage />);
+      fireEvent.click(
+        within(screen.getByLabelText("نتائج بحث الأصناف")).getByRole("button", {
+          name: /علبة حليب/,
+        }),
+      );
+      expect(screen.getByLabelText("مستودع علبة حليب")).toHaveValue("w1");
+    } finally {
+      cleanup();
+      localStorage.removeItem(key);
+    }
+  });
+
+  it("does not post a saved draft after the active account changes", async () => {
+    let finish!: (value: { id: string; number: string }) => void;
+    fixtures.save.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const page = render(<QuickSalePage />);
+    await screen.findByText("الرئيسي");
+    fireEvent.click(
+      within(screen.getByLabelText("نتائج بحث الأصناف")).getByRole("button", { name: /علبة حليب/ }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "المبلغ كاملًا" }));
+    fireEvent.click(screen.getByRole("button", { name: "ترحيل الفاتورة بدون طباعة" }));
+    await waitFor(() => expect(fixtures.save).toHaveBeenCalledTimes(1));
+    fixtures.userId = "other-user";
+    page.rerender(<QuickSalePage />);
+    expect(
+      within(screen.getByLabelText("أصناف البيع")).getByText("لا توجد أصناف في الفاتورة"),
+    ).toBeInTheDocument();
+    await act(async () => finish({ id: "invoice-1", number: "42" }));
+    expect(fixtures.post).not.toHaveBeenCalled();
+  });
+
+  it("records an uncertain outcome for the original account after switching users", async () => {
+    let fail!: (error: Error) => void;
+    fixtures.post.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    );
+    const key = "sales-unconfirmed:v1:test";
+    localStorage.removeItem(key);
+    try {
+      const page = render(<QuickSalePage />);
+      await screen.findByText("الرئيسي");
+      fireEvent.click(
+        within(screen.getByLabelText("نتائج بحث الأصناف")).getByRole("button", {
+          name: /علبة حليب/,
+        }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "المبلغ كاملًا" }));
+      fireEvent.click(screen.getByRole("button", { name: "ترحيل الفاتورة بدون طباعة" }));
+      await waitFor(() => expect(fixtures.post).toHaveBeenCalledTimes(1));
+      fixtures.userId = "other-user";
+      page.rerender(<QuickSalePage />);
+      fail(new SalePostingOutcomeUnknownError("invoice-1", new Error("queue failed")));
+      await waitFor(() => expect(localStorage.getItem(key)).toContain("invoice-1"));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      fixtures.userId = "test";
+      page.rerender(<QuickSalePage />);
+      expect(await screen.findByRole("alert")).toHaveTextContent("invoice-1");
+    } finally {
+      cleanup();
+      localStorage.removeItem(key);
+      fixtures.userId = "test";
+    }
+  });
+
+  it("keeps an uncertain outcome after leaving the sales screen", async () => {
+    let fail!: (error: Error) => void;
+    fixtures.post.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    );
+    const key = "sales-unconfirmed:v1:test";
+    localStorage.removeItem(key);
+    try {
+      const page = render(<QuickSalePage />);
+      await screen.findByText("الرئيسي");
+      fireEvent.click(
+        within(screen.getByLabelText("نتائج بحث الأصناف")).getByRole("button", {
+          name: /علبة حليب/,
+        }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "المبلغ كاملًا" }));
+      fireEvent.click(screen.getByRole("button", { name: "ترحيل الفاتورة بدون طباعة" }));
+      await waitFor(() => expect(fixtures.post).toHaveBeenCalledTimes(1));
+      page.unmount();
+      fail(new SalePostingOutcomeUnknownError("invoice-1", new Error("queue failed")));
+      await waitFor(() => expect(localStorage.getItem(key)).toContain("invoice-1"));
+      render(<QuickSalePage />);
+      expect(await screen.findByRole("alert")).toHaveTextContent("invoice-1");
+    } finally {
+      cleanup();
+      localStorage.removeItem(key);
+    }
+  });
+
+  it("retains an uncertain invoice warning and blocks another sale until acknowledged", async () => {
+    const key = "sales-unconfirmed:v1:test";
+    localStorage.removeItem(key);
+    fixtures.post.mockRejectedValueOnce(
+      new SalePostingOutcomeUnknownError("invoice-1", new Error("queue failed")),
+    );
+    try {
+      await openPage();
+      fireEvent.click(
+        within(screen.getByLabelText("نتائج بحث الأصناف")).getByRole("button", {
+          name: /علبة حليب/,
+        }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "المبلغ كاملًا" }));
+      fireEvent.click(screen.getByRole("button", { name: "ترحيل الفاتورة بدون طباعة" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("invoice-1");
+      fireEvent.click(screen.getByRole("button", { name: "ترحيل الفاتورة بدون طباعة" }));
+      expect(fixtures.save).toHaveBeenCalledTimes(1);
+      cleanup();
+      render(<QuickSalePage />);
+      expect(screen.getByRole("alert")).toHaveTextContent("invoice-1");
+      fireEvent.click(screen.getByRole("button", { name: "تحققت من حالة الفاتورة" }));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    } finally {
+      cleanup();
+      localStorage.removeItem(key);
+    }
+  });
+
+  it("preserves a fixed discount on a restored line when quantity changes", async () => {
+    const key = "held:v1:quick:test";
+    localStorage.setItem(
+      key,
+      JSON.stringify([
+        {
+          id: "held-fixed",
+          createdAt: "2026-12-15T00:00:00Z",
+          customer: null,
+          total: 90,
+          taxEnabled: false,
+          taxRate: 0,
+          discountMode: "percent",
+          invoiceDiscountPct: 0,
+          invoiceDiscountYER: 0,
+          notes: "",
+          referenceNo: "",
+          cart: [
+            {
+              id: "line-1",
+              product: { id: "milk" },
+              qty: 1,
+              price: 100,
+              tier: "price",
+              warehouseId: "w1",
+              unitName: "حبة",
+              lineDiscountPct: 0,
+              lineDiscountYER: 10,
+              note: "",
+            },
+          ],
+        },
+      ]),
+    );
+    try {
+      await openPage();
+      fireEvent.click(screen.getByRole("button", { name: "الفواتير المعلقة (1)" }));
+      fireEvent.click(
+        within(await screen.findByRole("dialog")).getByRole("button", { name: "استرجاع" }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "زيادة كمية علبة حليب" }));
+      expect(screen.getByLabelText("ملخص الفاتورة")).toHaveTextContent("الإجمالي: 190.00");
+    } finally {
+      cleanup();
+      localStorage.removeItem(key);
+    }
+  });
+
+  it("recalculates a restored line discount after repeated scans and quantity buttons", async () => {
+    const key = "held:v1:quick:test";
+    localStorage.setItem(
+      key,
+      JSON.stringify([
+        {
+          id: "held-discount",
+          createdAt: "2026-12-15T00:00:00Z",
+          customer: null,
+          total: 90,
+          taxEnabled: false,
+          taxRate: 0,
+          discountMode: "percent",
+          invoiceDiscountPct: 0,
+          invoiceDiscountYER: 0,
+          notes: "",
+          referenceNo: "",
+          cart: [
+            {
+              id: "line-1",
+              product: { id: "milk" },
+              qty: 1,
+              price: 100,
+              tier: "price",
+              warehouseId: "w1",
+              unitName: "حبة",
+              lineDiscountPct: 10,
+              lineDiscountYER: 10,
+              note: "",
+            },
+          ],
+        },
+      ]),
+    );
+    try {
+      await openPage();
+      fireEvent.click(screen.getByRole("button", { name: "الفواتير المعلقة (1)" }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "استرجاع" }));
+      fireEvent.click(
+        within(screen.getByLabelText("نتائج بحث الأصناف")).getByRole("button", {
+          name: /علبة حليب/,
+        }),
+      );
+      expect(screen.getByLabelText("ملخص الفاتورة")).toHaveTextContent("الإجمالي: 180.00");
+      fireEvent.click(screen.getByRole("button", { name: "زيادة كمية علبة حليب" }));
+      expect(screen.getByLabelText("ملخص الفاتورة")).toHaveTextContent("الإجمالي: 270.00");
+      fireEvent.click(screen.getByRole("button", { name: "تقليل كمية علبة حليب" }));
+      fireEvent.click(screen.getByRole("button", { name: "المبلغ كاملًا" }));
+      fireEvent.click(screen.getByRole("button", { name: "ترحيل الفاتورة بدون طباعة" }));
+      await waitFor(() =>
+        expect(fixtures.save).toHaveBeenCalledWith(
+          expect.objectContaining({
+            lines: [expect.objectContaining({ quantity: 2, lineDiscountYer: 20 })],
+          }),
+        ),
+      );
+    } finally {
+      cleanup();
+      localStorage.removeItem(key);
+    }
+  });
+
+  it("prints the selected location safely and reevaluates permissions when sharing PDF", async () => {
+    fixtures.warehouses.push({ id: "w2", name: "الفرعي" });
+    fixtures.shelves = [{ product_id: "milk", warehouse_id: "w2", shelf: "رف <ب>", quantity: 3 }];
+    await openPage();
+    fireEvent.click(
+      within(screen.getByLabelText("نتائج بحث الأصناف")).getByRole("button", { name: /علبة حليب/ }),
+    );
+    fireEvent.change(screen.getByLabelText("مستودع علبة حليب"), { target: { value: "w2" } });
+    fireEvent.click(screen.getByRole("button", { name: "المبلغ كاملًا" }));
+    const write = vi.fn();
+    const open = vi
+      .spyOn(window, "open")
+      .mockReturnValue({ document: { write, close: vi.fn() } } as unknown as Window);
+    fireEvent.click(screen.getByRole("button", { name: "إتمام البيع وطباعة" }));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    expect(write.mock.calls[0]![0]).toContain("الفرعي / رف &lt;ب&gt;");
+    const share = screen.getByRole("button", { name: "مشاركة أو تنزيل الفاتورة PDF" });
+    fireEvent.click(share);
+    await waitFor(() => expect(fixtures.sharePdf).toHaveBeenCalledTimes(1));
+    expect(fixtures.sharePdf.mock.calls[0]![0]).toEqual(
+      expect.objectContaining({
+        showLocation: true,
+        items: [expect.objectContaining({ location: "الفرعي / رف <ب>" })],
+      }),
+    );
+    fixtures.canQuantity = false;
+    fireEvent.click(share);
+    await waitFor(() => expect(fixtures.sharePdf).toHaveBeenCalledTimes(2));
+    expect(fixtures.sharePdf.mock.calls[1]![0].items[0].location).toBe("الفرعي / —");
+    fixtures.canShelf = false;
+    fireEvent.click(screen.getByRole("button", { name: "مشاركة أو تنزيل الفاتورة صورة" }));
+    await waitFor(() =>
+      expect(fixtures.shareImage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          showLocation: false,
+          items: [expect.objectContaining({ location: null })],
+        }),
+      ),
+    );
+    fireEvent.click(share);
+    await waitFor(() => expect(fixtures.sharePdf).toHaveBeenCalledTimes(3));
+    expect(fixtures.sharePdf.mock.calls[2]![0]).toEqual(
+      expect.objectContaining({
+        showLocation: false,
+        items: [expect.objectContaining({ location: null })],
+      }),
+    );
+    open.mockRestore();
+  });
+
+  it("saves the selected warehouse independently for each line of the same product", async () => {
+    fixtures.warehouses.push({ id: "w2", name: "الفرعي" });
+    await openPage();
+    const result = () =>
+      within(screen.getByLabelText("نتائج بحث الأصناف")).getByRole("button", { name: /علبة حليب/ });
+    fireEvent.click(result());
+    fireEvent.change(screen.getByLabelText("مستودع علبة حليب"), { target: { value: "w2" } });
+    fireEvent.click(result());
+    expect(screen.getAllByLabelText("مستودع علبة حليب")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "المبلغ كاملًا" }));
+    fireEvent.click(screen.getByRole("button", { name: "ترحيل الفاتورة بدون طباعة" }));
+    await waitFor(() => expect(fixtures.save).toHaveBeenCalledTimes(1));
+    expect(fixtures.save.mock.calls[0]![0].lines).toEqual([
+      expect.objectContaining({ productId: "milk", warehouseId: "w2", quantity: 1 }),
+      expect.objectContaining({ productId: "milk", warehouseId: "w1", quantity: 1 }),
+    ]);
   });
 
   it("defaults to no tax, posts without printing, then offers the invoice on WhatsApp", async () => {
@@ -215,7 +647,7 @@ describe("quick sale checkout", () => {
     fireEvent.click(screen.getByRole("button", { name: "ترحيل الفاتورة بدون طباعة" }));
     const link = await screen.findByRole("link", { name: /مشاركة الفاتورة #42 عبر واتساب/ });
     expect(open).not.toHaveBeenCalled();
-    expect(fixtures.post).toHaveBeenCalledWith("invoice-1");
+    expect(fixtures.post).toHaveBeenCalledWith("invoice-1", undefined, "test");
     const input = fixtures.save.mock.calls[0]![0];
     expect(input.headerTaxYer).toBe(0);
     expect(saleTotalYer(input.lines, input.headerDiscountYer, input.headerTaxYer)).toBe(100);

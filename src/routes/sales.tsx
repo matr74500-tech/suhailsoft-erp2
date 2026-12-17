@@ -1,3 +1,15 @@
+import { useSaleWarehouse } from "@/hooks/use-sale-warehouse";
+import { useActiveSaleOwner } from "@/hooks/use-active-sale-owner";
+import { useUnconfirmedSales } from "@/hooks/use-unconfirmed-sales";
+import { UnconfirmedSalesNotice } from "@/components/UnconfirmedSalesNotice";
+import {
+  assertSaleCanBeSaved,
+  postSaleDocument,
+  SalePostingOutcomeUnknownError,
+} from "@/lib/sales-documents";
+import { usePrefixedBarcode } from "@/hooks/use-prefixed-barcode";
+import { SaleLineWarehouse } from "@/components/SaleLineWarehouse";
+import { shelfLocation } from "@/lib/shelf-location";
 import { catalogMatcher } from "@/lib/catalog-search";
 import { availableProductsFirst } from "@/lib/sales-product-order";
 import { useState, useRef, useEffect, useCallback, useMemo, type FormEvent } from "react";
@@ -127,9 +139,17 @@ type PrintSettingRow = Tables<"print_settings">;
 type AppSettingsRow = Tables<"app_settings">;
 
 function SalesPage() {
-  const { canAction } = useAuth();
+  const { session } = useAuth();
+  return <SalesScreen key={session?.user.id ?? "anonymous"} />;
+}
+
+function SalesScreen() {
+  const { canAction, canField, session } = useAuth();
+  const unconfirmed = useUnconfirmedSales(session?.user.id);
+  const isCurrentSaleOwner = useActiveSaleOwner(session?.user.id);
   const { setting: uiSetting } = useUiTheme();
-  const { products, warehouses, qty, reload, currencies, exchangeRates, settings } = useInventory();
+  const { products, warehouses, qty, reload, currencies, exchangeRates, settings, shelfStock } =
+    useInventory();
   const { view } = Route.useSearch();
   const navigateSales = Route.useNavigate();
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -138,6 +158,9 @@ function SalesPage() {
   const cartRef = useRef(cart);
   cartRef.current = cart;
   const [q, setQ] = useState("");
+  const [receivedAmount, setReceivedAmount] = useState("");
+  const salesSearchRef = useRef<HTMLInputElement>(null);
+  const receivedInputRef = useRef<HTMLInputElement>(null);
   const [showSearchDropdown, setShowSearchDropdown] = useState(false);
   const [showTierColumn, setShowTierColumn] = useState(true);
   const [warehouse, setWarehouse] = useState<string | undefined>(() => warehouses[0]?.id);
@@ -179,10 +202,22 @@ function SalesPage() {
 
   const paymentMethods = (settings?.payment_methods as string[]) ?? DEFAULT_PAYMENT_METHODS;
   const saleWarehouse = warehouse ?? warehouses[0]?.id;
+  const { automatic: autoWarehouse, pick: pickWarehouse } = useSaleWarehouse(
+    session?.user.id,
+    canField("quantity"),
+    warehouses,
+    qty,
+    cart,
+  );
+  const availableStock = useCallback(
+    (productId: string) =>
+      autoWarehouse ? Number(Boolean(pickWarehouse(productId, 1))) : qty(productId, saleWarehouse),
+    [autoWarehouse, pickWarehouse, qty, saleWarehouse],
+  );
   const orderedProducts = useMemo(() => {
     const matches = products.filter(catalogMatcher(products, q));
-    return availableProductsFirst(matches, (p) => qty(p.id, saleWarehouse) > 0);
-  }, [products, q, qty, saleWarehouse]);
+    return availableProductsFirst(matches, (p) => availableStock(p.id) > 0);
+  }, [products, q, availableStock]);
   const searchResults = q.trim() ? orderedProducts.slice(0, 8) : [];
 
   useEffect(() => {
@@ -471,11 +506,23 @@ function SalesPage() {
   const addToCart = useCallback(
     (p: Product, delta = 1, tier: PriceKey = defaultTier, whId?: string) => {
       const itemPrice = Number(getPriceByKey(p, tier) ?? p.price ?? 0);
-      const lineWh = whId ?? warehouse ?? p.warehouse_id ?? warehouses[0]?.id ?? "";
+      const lineWh =
+        whId ??
+        (autoWarehouse && delta > 0
+          ? pickWarehouse(p.id, delta)
+          : (warehouse ?? p.warehouse_id ?? warehouses[0]?.id));
+      if (!lineWh && autoWarehouse && delta > 0) {
+        toast.error("لا يوجد مستودع لديه رصيد يكفي الكمية المطلوبة");
+        return false;
+      }
       const baseUnit = "حبة";
       setCart((items) => {
         const idx = items.findIndex(
-          (i) => i.product.id === p.id && i.tier === tier && i.warehouseId === lineWh,
+          (i) =>
+            i.product.id === p.id &&
+            i.tier === tier &&
+            i.warehouseId === lineWh &&
+            (!autoWarehouse || whId !== undefined || i.unitName === baseUnit),
         );
         if (idx >= 0) {
           const next = [...items];
@@ -508,8 +555,9 @@ function SalesPage() {
         ];
       });
       setQ("");
+      return true;
     },
-    [defaultTier, warehouse, warehouses],
+    [defaultTier, warehouse, warehouses, autoWarehouse, pickWarehouse],
   );
 
   const onScan = useCallback(
@@ -580,16 +628,28 @@ function SalesPage() {
         toast.message("الإضافة التلقائية بالمسح معطّلة من إعدادات المبيعات. أضف يدوياً.");
         return;
       }
+      if (autoWarehouse) {
+        if (!addToCart(p, 1, defaultTier)) return;
+        if (paymentMethod !== "آجل") requestAnimationFrame(() => receivedInputRef.current?.focus());
+        toast.success(`تمت الإضافة: ${p.name} (+1)`);
+        return paymentMethod !== "آجل";
+      }
       const wh = warehouse ?? p.warehouse_id ?? warehouses[0]?.id;
       const stockAtWh = qty(p.id, wh);
-      if (!stockAtWh || stockAtWh <= 0) {
+      const reserved = cartRef.current
+        .filter((item) => item.product.id === p.id && item.warehouseId === wh)
+        .reduce((sum, item) => sum + item.qty + item.bonusQty, 0);
+      if (!stockAtWh || reserved + 1 > stockAtWh) {
         toast.error(`لا يوجد رصيد كافٍ للصنف في المستودع المحدد: ${p.name}`);
         return;
       }
       addToCart(p, 1, defaultTier, wh);
+      if (paymentMethod !== "آجل") requestAnimationFrame(() => receivedInputRef.current?.focus());
       toast.success(`تمت الإضافة: ${p.name} (+1)`);
+      return paymentMethod !== "آجل";
     },
     [
+      autoWarehouse,
       products,
       addToCart,
       defaultTier,
@@ -599,7 +659,14 @@ function SalesPage() {
       qty,
       warehouse,
       warehouses,
+      paymentMethod,
     ],
+  );
+
+  usePrefixedBarcode(
+    view !== "invoice" && !customerDialogOpen,
+    [salesSearchRef, receivedInputRef],
+    onScan,
   );
 
   function updateCartItem(index: number, patch: Partial<CartItem>) {
@@ -756,6 +823,16 @@ function SalesPage() {
         return null;
       }
       const operationId = draftId ?? crypto.randomUUID();
+      if (draftId) {
+        try {
+          await assertSaleCanBeSaved(operationId);
+        } catch (error) {
+          if (isCurrentSaleOwner())
+            toast.error(error instanceof Error ? error.message : "تعذّر التحقق من المزامنة");
+          return null;
+        }
+        if (!isCurrentSaleOwner()) return null;
+      }
       const args: Record<string, unknown> = {
         _id: operationId,
         _customer_id: customerIdArg,
@@ -787,17 +864,24 @@ function SalesPage() {
         _manual_number: null,
       };
       if (!navigator.onLine) {
-        await enqueueRpc({
-          id: operationId,
-          name: "save_sale_draft_offline",
-          args: args as never,
-        });
+        try {
+          await enqueueRpc(
+            { id: operationId, name: "save_sale_draft_offline", args: args as never },
+            session?.user.id,
+          );
+        } catch (error) {
+          if (isCurrentSaleOwner())
+            toast.error(error instanceof Error ? error.message : "تعذر حفظ المسودة على الجهاز");
+          return null;
+        }
+        if (!isCurrentSaleOwner()) return null;
         setDraftId(operationId);
         toast.success("تم حفظ مسودة البيع محليًا وستتم مزامنتها عند عودة الاتصال");
         return operationId;
       }
       try {
         const { data, error } = await supabase.rpc("save_sale_draft" as never, args as never);
+        if (!isCurrentSaleOwner()) return null;
         if (error) {
           if (
             /لا يمكن تعديل|غير مسودة|not a draft|already posted/i.test(error.message) &&
@@ -808,6 +892,7 @@ function SalesPage() {
             try {
               const retryArgs: Record<string, unknown> = { ...args, _id: retryId };
               const retry = await supabase.rpc("save_sale_draft" as never, retryArgs as never);
+              if (!isCurrentSaleOwner()) return null;
               if (retry.error) {
                 toast.error(`تعذر حفظ المسودة: ${retry.error.message}`);
                 return null;
@@ -817,16 +902,21 @@ function SalesPage() {
               toast.success("تم إنشاء مسودة جديدة (المسودة السابقة لم تعد قابلة للتعديل)");
               return retry.data;
             } catch {
-              toast.error("تعذر إنشاء مسودة جديدة بعد فقدان صلاحية المسودة السابقة");
+              if (isCurrentSaleOwner())
+                toast.error("تعذر إنشاء مسودة جديدة بعد فقدان صلاحية المسودة السابقة");
               return null;
             }
           }
           if (/network|fetch|offline|failed/i.test(error.message)) {
-            await enqueueRpc({
-              id: operationId,
-              name: "save_sale_draft_offline",
-              args: args as never,
-            });
+            await enqueueRpc(
+              {
+                id: operationId,
+                name: "save_sale_draft_offline",
+                args: args as never,
+              },
+              session?.user.id,
+            );
+            if (!isCurrentSaleOwner()) return null;
             setDraftId(operationId);
             toast.success("تعذر الاتصال؛ حُفظت مسودة البيع محليًا للمزامنة");
             return operationId;
@@ -838,12 +928,25 @@ function SalesPage() {
         void refreshDrafts();
         return data;
       } catch (error) {
+        if (!isCurrentSaleOwner()) return null;
         if (isTransientNetworkError(error)) {
-          await enqueueRpc({
-            id: operationId,
-            name: "save_sale_draft_offline",
-            args: args as never,
-          });
+          try {
+            await enqueueRpc(
+              {
+                id: operationId,
+                name: "save_sale_draft_offline",
+                args: args as never,
+              },
+              session?.user.id,
+            );
+          } catch (queueError) {
+            if (isCurrentSaleOwner())
+              toast.error(
+                queueError instanceof Error ? queueError.message : "تعذر حفظ المسودة على الجهاز",
+              );
+            return null;
+          }
+          if (!isCurrentSaleOwner()) return null;
           setDraftId(operationId);
           toast.success("انقطع الاتصال؛ حُفظت مسودة البيع محليًا للمزامنة");
           return operationId;
@@ -869,6 +972,10 @@ function SalesPage() {
   }
 
   async function postDraft(id: string) {
+    if (unconfirmed.invoiceIds.length) {
+      toast.error("تحقق من الفواتير التي لم تُؤكد قبل ترحيل بيع جديد");
+      return;
+    }
     if (!canAction("sales.post")) {
       toast.error("ليس لديك صلاحية ترحيل فاتورة البيع");
       return;
@@ -879,51 +986,42 @@ function SalesPage() {
     }
     postingRef.current = true;
     try {
-      const operationId = crypto.randomUUID();
-      const args = { _operation_id: operationId, _id: id };
-      try {
-        if (!navigator.onLine) {
-          await enqueueRpc({ id: operationId, name: "post_sale_offline", args });
-          toast.success("تم حفظ طلب ترحيل الفاتورة محليًا للمزامنة");
-          return;
-        }
-        const { error } = await supabase.rpc("post_sale_offline", args);
-        if (error) {
-          if (/network|fetch|offline|failed/i.test(error.message)) {
-            await enqueueRpc({ id: operationId, name: "post_sale_offline", args });
-            toast.success("تعذر الاتصال؛ حُفظ طلب الترحيل للمزامنة");
-            return;
-          }
-          toast.error(`تعذر ترحيل الفاتورة؛ حُفظت كمسودة: ${error.message}`);
-          return;
-        }
-        toast.success("تم ترحيل الفاتورة وتحديث المخزون والصندوق");
-        setDraftId(null);
-        void refreshDrafts();
-        setCart([]);
-        setDiscount("0");
-        setTax("0");
-        reload();
-      } catch (error) {
-        if (isTransientNetworkError(error)) {
-          await enqueueRpc({ id: operationId, name: "post_sale_offline", args });
-          toast.success("انقطع الاتصال؛ حُفظ طلب الترحيل للمزامنة");
-          return;
-        }
-        toast.error(
-          `تعذر الاتصال لترحيل الفاتورة؛ بقيت مسودة: ${error instanceof Error ? error.message : String(error)}`,
-        );
+      const result = await postSaleDocument(id, undefined, session?.user.id);
+      if (!isCurrentSaleOwner()) return;
+      if (result === "queued") {
+        toast.success("تم حفظ طلب ترحيل الفاتورة محليًا للمزامنة");
+        return;
       }
+      toast.success("تم ترحيل الفاتورة وتحديث المخزون والصندوق");
+      setDraftId(null);
+      void refreshDrafts();
+      setCart([]);
+      setReceivedAmount("");
+      setDiscount("0");
+      setTax("0");
+      reload();
+    } catch (error) {
+      if (error instanceof SalePostingOutcomeUnknownError) unconfirmed.mark(error.invoiceId);
+      if (!isCurrentSaleOwner()) return;
+      toast.error(
+        error instanceof SalePostingOutcomeUnknownError
+          ? error.message
+          : `تعذر ترحيل الفاتورة؛ بقيت مسودة: ${error instanceof Error ? error.message : String(error)}`,
+      );
     } finally {
       postingRef.current = false;
     }
   }
 
   async function postSavedDraft() {
-    if (!draftId) return;
+    if (!draftId || !receivedAmountIsValid()) return;
     setBusy(true);
     try {
-      await postDraft(draftId);
+      await assertSaleCanBeSaved(draftId);
+      if (isCurrentSaleOwner()) await postDraft(draftId);
+    } catch (error) {
+      if (isCurrentSaleOwner())
+        toast.error(error instanceof Error ? error.message : "تعذّر التحقق من المزامنة");
     } finally {
       setBusy(false);
     }
@@ -933,17 +1031,35 @@ function SalesPage() {
     setBusy(true);
     try {
       const id = await saveDraft();
-      if (id) toast.success("تم حفظ الفاتورة كمسودة");
+      if (id && isCurrentSaleOwner()) toast.success("تم حفظ الفاتورة كمسودة");
     } finally {
       setBusy(false);
     }
   }
 
+  function receivedAmountIsValid() {
+    if (
+      view !== "invoice" &&
+      paymentMethod !== "آجل" &&
+      receivedAmount !== "" &&
+      (!Number.isFinite(Number(receivedAmount)) || Number(receivedAmount) < finalAmount)
+    ) {
+      toast.error("المبلغ المستلم أقل من إجمالي الفاتورة");
+      return false;
+    }
+    return true;
+  }
+
   async function postCurrentSale() {
+    if (unconfirmed.invoiceIds.length) {
+      toast.error("تحقق من الفواتير التي لم تُؤكد قبل ترحيل بيع جديد");
+      return;
+    }
+    if (!receivedAmountIsValid()) return;
     setBusy(true);
     try {
       const id = await saveDraft();
-      if (id) await postDraft(id);
+      if (id && isCurrentSaleOwner()) await postDraft(id);
     } finally {
       setBusy(false);
     }
@@ -1251,6 +1367,7 @@ function SalesPage() {
 
   return (
     <AppShell title="وحدة المبيعات والمسودات">
+      <UnconfirmedSalesNotice {...unconfirmed} />
       {drafts.length > 0 && (
         <section className="mb-4 rounded-xl bg-card p-4 shadow-card">
           <h2 className="mb-3 font-bold">المسودات المحفوظة</h2>
@@ -1292,6 +1409,7 @@ function SalesPage() {
                 <div className="relative flex-1 min-w-56">
                   <Search className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
                   <Input
+                    ref={salesSearchRef}
                     className="pr-10 h-11 bg-card text-base"
                     placeholder="امسح الباركود أو ابحث عن الصنف بالاسم أو الكود…"
                     value={q}
@@ -1305,10 +1423,20 @@ function SalesPage() {
                         e.preventDefault();
                         if (!q.trim()) return;
                         const p = findByCode(products, q) || orderedProducts[0];
-                        if (p && qty(p.id, saleWarehouse) <= 0) {
+                        const reserved = p
+                          ? cartRef.current
+                              .filter(
+                                (item) =>
+                                  item.product.id === p.id && item.warehouseId === saleWarehouse,
+                              )
+                              .reduce((sum, item) => sum + item.qty + item.bonusQty, 0)
+                          : 0;
+                        if (p && !autoWarehouse && qty(p.id, saleWarehouse) < reserved + 1) {
                           toast.error(`غير متوفر في المستودع المحدد: ${p.name}`);
                         } else if (p) {
-                          addToCart(p, 1, defaultTier);
+                          if (!addToCart(p, 1, defaultTier)) return;
+                          if (paymentMethod !== "آجل")
+                            requestAnimationFrame(() => receivedInputRef.current?.focus());
                           setShowSearchDropdown(false);
                         } else {
                           toast.error("الصنف غير موجود");
@@ -1322,7 +1450,7 @@ function SalesPage() {
                   {showSearchDropdown && searchResults.length > 0 && (
                     <div className="absolute z-50 mt-1 w-full bg-card border border-border rounded-xl shadow-xl max-h-48 overflow-y-auto">
                       {searchResults.map((p) => {
-                        const stock = qty(p.id, saleWarehouse);
+                        const stock = availableStock(p.id);
                         return (
                           <button
                             key={p.id}
@@ -1348,7 +1476,9 @@ function SalesPage() {
                             </div>
                             {stock && stock > 0 ? (
                               <span className="text-xs font-bold text-primary">
-                                {stock.toLocaleString()}
+                                {!autoWarehouse && canField("quantity")
+                                  ? stock.toLocaleString()
+                                  : "متوفر"}
                               </span>
                             ) : (
                               <span className="text-xs text-muted-foreground">نفد</span>
@@ -1359,7 +1489,10 @@ function SalesPage() {
                     </div>
                   )}
                 </div>
-                <BarcodeScanner onDetected={onScan} />
+                <BarcodeScanner
+                  onDetected={onScan}
+                  focusAfterScan={() => receivedInputRef.current?.focus()}
+                />
                 <Select value={defaultTier} onValueChange={(v) => setDefaultTier(v as PriceKey)}>
                   <SelectTrigger className="w-36 bg-card">
                     <SelectValue />
@@ -1376,8 +1509,12 @@ function SalesPage() {
 
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 max-h-[70vh] overflow-y-auto p-2">
                 {orderedProducts.slice(0, 36).map((p) => {
-                  const stock = qty(p.id, saleWarehouse);
-                  const lowStock = Number(p.reorder_level) > 0 && stock <= Number(p.reorder_level);
+                  const stock = availableStock(p.id);
+                  const lowStock =
+                    !autoWarehouse &&
+                    canField("quantity") &&
+                    Number(p.reorder_level) > 0 &&
+                    stock <= Number(p.reorder_level);
                   return (
                     <button
                       key={p.id}
@@ -1402,7 +1539,13 @@ function SalesPage() {
                           variant={lowStock ? "destructive" : "secondary"}
                           className="text-xs px-2 py-1"
                         >
-                          {stock <= 0 ? "نافد" : lowStock ? "ناقص" : `رصيد: ${stock}`}
+                          {stock <= 0
+                            ? "نافد"
+                            : lowStock
+                              ? "ناقص"
+                              : autoWarehouse || !canField("quantity")
+                                ? "متوفر"
+                                : `رصيد: ${stock}`}
                         </Badge>
                       </div>
                     </button>
@@ -1429,6 +1572,15 @@ function SalesPage() {
                         <div className="text-xs text-muted-foreground">
                           {item.price.toLocaleString()} ر.ي × {item.qty}
                         </div>
+                        <SaleLineWarehouse
+                          productName={item.product.name}
+                          productId={item.product.id}
+                          warehouseId={item.warehouseId}
+                          warehouses={warehouses}
+                          qty={qty}
+                          canSeeQuantity={canField("quantity")}
+                          onChange={(warehouseId) => updateCartItem(idx, { warehouseId })}
+                        />
                       </div>
                       <div className="flex items-center gap-1">
                         <Button
@@ -1455,7 +1607,7 @@ function SalesPage() {
                           size="icon"
                           variant="ghost"
                           className="size-7"
-                          onClick={() => addToCart(item.product, 1, item.tier)}
+                          onClick={() => addToCart(item.product, 1, item.tier, item.warehouseId)}
                         >
                           <Plus className="size-3" />
                         </Button>
@@ -1534,6 +1686,15 @@ function SalesPage() {
                         ))}
                       </SelectContent>
                     </Select>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={openCustomerDialog}
+                      disabled={!canAction("customers.manage")}
+                    >
+                      إضافة عميل جديد
+                    </Button>
                   </div>
                   <div className="space-y-1">
                     <Label>عملة الفاتورة</Label>
@@ -1594,6 +1755,31 @@ function SalesPage() {
                     {finalAmount.toFixed(2)} {currentCurrency?.code ?? currency}
                   </span>
                 </div>
+                {paymentMethod !== "آجل" && (
+                  <div className="space-y-1">
+                    <Label htmlFor="sales-received">
+                      المبلغ المستلم ({currentCurrency?.code ?? currency})
+                    </Label>
+                    <Input
+                      id="sales-received"
+                      ref={receivedInputRef}
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={receivedAmount}
+                      onChange={(event) => setReceivedAmount(event.target.value)}
+                    />
+                    {receivedAmount !== "" && (
+                      <p className="text-sm">
+                        الباقي: {Math.max(0, Number(receivedAmount) - finalAmount).toFixed(2)}
+                      </p>
+                    )}
+                    <p className="text-xs text-muted-foreground">
+                      لحساب الباقي؛ الدفع يسجل بقيمة الفاتورة. للمسح أثناء إدخال المبلغ اضبط الماسح
+                      على F8 قبل الباركود و Enter بعده.
+                    </p>
+                  </div>
+                )}
                 {rateMissing && (
                   <p className="text-sm text-destructive flex items-center gap-1">
                     <AlertTriangle className="size-4" />
@@ -2114,6 +2300,10 @@ function SalesPage() {
                         <thead>
                           <tr className="bg-gray-100">
                             <th className="border border-gray-300 p-1 text-right">الصنف</th>
+                            <th className="border border-gray-300 p-1">المستودع</th>
+                            {canField("shelf") && (
+                              <th className="border border-gray-300 p-1">الرف</th>
+                            )}
                             <th className="border border-gray-300 p-1">الكمية</th>
                             <th className="border border-gray-300 p-1">السعر</th>
                             <th className="border border-gray-300 p-1">الإجمالي</th>
@@ -2123,6 +2313,21 @@ function SalesPage() {
                           {cart.map((item, idx) => (
                             <tr key={idx}>
                               <td className="border border-gray-300 p-1">{item.product.name}</td>
+                              <td className="border border-gray-300 p-1 text-center">
+                                {warehouses.find((w) => w.id === (item.warehouseId || warehouse))
+                                  ?.name ?? "—"}
+                              </td>
+                              {canField("shelf") && (
+                                <td className="border border-gray-300 p-1 text-center">
+                                  {shelfLocation(
+                                    item.product,
+                                    item.warehouseId || warehouse,
+                                    shelfStock,
+                                    true,
+                                    canField("quantity"),
+                                  ) ?? "—"}
+                                </td>
+                              )}
                               <td className="border border-gray-300 p-1 text-center">{item.qty}</td>
                               <td className="border border-gray-300 p-1 text-center">
                                 {item.price.toFixed(2)}
@@ -2165,120 +2370,112 @@ function SalesPage() {
                 );
               })()}
             </div>
-
-            <Dialog open={customerDialogOpen} onOpenChange={setCustomerDialogOpen}>
-              <DialogContent className="sm:max-w-md">
-                <DialogHeader>
-                  <DialogTitle>إضافة عميل جديد</DialogTitle>
-                  <DialogDescription>
-                    أضف عميلاً جديداً من فاتورة البيع دون مغادرة الصفحة.
-                  </DialogDescription>
-                </DialogHeader>
-                <form onSubmit={saveNewCustomer} className="grid gap-4 py-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="new-customer-name">الاسم</Label>
-                    <Input
-                      id="new-customer-name"
-                      value={newCustomer.name}
-                      onChange={(e) => setNewCustomer({ ...newCustomer, name: e.target.value })}
-                      required
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <Label htmlFor="new-customer-phone">الهاتف</Label>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-8"
-                        onClick={importCustomerContact}
-                        disabled={!isContactPickerSupported()}
-                      >
-                        <Contact className="size-4 ml-1" />
-                        استيراد
-                      </Button>
-                    </div>
-                    <Input
-                      id="new-customer-phone"
-                      type="tel"
-                      dir="ltr"
-                      value={newCustomer.phone}
-                      onChange={(e) => setNewCustomer({ ...newCustomer, phone: e.target.value })}
-                      required
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label>الاسم الثانوي</Label>
-                    <Input
-                      value={newCustomer.secondary_phone}
-                      onChange={(e) =>
-                        setNewCustomer({ ...newCustomer, secondary_phone: e.target.value })
-                      }
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label>العنوان</Label>
-                    <Input
-                      value={newCustomer.address}
-                      onChange={(e) => setNewCustomer({ ...newCustomer, address: e.target.value })}
-                    />
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="space-y-2">
-                      <Label>طبيعة العميل</Label>
-                      <Select
-                        value={newCustomer.customer_type}
-                        onValueChange={(value) =>
-                          setNewCustomer({
-                            ...newCustomer,
-                            customer_type: value as "cash" | "credit" | "wholesale",
-                          })
-                        }
-                      >
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="cash">نقدي</SelectItem>
-                          <SelectItem value="credit">آجل</SelectItem>
-                          <SelectItem value="wholesale">جملة</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="space-y-2">
-                      <Label>سقف المديونية (ر.ي)</Label>
-                      <Input
-                        type="number"
-                        min="0"
-                        value={newCustomer.credit_limit_yer}
-                        onChange={(e) =>
-                          setNewCustomer({ ...newCustomer, credit_limit_yer: e.target.value })
-                        }
-                      />
-                    </div>
-                  </div>
-                  <DialogFooter>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => setCustomerDialogOpen(false)}
-                    >
-                      إلغاء
-                    </Button>
-                    <Button
-                      type="submit"
-                      disabled={savingCustomer || !canAction("customers.manage")}
-                    >
-                      {savingCustomer ? "جاري الحفظ..." : "حفظ العميل"}
-                    </Button>
-                  </DialogFooter>
-                </form>
-              </DialogContent>
-            </Dialog>
           </div>
         </TabsContent>
       </Tabs>
+      <Dialog open={customerDialogOpen} onOpenChange={setCustomerDialogOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>إضافة عميل جديد</DialogTitle>
+            <DialogDescription>
+              أضف عميلاً جديداً من فاتورة البيع دون مغادرة الصفحة.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={saveNewCustomer} className="grid gap-4 py-4">
+            <div className="space-y-2">
+              <Label htmlFor="new-customer-name">الاسم</Label>
+              <Input
+                id="new-customer-name"
+                value={newCustomer.name}
+                onChange={(e) => setNewCustomer({ ...newCustomer, name: e.target.value })}
+                required
+              />
+            </div>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="new-customer-phone">الهاتف</Label>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8"
+                  onClick={importCustomerContact}
+                  disabled={!isContactPickerSupported()}
+                >
+                  <Contact className="size-4 ml-1" />
+                  استيراد
+                </Button>
+              </div>
+              <Input
+                id="new-customer-phone"
+                type="tel"
+                dir="ltr"
+                value={newCustomer.phone}
+                onChange={(e) => setNewCustomer({ ...newCustomer, phone: e.target.value })}
+                required
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>الاسم الثانوي</Label>
+              <Input
+                value={newCustomer.secondary_phone}
+                onChange={(e) =>
+                  setNewCustomer({ ...newCustomer, secondary_phone: e.target.value })
+                }
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>العنوان</Label>
+              <Input
+                value={newCustomer.address}
+                onChange={(e) => setNewCustomer({ ...newCustomer, address: e.target.value })}
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>طبيعة العميل</Label>
+                <Select
+                  value={newCustomer.customer_type}
+                  onValueChange={(value) =>
+                    setNewCustomer({
+                      ...newCustomer,
+                      customer_type: value as "cash" | "credit" | "wholesale",
+                    })
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="cash">نقدي</SelectItem>
+                    <SelectItem value="credit">آجل</SelectItem>
+                    <SelectItem value="wholesale">جملة</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label>سقف المديونية (ر.ي)</Label>
+                <Input
+                  type="number"
+                  min="0"
+                  value={newCustomer.credit_limit_yer}
+                  onChange={(e) =>
+                    setNewCustomer({ ...newCustomer, credit_limit_yer: e.target.value })
+                  }
+                />
+              </div>
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setCustomerDialogOpen(false)}>
+                إلغاء
+              </Button>
+              <Button type="submit" disabled={savingCustomer || !canAction("customers.manage")}>
+                {savingCustomer ? "جاري الحفظ..." : "حفظ العميل"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </AppShell>
   );
 }

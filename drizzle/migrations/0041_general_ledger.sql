@@ -32,7 +32,7 @@ CREATE POLICY "read general ledger"
   ON public.general_ledger
   FOR SELECT
   TO authenticated
-  USING (true);
+  USING ((select public.employee_can((select auth.uid()), 'pages', 'accounting')));
 
 -- سياسة الكتابة والإدارة
 DROP POLICY IF EXISTS "manage general ledger" ON public.general_ledger;

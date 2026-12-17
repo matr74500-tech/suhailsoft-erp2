@@ -1,11 +1,18 @@
-import { useEffect, useState } from "react";
+import { catalogPages } from "@/lib/catalog-pages";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Eye } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectTrigger, SelectContent, SelectItem, SelectValue } from "@/components/ui/select";
+import {
+  Select,
+  SelectTrigger,
+  SelectContent,
+  SelectItem,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Table,
   TableBody,
@@ -58,7 +65,7 @@ export const Route = createFileRoute("/accounting/general-ledger")({
   component: GeneralLedgerPage,
 });
 
-function GeneralLedgerPage() {
+export function GeneralLedgerPage() {
   const search = Route.useSearch();
   const navigate = useNavigate();
   const [entries, setEntries] = useState<Tables<"general_ledger">[]>([]);
@@ -66,60 +73,105 @@ function GeneralLedgerPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const limit = 20;
-  const [accounts, setAccounts] = useState<AccountLookup[]>([]);
-  const [accountTypes, setAccountTypes] = useState<Set<string>>(new Set());
+  const [accounts, setAccounts] = useState<AccountLookup[] | null>(null);
+  const [accountsError, setAccountsError] = useState("");
+  const accountTypes = new Set(
+    (accounts ?? []).map((account) => account.account_type).filter(Boolean),
+  );
+  const accountCodes = useMemo(() => {
+    if (!search.account_type) return null;
+    if (!accounts) return undefined;
+    return accounts
+      .filter((account) => account.account_type === search.account_type)
+      .map((account) => account.code);
+  }, [accounts, search.account_type]);
 
   useEffect(() => {
-    setLoading(true);
-    setError("");
-    let cancelled = false;
-    loadAccounts().then(() => {
-      if (!cancelled) loadEntries();
-    });
+    let active = true;
+    void catalogPages(
+      (from, to) =>
+        supabase
+          .from("accounts")
+          .select("id, code, name_ar, name_en, account_type", { count: "exact" })
+          .order("code")
+          .order("id")
+          .range(from, to),
+      (row) => row.id,
+    )
+      .then(({ data }) => {
+        if (!active) return;
+        setAccounts(
+          (data ?? []).map((account) => ({
+            id: account.id,
+            code: account.code,
+            name_ar: account.name_ar,
+            name_en: account.name_en || "",
+            account_type: account.account_type || "",
+          })),
+        );
+      })
+      .catch(() => {
+        if (!active) return;
+        const message = "تعذر تحميل دليل الحسابات كاملًا؛ أعد تحميل الصفحة";
+        setAccountsError(message);
+        toast.error(message);
+      });
     return () => {
-      cancelled = true;
+      active = false;
     };
-  }, [loadAccounts, loadEntries]);
+  }, []);
 
-  async function loadAccounts() {
-    const { data, error } = await supabase.from("accounts").select("id, code, name_ar, name_en, account_type").order("code");
-    if (error) {
-      toast.error(error.message);
-    } else if (data) {
-      setAccounts(data.map((a) => ({
-        id: a.id,
-        code: a.code,
-        name_ar: a.name_ar,
-        name_en: a.name_en || "",
-        account_type: a.account_type || "",
-      })));
-      setAccountTypes(new Set(data.map((a) => a.account_type).filter(Boolean)));
-    }
-  }
-
-  async function loadEntries() {
+  const [exporting, setExporting] = useState(false);
+  const ledgerQuery = useCallback(() => {
     let query = supabase
       .from("general_ledger")
       .select("*", { count: "exact" })
       .order("source_date", { ascending: false })
-      .range(0, limit - 1);
+      .order("id");
 
     if (search.from) query = query.gte("source_date", search.from);
     if (search.to) query = query.lte("source_date", `${search.to}T23:59:59.999Z`);
     if (search.account) query = query.eq("account_code", search.account);
-    if (search.account_type && accountTypes.has(search.account_type)) {
-      query = query.in("account_code", accounts
-        .filter((a) => a.account_type === search.account_type)
-        .map((a) => a.code));
-    }
+    if (accountCodes) query = query.in("account_code", accountCodes);
 
-    query.then(({ data, count, error: queryError }) => {
+    return query;
+  }, [search.from, search.to, search.account, accountCodes]);
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    if (accountCodes === undefined) {
+      if (accountsError) {
+        setError(accountsError);
+        setEntries([]);
+        setTotal(0);
+        setLoading(false);
+      }
+      return () => {
+        active = false;
+      };
+    }
+    if (accountCodes && accountCodes.length === 0) {
+      setEntries([]);
+      setTotal(0);
+      setLoading(false);
+      return () => {
+        active = false;
+      };
+    }
+    const offset = (search.page - 1) * limit;
+    const query = ledgerQuery().range(offset, offset + limit - 1);
+    void query.then(({ data, count, error: queryError }) => {
+      if (!active) return;
       if (queryError) setError(queryError.message);
       setEntries(data ?? []);
       setTotal(count ?? 0);
       setLoading(false);
     });
-  }
+    return () => {
+      active = false;
+    };
+  }, [search.page, ledgerQuery, accountCodes, accountsError]);
 
   function updateFilters(patch: Partial<GeneralLedgerSearch>) {
     void navigate({
@@ -135,9 +187,23 @@ function GeneralLedgerPage() {
       : `${date.getDate()}/${date.getMonth() + 1}/${date.getFullYear()}`;
   };
 
-  function downloadCsv() {
-    // Build CSV content from all entries (could be enhanced to paginate)
-    const rows = entries.map((entry) => [
+  async function exportAll() {
+    setExporting(true);
+    try {
+      const { data } = await catalogPages(
+        (from, to) => ledgerQuery().range(from, to),
+        (entry) => entry.id,
+      );
+      if (data.length !== total) throw new Error();
+      downloadCsv(data);
+    } catch {
+      toast.error("تعذّر تصدير السجل كاملًا؛ حدّث الصفحة وأعد المحاولة");
+    } finally {
+      setExporting(false);
+    }
+  }
+  function downloadCsv(records = entries) {
+    const rows = records.map((entry) => [
       formatDate(entry.source_date),
       entry.description,
       entry.account_code,
@@ -149,12 +215,15 @@ function GeneralLedgerPage() {
     ]);
     const header = ["التاريخ", "الوصف", "كود الحساب", "مدين", "دائن", "عملة", "المصدر", "المفتاح"];
     const rowsWithHeader = [header, ...rows];
-    const csvContent = rowsWithHeader.map(r => r.map(field => `"${field}"`).join(",")).join("\n");
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const csvContent = rowsWithHeader
+      .map((r) => r.map((field) => `"${String(field ?? "").replace(/"/g, '""')}"`).join(","))
+      .join("\n");
+    const blob = new Blob(["\uFEFF", csvContent], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
     link.download = "general-ledger.csv";
     link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   }
 
   return (
@@ -189,15 +258,15 @@ function GeneralLedgerPage() {
           <div>
             <Label>نوع الحساب</Label>
             <Select
-              value={search.account_type}
-              onValueChange={(v) => updateFilters({ account_type: v })}
+              value={search.account_type || "__all__"}
+              onValueChange={(v) => updateFilters({ account_type: v === "__all__" ? "" : v })}
             >
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="">الجميع</SelectItem>
-                {Array.from(accountTypes ?? new Set()).map((t) => (
+                <SelectItem value="__all__">الجميع</SelectItem>
+                {Array.from(accountTypes).map((t) => (
                   <SelectItem key={t} value={t}>
                     {t}
                   </SelectItem>
@@ -209,10 +278,10 @@ function GeneralLedgerPage() {
             <Button
               variant="outline"
               size="sm"
-              onClick={downloadCsv}
-              disabled={entries.length === 0}
+              onClick={() => downloadCsv()}
+              disabled={loading || !!error || entries.length === 0}
             >
-              تنزيل CSV
+              تنزيل الصفحة CSV
             </Button>
             <Button
               variant="outline"
@@ -276,22 +345,29 @@ function GeneralLedgerPage() {
         {entries.length > 0 && (
           <div className="mt-4 p-3 border rounded">
             <div className="flex justify-between">
-              <span>{entries.length} من {total} قيد</span>
+              <span>
+                {entries.length} من {total} قيد
+              </span>
               <button
-                onClick={downloadCsv}
+                disabled={loading || !!error || exporting}
+                onClick={exportAll}
                 className="text-primary hover:underline text-sm"
               >
-                تنزيل الكل كـ CSV
+                {exporting ? "جارٍ التصدير…" : "تنزيل كل النتائج CSV"}
               </button>
             </div>
             <div className="mt-2">
               <div className="flex items-center justify-between">
-                <span>المجموع المدين:</span>
-                <span className="text-right font-bold">{entries.reduce((s, e) => s + (e.debit || 0), 0).toLocaleString()}</span>
+                <span>مدين الصفحة:</span>
+                <span className="text-right font-bold">
+                  {entries.reduce((s, e) => s + (e.debit || 0), 0).toLocaleString()}
+                </span>
               </div>
               <div className="flex items-center justify-between mt-1">
-                <span>المجموع الدائن:</span>
-                <span className="text-right font-bold">{entries.reduce((s, e) => s + (e.credit || 0), 0).toLocaleString()}</span>
+                <span>دائن الصفحة:</span>
+                <span className="text-right font-bold">
+                  {entries.reduce((s, e) => s + (e.credit || 0), 0).toLocaleString()}
+                </span>
               </div>
             </div>
           </div>

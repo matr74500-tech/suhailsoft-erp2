@@ -51,8 +51,6 @@ import { useAuth } from "@/lib/use-auth";
 import { findByCode, PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
-import { enqueueRpc } from "@/lib/offline/rpc-queue";
-import { unitsForProduct, unitFactor } from "@/lib/product-units";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -139,7 +137,7 @@ const QUOTE_STATUSES = [
 function SalesQuotationsPage() {
   const { canAction, canField, session } = useAuth();
   const user = session?.user;
-  const { products: inventoryProducts, qty, units } = useInventory();
+  const { products: inventoryProducts, qty } = useInventory();
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [reps, setReps] = useState<SalesRep[]>([]);
@@ -150,7 +148,6 @@ function SalesQuotationsPage() {
   const [selectedRep, setSelectedRep] = useState<string>("");
   const [selectedWarehouse, setSelectedWarehouse] = useState<string>("");
   const [quotationDate, setQuotationDate] = useState(new Date().toISOString().slice(0, 10));
-  const [initialUnitFactors, setInitialUnitFactors] = useState<Record<string, number>>({});
   const [validUntil, setValidUntil] = useState(
     new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
   );
@@ -251,14 +248,6 @@ function SalesQuotationsPage() {
       }
       setCart((c) => c.map((i) => (i.id === existing.id ? { ...i, qty: i.qty + 1 } : i)));
     } else {
-      const cap = product.pack_capacity ?? 1;
-      const factor = unitsForProduct({ pack_capacity: Number(cap) }).find(
-        (u) => u.name === product.unit
-      )?.factor ?? 1;
-      setInitialUnitFactors((prev) => ({
-        ...prev,
-        [product.id]: factor,
-      }));
       setCart((c) => [
         ...c,
         {
@@ -697,36 +686,7 @@ function SalesQuotationsPage() {
                                   <div className="text-xs text-muted-foreground">{item.note}</div>
                                 )}
                               </TableCell>
-                              <TableCell>
-                                <Select
-                                  value={item.unitName}
-                                  onValueChange={(v) => {
-                                    const oldFactor = initialUnitFactors[item.product.id] ?? unitFactor(
-                                      { pack_capacity: item.product.pack_capacity },
-                                      item.unitName
-                                    );
-                                    const newFactor = unitFactor(
-                                      { pack_capacity: item.product.pack_capacity },
-                                      v
-                                    );
-                                    const priceAdjustment = oldFactor / newFactor;
-                                    const newPrice = Math.round((item.price * priceAdjustment) * 100) / 100;
-                                    updateLine(item.id, { unitName: v, price: newPrice });
-                                  }}
-                                >
-                                  <SelectTrigger className="w-full h-8 text-xs">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value={item.product.unit}>{item.product.unit}</SelectItem>
-                                    {units.map((u) => (
-                                      <SelectItem key={u.name} value={u.name}>
-                                        {u.name}
-                                      </SelectItem>
-                                    ))}
-                                  </SelectContent>
-                                </Select>
-                              </TableCell>
+                              <TableCell>{item.unitName}</TableCell>
                               <TableCell>
                                 <Input
                                   type="number"

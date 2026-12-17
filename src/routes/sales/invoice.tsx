@@ -1,3 +1,14 @@
+import { useSaleWarehouse } from "@/hooks/use-sale-warehouse";
+import { unitFactor as warehouseUnitFactor } from "@/lib/product-units";
+import { useActiveSaleOwner } from "@/hooks/use-active-sale-owner";
+import { useUnconfirmedSales } from "@/hooks/use-unconfirmed-sales";
+import { UnconfirmedSalesNotice } from "@/components/UnconfirmedSalesNotice";
+import { SaleLineWarehouse } from "@/components/SaleLineWarehouse";
+import { NewSalesCustomerDialog } from "@/components/NewSalesCustomerDialog";
+import { shareInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
+import { shareInvoiceImage } from "@/lib/invoice-image";
+import { invoiceLocation } from "@/lib/invoice-location";
+import { shelfLocation } from "@/lib/shelf-location";
 import { useSalesCustomers, type SalesCustomer as Customer } from "@/hooks/use-sales-customers";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { createFileRoute } from "@tanstack/react-router";
@@ -40,9 +51,15 @@ import { useAuth } from "@/lib/use-auth";
 import { findByCode, PRICE_TIERS, getPriceByKey, type PriceKey } from "@/lib/inventory-utils";
 import { supabase } from "@/integrations/supabase/client";
 import { shareTextOrFile } from "@/lib/share";
-import { unitsForProduct, unitFactor } from "@/lib/product-units";
 import type { Tables } from "@/integrations/supabase/types";
-import { postSaleDocument, queueNewSale, saveSaleDraft } from "@/lib/sales-documents";
+import {
+  singleSalePayment,
+  postSaleDocument,
+  SalePostingOutcomeUnknownError,
+  queueNewSale,
+  saleLinePercentDiscount,
+  saveSaleDraft,
+} from "@/lib/sales-documents";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -119,6 +136,8 @@ type HeldInvoice = {
   invoiceDate: string;
   dueDate: string;
   paymentTerms: string;
+  splitMode: boolean;
+  splitPayments: SplitPayment[];
   currency: string;
   exchangeRate: number;
   notes: string;
@@ -138,20 +157,48 @@ const PRICE_TIER_LABELS: Record<PriceKey, string> = {
   price_special: "خاص",
 };
 
-function SalesInvoicePage() {
-  const { canAction, session } = useAuth();
+export function SalesInvoicePage() {
+  const { session } = useAuth();
+  return <SalesInvoiceScreen key={session?.user.id ?? "anonymous"} />;
+}
+
+function SalesInvoiceScreen() {
+  const { canAction, canField, session } = useAuth();
+  const unconfirmed = useUnconfirmedSales(session?.user.id);
+  const isCurrentSaleOwner = useActiveSaleOwner(session?.user.id);
   const user = session?.user;
-  const { products: inventoryProducts, qty, units, warehouses, exchangeRates } = useInventory();
+  const {
+    products: inventoryProducts,
+    qty,
+    units,
+    warehouses,
+    exchangeRates,
+    shelfStock,
+    settings,
+  } = useInventory();
   const [products, setProducts] = useState<Product[]>([]);
-  const { customers, offline, missingOffline } = useSalesCustomers();
+  const { customers, offline, missingOffline, upsertCustomer } = useSalesCustomers();
   const [reps, setReps] = useState<SalesRep[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
+  const [showNewCustomer, setShowNewCustomer] = useState(false);
+  const [sharingFile, setSharingFile] = useState(false);
+  const [lastPostedInvoice, setLastPostedInvoice] = useState<{
+    pdf: InvoicePdfData;
+    locations: { full: string | null; basic: string | null }[];
+  } | null>(null);
   const [selectedRep, setSelectedRep] = useState<string>("");
   const [warehouseChoice, setSelectedWarehouse] = useState("");
   const selectedWarehouse = warehouses.some((warehouse) => warehouse.id === warehouseChoice)
     ? warehouseChoice
     : (warehouses[0]?.id ?? "");
+  const { automatic: autoWarehouse, pick: pickWarehouse } = useSaleWarehouse(
+    session?.user.id,
+    canField("quantity"),
+    warehouses,
+    qty,
+    cart,
+  );
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10));
   const [dueDate, setDueDate] = useState("");
   const [paymentTerms, setPaymentTerms] = useState("cash");
@@ -162,7 +209,6 @@ function SalesInvoicePage() {
   const [exchangeRate, setExchangeRate] = useState(1);
   const [notes, setNotes] = useState("");
   const [referenceNo, setReferenceNo] = useState("");
-  const [productUnitFactors, setProductUnitFactors] = useState<Record<string, number>>({});
   const [editingLine, setEditingLine] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isPosting, setIsPosting] = useState(false);
@@ -205,19 +251,40 @@ function SalesInvoicePage() {
     return { subtotal, discount, taxable, tax, total };
   }, [cart, taxRate]);
 
+  const electronic = !splitMode && paymentTerms !== "cash" && paymentTerms !== "credit";
+  const collected = splitMode || paymentTerms !== "credit";
+  const drawer = splitMode
+    ? splitPayments.some((p) => p.method === "cash" && p.amount > 0)
+    : paymentTerms === "cash";
   const splitTotal = splitPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
   const splitRemaining = Math.round((totals.total - splitTotal) * 100) / 100;
-  const splitBalanced = Math.abs(splitRemaining) < 0.01;
+  const splitBalanced =
+    Math.abs(splitRemaining) < 0.01 &&
+    splitPayments.every((p) => Number.isFinite(p.amount) && p.amount >= 0);
 
   async function addToCart(product: Product) {
-    const stock = qty(product.id, selectedWarehouse);
+    const warehouseId = autoWarehouse
+      ? pickWarehouse(product.id, warehouseUnitFactor(product, product.unit))
+      : selectedWarehouse;
+    if (!warehouseId && autoWarehouse) {
+      toast.error("لا يوجد مستودع لديه رصيد يكفي الكمية المطلوبة");
+      return;
+    }
+    if (!warehouseId) return;
+    const stock = qty(product.id, warehouseId);
     if (stock <= 0) {
       toast.error("غير متوفر في المخزن المحدد");
       return;
     }
-    const existing = cart.find((i) => i.product.id === product.id && i.price === product.price);
+    const existing = cart.find(
+      (i) =>
+        i.product.id === product.id &&
+        i.price === product.price &&
+        i.warehouseId === warehouseId &&
+        (!autoWarehouse || i.unitName === product.unit),
+    );
     if (existing) {
-      if (existing.qty >= stock) {
+      if (!autoWarehouse && existing.qty >= stock) {
         toast.error("الكمية تتجاوز المخزون");
         return;
       }
@@ -227,19 +294,14 @@ function SalesInvoicePage() {
             ? {
                 ...i,
                 qty: i.qty + 1,
+                lineDiscountYER: i.lineDiscountPct
+                  ? saleLinePercentDiscount(i.price, i.qty + 1, i.lineDiscountPct)
+                  : i.lineDiscountYER,
               }
             : i,
         ),
       );
     } else {
-      const cap = product.pack_capacity ?? 1;
-      const factor = unitsForProduct({ pack_capacity: Number(cap) }).find(
-        (u) => u.name === product.unit
-      )?.factor ?? 1;
-      setProductUnitFactors((prev) => ({
-        ...prev,
-        [product.id]: factor,
-      }));
       setCart((c) => [
         ...c,
         {
@@ -248,7 +310,7 @@ function SalesInvoicePage() {
           qty: 1,
           price: product.price,
           tier: "price",
-          warehouseId: selectedWarehouse,
+          warehouseId: warehouseId,
           unitName: product.unit,
           bonusQty: 0,
           lineDiscountPct: 0,
@@ -261,13 +323,24 @@ function SalesInvoicePage() {
   }
 
   function updateLine(id: string, patch: Partial<CartItem>) {
-    setCart((c) => c.map((i) => (i.id === id ? { ...i, ...patch } : i)));
-  }
-
-  function recalcLine(line: CartItem) {
-    const lineTotal = line.price * line.qty;
-    const discountYER = Math.round(((lineTotal * line.lineDiscountPct) / 100) * 100) / 100;
-    updateLine(line.id, { lineDiscountYER: discountYER });
+    setCart((c) =>
+      c.map((item) => {
+        if (item.id !== id) return item;
+        const updated = { ...item, ...patch };
+        if (
+          patch.qty !== undefined ||
+          patch.price !== undefined ||
+          patch.lineDiscountPct !== undefined
+        ) {
+          updated.lineDiscountYER = saleLinePercentDiscount(
+            updated.price,
+            updated.qty,
+            updated.lineDiscountPct,
+          );
+        }
+        return updated;
+      }),
+    );
   }
 
   function removeLine(id: string) {
@@ -282,10 +355,15 @@ function SalesInvoicePage() {
       warehouseId: selectedWarehouse,
       currencyCode: currency,
       paymentMethod: splitMode ? "mixed" : paymentTerms,
-      onCredit: splitMode ? false : paymentTerms !== "cash",
+      onCredit: !collected,
+      affectsDrawer: drawer,
+      walletId: walletOptions.find((w) => w.name === paymentTerms)?.id,
       headerTaxYer: totals.tax,
       notes: [
         notes,
+        selectedRep
+          ? `المندوب: ${reps.find((rep) => rep.id === selectedRep)?.name ?? selectedRep}`
+          : "",
         referenceNo ? `مرجع: ${referenceNo}` : "",
         dueDate ? `الاستحقاق: ${dueDate}` : "",
       ]
@@ -299,10 +377,6 @@ function SalesInvoicePage() {
         tier: item.tier,
         warehouseId: item.warehouseId,
         unitName: item.unitName,
-        conversionFactor: productUnitFactors[item.product.id] ?? unitFactor(
-          { pack_capacity: item.product.pack_capacity },
-          item.unitName
-        ),
         bonusQty: item.bonusQty,
         lineDiscountYer: item.lineDiscountYER,
         note: item.note,
@@ -312,8 +386,10 @@ function SalesInvoicePage() {
 
   async function persistDraft() {
     const saved = await saveSaleDraft(draftInput());
-    setInvoiceId(saved.id);
-    setInvoiceNumber(saved.number);
+    if (isCurrentSaleOwner()) {
+      setInvoiceId(saved.id);
+      setInvoiceNumber(saved.number);
+    }
     return saved;
   }
 
@@ -329,9 +405,9 @@ function SalesInvoicePage() {
     setIsSaving(true);
     try {
       await persistDraft();
-      toast.success("حُفظ كمسودة");
+      if (isCurrentSaleOwner()) toast.success("حُفظ كمسودة");
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      if (isCurrentSaleOwner()) toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       setIsSaving(false);
     }
@@ -365,14 +441,45 @@ function SalesInvoicePage() {
     else toast.info("تم تجهيز الفاتورة للمشاركة");
   }
 
+  async function sharePostedInvoice(kind: "pdf" | "image") {
+    if (!lastPostedInvoice || sharingFile) return;
+    setSharingFile(true);
+    try {
+      const showLocation = canField("shelf");
+      const invoice: InvoicePdfData = {
+        ...lastPostedInvoice.pdf,
+        showLocation,
+        items: lastPostedInvoice.pdf.items.map((item, index) => {
+          return {
+            ...item,
+            location: showLocation
+              ? (lastPostedInvoice.locations[index]?.[canField("quantity") ? "full" : "basic"] ??
+                null)
+              : null,
+          };
+        }),
+      };
+      const result = await (kind === "pdf" ? shareInvoicePdf(invoice) : shareInvoiceImage(invoice));
+      if (result === "downloaded") toast.info("تم تنزيل الفاتورة؛ يمكنك إرفاقها في واتساب");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "تعذر تجهيز الفاتورة");
+    } finally {
+      setSharingFile(false);
+    }
+  }
+
   async function postInvoice(printAfterPosting: boolean) {
+    if (unconfirmed.invoiceIds.length) {
+      toast.error("تحقق من الفواتير التي لم تُؤكد قبل ترحيل بيع جديد");
+      return;
+    }
     if (isPosting || isSaving) return;
     if (!canAction("sales.post")) {
       toast.error("غير مصرح بالترحيل");
       return;
     }
-    if (splitMode && !navigator.onLine) {
-      toast.error("الدفع المقسّم يحتاج اتصالًا بالإنترنت. بقيت السلة كما هي.");
+    if ((splitMode || electronic) && !navigator.onLine) {
+      toast.error("الدفع الإلكتروني أو المقسّم يحتاج اتصالًا بالإنترنت. بقيت السلة كما هي.");
       return;
     }
     if (cart.length === 0) {
@@ -387,8 +494,9 @@ function SalesInvoicePage() {
       toast.error(`أكمل المدفوعات؛ المتبقي ${splitRemaining.toFixed(2)}`);
       return;
     }
-    if (!selectedCustomer && (splitMode || paymentTerms !== "cash")) {
-      if (!confirm("لا يوجد عميل. المتابعة كبيع نقدي؟")) return;
+    if (!selectedCustomer && !collected) {
+      toast.error("اختر عميلًا للبيع الآجل");
+      return;
     }
     setIsPosting(true);
     try {
@@ -396,14 +504,18 @@ function SalesInvoicePage() {
         const rate = Number(
           exchangeRates.find((row) => row.currency_code === currency)?.rate_to_yer,
         );
-        await queueNewSale(draftInput(), rate);
+        await queueNewSale(draftInput(), rate, session?.user.id);
+        if (!isCurrentSaleOwner()) return;
+        setLastPostedInvoice(null);
         toast.info("حُفظ البيع على هذا الجهاز؛ سيُرحّل عند عودة الاتصال");
         resetForm();
         return;
       }
       const saved = await persistDraft();
+      if (!isCurrentSaleOwner()) return;
       const invId = saved.id;
       const invNum = saved.number;
+
       const posted = await postSaleDocument(
         invId,
         splitMode
@@ -414,16 +526,63 @@ function SalesInvoicePage() {
                 amount: Number(p.amount) || 0,
                 wallet_id: walletOptions.find((w) => w.name === p.method)?.id ?? "",
               }))
-          : undefined,
+          : singleSalePayment(draftInput(), saved.paidAmount),
+        session?.user.id,
       );
+      if (!isCurrentSaleOwner()) return;
       if (posted === "queued") {
-        toast.info("لا يوجد اتصال؛ سيُرحَّل البيع عند عودة الاتصال");
+        setLastPostedInvoice(null);
+        toast.info("لم يتأكد ترحيل الفاتورة؛ حُفظ طلب المزامنة");
       } else {
         toast.success(`تم الترحيل - فاتورة #${invNum}`);
+        setLastPostedInvoice({
+          locations: cart.map((item) => ({
+            full: invoiceLocation(
+              item.product,
+              item.warehouseId,
+              warehouses,
+              shelfStock,
+              canField("shelf"),
+              canField("quantity"),
+            ),
+            basic: invoiceLocation(
+              item.product,
+              item.warehouseId,
+              warehouses,
+              [],
+              canField("shelf"),
+              false,
+            ),
+          })),
+          pdf: {
+            number: String(invNum),
+            date: invoiceDate,
+            customer: selectedCustomer?.name || "نقدي",
+            businessName: settings?.business_name || settings?.shop_name || "فاتورة مبيعات",
+            address: settings?.address ?? null,
+            phone: settings?.contact_numbers || settings?.phone || null,
+            logoUrl: settings?.logo_url ?? null,
+            items: cart.map((item) => ({
+              name: item.product.name,
+              unit: item.unitName,
+              bonusQty: item.bonusQty,
+              note: item.note,
+              quantity: item.qty,
+              unitPrice: item.price,
+              total: item.price * item.qty - item.lineDiscountYER,
+            })),
+            subtotal: totals.subtotal,
+            discount: totals.discount,
+            tax: totals.tax,
+            total: totals.total,
+          },
+        });
         if (printAfterPosting) printInvoice(invId, invNum);
       }
       resetForm();
     } catch (e: unknown) {
+      if (e instanceof SalePostingOutcomeUnknownError) unconfirmed.mark(e.invoiceId);
+      if (!isCurrentSaleOwner()) return;
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       setIsPosting(false);
@@ -441,9 +600,9 @@ function SalesInvoicePage() {
       discount_yer: totals.discount,
       tax_yer: totals.tax,
       total_yer: totals.total,
-      paid_amount: paymentTerms === "cash" ? totals.total : 0,
-      payment_method: paymentTerms,
-      affects_drawer: paymentTerms === "cash",
+      paid_amount: splitMode ? splitTotal : collected ? totals.total : 0,
+      payment_method: splitMode ? "mixed" : paymentTerms,
+      affects_drawer: drawer,
       status: st,
       notes,
       reference_no: referenceNo,
@@ -451,6 +610,13 @@ function SalesInvoicePage() {
       invoice_date: invoiceDate,
       due_date: dueDate || null,
     };
+  }
+
+  function escapePrint(value: string) {
+    return value.replace(
+      /[&<>"']/g,
+      (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!,
+    );
   }
 
   function printInvoice(invId: string, num: string) {
@@ -474,28 +640,30 @@ function SalesInvoicePage() {
         @media print{body{padding:0}button{display:none}}
       </style></head><body>
         <div class="header">
-          <div><div class="title">فاتورة مبيعات</div><div>#${num}</div></div>
+          <div><div class="title">فاتورة مبيعات</div><div>#${escapePrint(num)}</div></div>
           <div style="text-align:left">${new Date().toLocaleString("ar-SA")}</div>
         </div>
         <div class="info">
-          <div><b>العميل:</b> ${selectedCustomer?.name || "نقدي"}</div>
-          <div><b>المندوب:</b> ${reps.find((r) => r.id === selectedRep)?.name || "-"}</div>
-          <div><b>المستودع:</b> ${warehouses.find((w) => w.id === selectedWarehouse)?.name || "-"}</div>
-          <div><b>التاريخ:</b> ${invoiceDate}</div>
-          <div><b>الاستحقاق:</b> ${dueDate || "-"}</div>
+          <div><b>العميل:</b> ${escapePrint(selectedCustomer?.name || "نقدي")}</div>
+          <div><b>المندوب:</b> ${escapePrint(reps.find((r) => r.id === selectedRep)?.name || "-")}</div>
+          <div><b>المستودع:</b> ${escapePrint(warehouses.find((w) => w.id === selectedWarehouse)?.name || "-")}</div>
+          <div><b>التاريخ:</b> ${escapePrint(invoiceDate)}</div>
+          <div><b>الاستحقاق:</b> ${escapePrint(dueDate || "-")}</div>
           <div><b>الشروط:</b> ${paymentTerms === "cash" ? "نقدي" : paymentTerms === "credit" ? "آجل" : "شبكة"}</div>
-          <div><b>العملة:</b> ${currency} (${exchangeRate})</div>
+          <div><b>العملة:</b> ${escapePrint(currency)} (${exchangeRate})</div>
         </div>
         <table>
-          <thead><tr><th>#</th><th>الصنف</th><th>الوحدة</th><th>الكمية</th><th>السعر</th><th>خصم%</th><th>خصم</th><th>الإجمالي</th></tr></thead>
+          <thead><tr><th>#</th><th>الصنف</th><th>المستودع</th>${canField("shelf") ? "<th>الرف</th>" : ""}<th>الوحدة</th><th>الكمية</th><th>السعر</th><th>خصم%</th><th>خصم</th><th>الإجمالي</th></tr></thead>
           <tbody>
             ${cart
               .map(
                 (item, idx) => `
               <tr>
                 <td>${idx + 1}</td>
-                <td>${item.product.name}${item.note ? "<br><small>" + item.note + "</small>" : ""}</td>
-                <td>${item.unitName}</td>
+                <td>${escapePrint(item.product.name)}${item.note ? "<br><small>" + escapePrint(item.note) + "</small>" : ""}</td>
+                <td>${escapePrint(warehouses.find((w) => w.id === item.warehouseId)?.name ?? "—")}</td>
+                ${canField("shelf") ? `<td>${escapePrint(shelfLocation(item.product, item.warehouseId, shelfStock, true, canField("quantity")) ?? "—")}</td>` : ""}
+                <td>${escapePrint(item.unitName)}</td>
                 <td>${item.qty}</td>
                 <td>${item.price.toFixed(2)}</td>
                 <td>${item.lineDiscountPct}%</td>
@@ -519,12 +687,12 @@ function SalesInvoicePage() {
                 .filter((p) => Number(p.amount) > 0)
                 .map(
                   (p) =>
-                    `<tr><td>${p.method}</td><td>${(Number(p.amount) || 0).toFixed(2)}</td></tr>`,
+                    `<tr><td>${escapePrint(p.method)}</td><td>${(Number(p.amount) || 0).toFixed(2)}</td></tr>`,
                 )
                 .join("")}</table>`
             : ""
         }
-        ${notes ? `<div><b>ملاحظات:</b> ${notes}</div>` : ""}
+        ${notes ? `<div><b>ملاحظات:</b> ${escapePrint(notes)}</div>` : ""}
         <script>window.onload=()=>{window.print()}</script>
       </body></html>
     `);
@@ -546,6 +714,8 @@ function SalesInvoicePage() {
       invoiceDate,
       dueDate,
       paymentTerms,
+      splitMode,
+      splitPayments,
       currency,
       exchangeRate,
       notes,
@@ -567,6 +737,8 @@ function SalesInvoicePage() {
     setInvoiceDate(held.invoiceDate);
     setDueDate(held.dueDate);
     setPaymentTerms(held.paymentTerms);
+    setSplitMode(held.splitMode);
+    setSplitPayments(held.splitPayments);
     setCurrency(held.currency);
     setExchangeRate(held.exchangeRate);
     setNotes(held.notes);
@@ -611,6 +783,7 @@ function SalesInvoicePage() {
 
   return (
     <AppShell title="فاتورة مبيعات مفصّلة">
+      <UnconfirmedSalesNotice {...unconfirmed} />
       <div className="space-y-6" dir="rtl">
         {heldInvoices.length > 0 && (
           <div className="rounded-lg border bg-warning-soft p-3">
@@ -676,6 +849,20 @@ function SalesInvoicePage() {
                 </Button>
                 <Button
                   variant="outline"
+                  onClick={() => sharePostedInvoice("pdf")}
+                  disabled={!lastPostedInvoice || sharingFile}
+                >
+                  آخر فاتورة PDF
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => sharePostedInvoice("image")}
+                  disabled={!lastPostedInvoice || sharingFile}
+                >
+                  آخر فاتورة صورة
+                </Button>
+                <Button
+                  variant="outline"
                   size="icon"
                   title="طباعة الفاتورة"
                   aria-label="طباعة الفاتورة"
@@ -720,6 +907,15 @@ function SalesInvoicePage() {
                         ))}
                       </SelectContent>
                     </Select>
+                    {canAction("customers.manage") && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setShowNewCustomer(true)}
+                      >
+                        عميل جديد
+                      </Button>
+                    )}
                     {missingOffline && (
                       <p className="text-sm text-muted-foreground">
                         افتح شاشة المبيعات مع اتصال لحفظ قائمة العملاء.
@@ -747,9 +943,16 @@ function SalesInvoicePage() {
                       ))}
                     </SelectContent>
                   </Select>
+                  <p className="text-xs text-muted-foreground">
+                    يُحفظ اسم المندوب ضمن الملاحظات؛ لا يظهر في تقارير المندوبين حتى يُضاف ربطه على
+                    الخادم.
+                  </p>
                 </div>
                 <div>
                   <Label htmlFor="invoice-field-3">المستودع</Label>
+                  {autoWarehouse && (
+                    <p className="text-xs text-muted-foreground">اختيار تلقائي للبنود الجديدة</p>
+                  )}
                   <Select value={selectedWarehouse} onValueChange={setSelectedWarehouse}>
                     <SelectTrigger id="invoice-field-3">
                       <SelectValue placeholder="اختر" />
@@ -799,6 +1002,11 @@ function SalesInvoicePage() {
                       ))}
                     </SelectContent>
                   </Select>
+                  {!splitMode && paymentTerms !== "cash" && paymentTerms !== "credit" && (
+                    <p className="text-xs text-muted-foreground" role="status">
+                      يُسجّل المبلغ كدفعة إلكترونية عند الترحيل دون إضافته إلى درج النقد.
+                    </p>
+                  )}
                 </div>
                 <div>
                   <Button
@@ -944,12 +1152,21 @@ function SalesInvoicePage() {
               <ProductSearch
                 products={products.map((product) => ({
                   ...product,
-                  attributes: { stock: qty(product.id, selectedWarehouse) },
+                  attributes: {
+                    stock: autoWarehouse
+                      ? Number(
+                          Boolean(
+                            pickWarehouse(product.id, warehouseUnitFactor(product, product.unit)),
+                          ),
+                        )
+                      : qty(product.id, selectedWarehouse),
+                  },
                 }))}
                 onSelect={(product) => {
                   const selected = products.find((item) => item.id === product.id);
                   if (selected) void addToCart(selected);
                 }}
+                showStock={canField("quantity") && !autoWarehouse}
                 minStock={1}
                 placeholder="ابحث باسم الصنف أو الكود أو الباركود"
                 maxResults={20}
@@ -960,6 +1177,8 @@ function SalesInvoicePage() {
                     <TableRow>
                       <TableHead className="w-10">#</TableHead>
                       <TableHead className="min-w-48">الصنف</TableHead>
+                      {canField("shelf") && <TableHead>الرف</TableHead>}
+                      <TableHead>المستودع</TableHead>
                       <TableHead className="w-24">الوحدة</TableHead>
                       <TableHead className="w-20">الكمية</TableHead>
                       <TableHead className="w-24">السعر</TableHead>
@@ -972,7 +1191,10 @@ function SalesInvoicePage() {
                   <TableBody>
                     {cart.length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={9} className="text-center py-8 text-muted-foreground">
+                        <TableCell
+                          colSpan={canField("shelf") ? 11 : 10}
+                          className="text-center py-8 text-muted-foreground"
+                        >
                           لا توجد أصناف في الفاتورة
                         </TableCell>
                       </TableRow>
@@ -987,27 +1209,35 @@ function SalesInvoicePage() {
                               <div className="text-xs text-muted-foreground">{item.note}</div>
                             )}
                           </TableCell>
-                           <TableCell>
-                             <Select
-                               value={item.unitName}
-                               onValueChange={(v) => {
-                                 const oldFactor = productUnitFactors[item.product.id] ?? unitFactor(
-                                   { pack_capacity: item.product.pack_capacity },
-                                   item.unitName
-                                 );
-                                 const newFactor = unitFactor(
-                                   { pack_capacity: item.product.pack_capacity },
-                                   v
-                                 );
-                                 const priceAdjustment = oldFactor / newFactor;
-                                 const newPrice = Math.round((item.price * priceAdjustment) * 100) / 100;
-                                 setProductUnitFactors((prev) => ({
-                                   ...prev,
-                                   [item.product.id]: newFactor,
-                                 }));
-                                 updateLine(item.id, { unitName: v, price: newPrice });
-                               }}
-                             >
+                          {canField("shelf") && (
+                            <TableCell>
+                              {shelfLocation(
+                                item.product,
+                                item.warehouseId,
+                                shelfStock,
+                                true,
+                                canField("quantity"),
+                              ) ?? "—"}
+                            </TableCell>
+                          )}
+                          <TableCell>
+                            <SaleLineWarehouse
+                              productName={item.product.name}
+                              productId={item.product.id}
+                              warehouseId={item.warehouseId}
+                              warehouses={warehouses}
+                              qty={qty}
+                              canSeeQuantity={canField("quantity")}
+                              onChange={(warehouseId) => updateLine(item.id, { warehouseId })}
+                            />
+                          </TableCell>
+                          <TableCell>
+                            <Select
+                              value={item.unitName}
+                              onValueChange={(v) => {
+                                updateLine(item.id, { unitName: v });
+                              }}
+                            >
                               <SelectTrigger className="w-full h-8 text-xs">
                                 <SelectValue />
                               </SelectTrigger>
@@ -1033,7 +1263,6 @@ function SalesInvoicePage() {
                               onChange={(e) => {
                                 const n = Number(e.target.value) || 1;
                                 updateLine(item.id, { qty: n });
-                                recalcLine({ ...item, qty: n });
                               }}
                               className="w-full min-w-20 text-center font-bold tabular-nums"
                             />
@@ -1047,7 +1276,6 @@ function SalesInvoicePage() {
                                   const newPrice =
                                     getPriceByKey(item.product, newTier) ?? item.price;
                                   updateLine(item.id, { tier: newTier, price: newPrice });
-                                  recalcLine({ ...item, tier: newTier, price: newPrice });
                                 }}
                               >
                                 <SelectTrigger className="w-full h-8 text-xs">
@@ -1069,7 +1297,6 @@ function SalesInvoicePage() {
                                 onChange={(e) => {
                                   const n = Number(e.target.value) || 0;
                                   updateLine(item.id, { price: n });
-                                  recalcLine({ ...item, price: n });
                                 }}
                                 className="w-full min-w-20 text-center font-bold tabular-nums"
                                 readOnly={!canAction("sales.override_price")}
@@ -1087,7 +1314,6 @@ function SalesInvoicePage() {
                               onChange={(e) => {
                                 const n = Number(e.target.value) || 0;
                                 updateLine(item.id, { lineDiscountPct: n });
-                                recalcLine({ ...item, lineDiscountPct: n });
                               }}
                               className="w-full min-w-20 text-center font-bold tabular-nums"
                             />
@@ -1175,25 +1401,27 @@ function SalesInvoicePage() {
               <div className="flex justify-between gap-3 text-sm">
                 <span className="text-muted-foreground">طريقة الدفع</span>
                 <span className="font-bold">
-                  {paymentTerms === "cash"
-                    ? "نقدي"
-                    : paymentTerms === "credit"
-                      ? "آجل"
-                      : paymentTerms === "card"
-                        ? "بطاقة"
-                        : "محفظة"}
+                  {splitMode
+                    ? "متعدد"
+                    : paymentTerms === "cash"
+                      ? "نقدي"
+                      : paymentTerms === "credit"
+                        ? "آجل"
+                        : paymentTerms === "card"
+                          ? "بطاقة"
+                          : "محفظة"}
                 </span>
               </div>
               <div className="flex justify-between gap-3 text-sm">
                 <span className="text-muted-foreground">المدفوع</span>
                 <span dir="ltr" className="font-bold tabular-nums">
-                  {(paymentTerms === "cash" ? totals.total : 0).toFixed(2)}
+                  {(splitMode ? splitTotal : collected ? totals.total : 0).toFixed(2)}
                 </span>
               </div>
               <div className="flex justify-between gap-3 rounded-md bg-secondary px-3 py-3 font-bold">
                 <span>المتبقي</span>
                 <span dir="ltr" className="tabular-nums text-primary">
-                  {(paymentTerms === "cash" ? 0 : totals.total).toFixed(2)}
+                  {(splitMode ? splitRemaining : collected ? 0 : totals.total).toFixed(2)}
                 </span>
               </div>
             </section>
@@ -1242,6 +1470,15 @@ function SalesInvoicePage() {
           </aside>
         </main>
       </div>
+      <NewSalesCustomerDialog
+        key={session?.user.id}
+        open={showNewCustomer}
+        onOpenChange={setShowNewCustomer}
+        onCreated={(customer) => {
+          upsertCustomer(customer);
+          setSelectedCustomer(customer);
+        }}
+      />
     </AppShell>
   );
 }

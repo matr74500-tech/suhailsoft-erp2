@@ -16,19 +16,44 @@ function fmt(value: unknown): string {
   return String(value);
 }
 
-function ConflictCard({ item, refresh }: { item: QueuedRpc; refresh: () => Promise<void> }) {
+function ConflictCard({
+  item,
+  ownerId,
+  canField,
+  refresh,
+}: {
+  item: QueuedRpc;
+  ownerId: string;
+  canField: (key: string) => boolean;
+  refresh: () => Promise<void>;
+}) {
   const conflict = item.conflict;
   if (!conflict) return null;
   const fields = ["name", "price", "cost", "unit", "factor", "supplier"] as const;
-  const rows = fields.filter((field) => field in conflict.local || field in conflict.server);
+  const rows = fields.filter(
+    (field) =>
+      canField(field === "factor" ? "unit" : field) &&
+      (field in conflict.local || field in conflict.server),
+  );
+  const run = async (action: () => Promise<unknown>) => {
+    try {
+      await action();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "تعذّرت معالجة العملية المعلّقة");
+    } finally {
+      await refresh();
+    }
+  };
   return (
     <div className="w-full rounded-lg border border-input bg-card p-3 text-sm space-y-2">
       <div className="font-semibold">
-        {fmt(
-          (conflict.server as Record<string, unknown>)["name"] ??
-            (conflict.local as Record<string, unknown>)["name"] ??
-            item.name,
-        )}
+        {canField("name")
+          ? fmt(
+              (conflict.server as Record<string, unknown>)["name"] ??
+                (conflict.local as Record<string, unknown>)["name"] ??
+                item.name,
+            )
+          : item.name}
       </div>
       {rows.length > 0 && (
         <div className="grid gap-1">
@@ -54,11 +79,10 @@ function ConflictCard({ item, refresh }: { item: QueuedRpc; refresh: () => Promi
         <Button
           size="sm"
           onClick={() =>
-            void (async () => {
-              await clearRpcConflict(item.id);
+            void run(async () => {
+              await clearRpcConflict(item.id, ownerId);
               await syncQueuedRpc({ forceIds: [item.id] });
-              void refresh();
-            })()
+            })
           }
         >
           اعتماد تعديدي
@@ -67,10 +91,9 @@ function ConflictCard({ item, refresh }: { item: QueuedRpc; refresh: () => Promi
           size="sm"
           variant="outline"
           onClick={() =>
-            void (async () => {
-              await removeRpc(item.id);
-              void refresh();
-            })()
+            void run(async () => {
+              await removeRpc(item.id, ownerId);
+            })
           }
         >
           اعتماد الخادم
@@ -79,10 +102,9 @@ function ConflictCard({ item, refresh }: { item: QueuedRpc; refresh: () => Promi
           size="sm"
           variant="secondary"
           onClick={() =>
-            void (async () => {
-              await markRpcManual(item.id);
-              void refresh();
-            })()
+            void run(async () => {
+              await markRpcManual(item.id, ownerId);
+            })
           }
         >
           تعديد يدويًا
@@ -93,16 +115,28 @@ function ConflictCard({ item, refresh }: { item: QueuedRpc; refresh: () => Promi
 }
 
 export function OfflineBanner() {
-  const { session } = useAuth();
-  const { sales, online, pendingCount, syncError, conflicts, manuals, update } = useOfflineSync();
-  const ownSales = sales.filter((item) => item.ownerId && item.ownerId === session?.user.id);
-  const hasConflicts = conflicts.length > 0;
-  const hasManuals = manuals.length > 0;
-  if (online && !hasConflicts && !hasManuals && pendingCount === 0 && !syncError) return null;
+  const { session, canField } = useAuth();
+  const { sales, online, pendingCount, syncError, storageError, conflicts, manuals, update } =
+    useOfflineSync();
+  const ownSales = storageError
+    ? []
+    : sales.filter((item) => item.ownerId && item.ownerId === session?.user.id);
+  const visibleConflicts =
+    !storageError && session?.user.id
+      ? conflicts.filter((item) => !item.ownerId || item.ownerId === session.user.id)
+      : [];
+  const visibleManuals =
+    !storageError && session?.user.id
+      ? manuals.filter((item) => !item.ownerId || item.ownerId === session.user.id)
+      : [];
+  const hasConflicts = visibleConflicts.length > 0;
+  const hasManuals = visibleManuals.length > 0;
+  if (online && !hasConflicts && !hasManuals && pendingCount === 0 && !syncError && !storageError)
+    return null;
   return (
     <div
       style={{
-        background: online && !syncError ? "#f59e0b" : "#b91c1c",
+        background: online && !syncError && !storageError ? "#f59e0b" : "#b91c1c",
         color: "white",
         textAlign: "center",
         padding: "6px",
@@ -112,15 +146,17 @@ export function OfflineBanner() {
         zIndex: 50,
       }}
     >
-      {!online
-        ? `أنت الآن دون اتصال؛ العمليات المحفوظة محليًا: ${pendingCount} — ستتم مزامنتها عند عودة الإنترنت.`
-        : pendingCount > 0
-          ? syncError
-            ? `تعذّرت مزامنة بعض العمليات (${pendingCount} عملية). ${syncError}`
-            : `جارٍ محاولة إعادة المزامنة: ${pendingCount} عملية بانتظار التنفيذ`
-          : syncError
-            ? `تعذرت مزامنة بعض العمليات. ${syncError}`
-            : "جميع العمليات تمت مزامنتها"}
+      {storageError
+        ? storageError
+        : !online
+          ? `أنت الآن دون اتصال؛ العمليات المحفوظة محليًا: ${pendingCount} — ستتم مزامنتها عند عودة الإنترنت.`
+          : pendingCount > 0
+            ? syncError
+              ? `تعذّرت مزامنة بعض العمليات (${pendingCount} عملية). ${syncError}`
+              : `جارٍ محاولة إعادة المزامنة: ${pendingCount} عملية بانتظار التنفيذ`
+            : syncError
+              ? `تعذرت مزامنة بعض العمليات. ${syncError}`
+              : "جميع العمليات تمت مزامنتها"}
       {ownSales.length > 0 && (
         <details className="max-h-48 overflow-auto">
           <summary className="cursor-pointer">
@@ -168,14 +204,20 @@ export function OfflineBanner() {
       {hasConflicts && (
         <div className="mt-2 flex flex-col items-center gap-2 text-sm">
           <div className="font-semibold">وجود تعارض أحدث بين تعديلك وتعديلات الآخرين — اختر:</div>
-          {conflicts.map((item) => (
-            <ConflictCard key={item.id} item={item} refresh={update} />
+          {visibleConflicts.map((item) => (
+            <ConflictCard
+              key={item.id}
+              item={item}
+              ownerId={session!.user.id}
+              canField={canField}
+              refresh={update}
+            />
           ))}
         </div>
       )}
       {hasManuals && (
         <div className="mt-2 text-sm font-semibold">
-          عدد العمليات التي تحتاج تعديلًا يدويًا: {manuals.length}
+          عدد العمليات التي تحتاج تعديلًا يدويًا: {visibleManuals.length}
         </div>
       )}
     </div>

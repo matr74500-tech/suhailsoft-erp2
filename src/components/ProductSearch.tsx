@@ -25,6 +25,7 @@ interface ProductSearchProps {
   onSelect: (product: Product) => void;
   warehouseId?: string;
   minStock?: number;
+  showStock?: boolean;
   placeholder?: string;
   className?: string;
   autoFocus?: boolean;
@@ -36,6 +37,7 @@ export function ProductSearch({
   onSelect,
   warehouseId,
   minStock = 1,
+  showStock = true,
   placeholder = "اكتب للبحث...",
   className,
   autoFocus = false,
@@ -232,16 +234,18 @@ export function ProductSearch({
                       maximumFractionDigits: 2,
                     })}
                   </span>
-                  <span
-                    className={cn(
-                      "text-[10px]",
-                      highlightedIndex === index
-                        ? "text-primary-foreground/80"
-                        : "text-muted-foreground",
-                    )}
-                  >
-                    مخزن: {Number(result.product.attributes?.["stock"] ?? 0)}
-                  </span>
+                  {showStock && (
+                    <span
+                      className={cn(
+                        "text-[10px]",
+                        highlightedIndex === index
+                          ? "text-primary-foreground/80"
+                          : "text-muted-foreground",
+                      )}
+                    >
+                      مخزن: {Number(result.product.attributes?.["stock"] ?? 0)}
+                    </span>
+                  )}
                 </div>
               </Button>
             ))}

@@ -1,3 +1,12 @@
+import { useSaleWarehouse } from "@/hooks/use-sale-warehouse";
+import { unitFactor as warehouseUnitFactor } from "@/lib/product-units";
+import { useActiveSaleOwner } from "@/hooks/use-active-sale-owner";
+import { useUnconfirmedSales } from "@/hooks/use-unconfirmed-sales";
+import { UnconfirmedSalesNotice } from "@/components/UnconfirmedSalesNotice";
+import { SaleLineWarehouse } from "@/components/SaleLineWarehouse";
+import { NewSalesCustomerDialog } from "@/components/NewSalesCustomerDialog";
+import { usePrefixedBarcode } from "@/hooks/use-prefixed-barcode";
+import { shareInvoiceImage } from "@/lib/invoice-image";
 import { catalogMatcher } from "@/lib/catalog-search";
 import { useHeldCarts } from "@/hooks/use-held-carts";
 import { availableProductsFirst } from "@/lib/sales-product-order";
@@ -41,9 +50,17 @@ import { AppShell } from "@/components/AppShell";
 import { useInventory, type Product } from "@/hooks/use-inventory";
 import { useAuth } from "@/lib/use-auth";
 import { findByCode, PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
-import { postSaleDocument, queueNewSale, saveSaleDraft } from "@/lib/sales-documents";
+import {
+  singleSalePayment,
+  postSaleDocument,
+  SalePostingOutcomeUnknownError,
+  queueNewSale,
+  saleLinePercentDiscount,
+  saveSaleDraft,
+} from "@/lib/sales-documents";
 import { buildWhatsAppUrl } from "@/lib/share";
 import { shareInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
+import { invoiceLocation } from "@/lib/invoice-location";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -133,9 +150,16 @@ function escapeReceiptText(value: string): string {
 }
 
 export function QuickSalePage() {
+  const { session } = useAuth();
+  return <QuickSaleScreen key={session?.user.id ?? "anonymous"} />;
+}
+
+function QuickSaleScreen() {
   const { canAction, canField, session } = useAuth();
-  const { products, qty, settings, warehouses, exchangeRates } = useInventory();
-  const { customers, offline, missingOffline } = useSalesCustomers();
+  const unconfirmed = useUnconfirmedSales(session?.user.id);
+  const isCurrentSaleOwner = useActiveSaleOwner(session?.user.id);
+  const { products, qty, settings, warehouses, exchangeRates, shelfStock } = useInventory();
+  const { customers, offline, missingOffline, upsertCustomer } = useSalesCustomers();
   const [cart, setCart] = useState<CartItem[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [customerQuery, setCustomerQuery] = useState("");
@@ -144,10 +168,18 @@ export function QuickSalePage() {
   const selectedWarehouse = warehouses.some((w) => w.id === warehouseChoice)
     ? warehouseChoice
     : (warehouses[0]?.id ?? "");
+  const { automatic: autoWarehouse, pick: pickWarehouse } = useSaleWarehouse(
+    session?.user.id,
+    canField("quantity"),
+    warehouses,
+    qty,
+    cart,
+  );
   const [paymentMethod, setPaymentMethod] = useState<"cash" | "card" | "wallet" | "credit">("cash");
   const [receivedAmount, setReceivedAmount] = useState(0);
   const [isPosting, setIsPosting] = useState(false);
   const [showCustomerDialog, setShowCustomerDialog] = useState(false);
+  const [showNewCustomerDialog, setShowNewCustomerDialog] = useState(false);
   const [showProductDialog, setShowProductDialog] = useState(false);
   const [showCalculator, setShowCalculator] = useState(false);
   const [calculatorValue, setCalculatorValue] = useState("");
@@ -162,6 +194,7 @@ export function QuickSalePage() {
     number: string;
     text: string;
     pdf: InvoicePdfData;
+    locations: { full: string | null; basic: string | null }[];
   } | null>(null);
   const [sharingPdf, setSharingPdf] = useState(false);
   const [heldCarts, setHeldCarts] = useHeldCarts<{
@@ -194,11 +227,12 @@ export function QuickSalePage() {
 
   const orderedProducts = useMemo(
     () =>
-      availableProductsFirst(
-        matchingProducts,
-        (product) => Boolean(selectedWarehouse) && qty(product.id, selectedWarehouse) > 0,
+      availableProductsFirst(matchingProducts, (product) =>
+        autoWarehouse
+          ? Boolean(pickWarehouse(product.id, warehouseUnitFactor(product, product.unit)))
+          : Boolean(selectedWarehouse) && qty(product.id, selectedWarehouse) > 0,
       ),
-    [matchingProducts, qty, selectedWarehouse],
+    [matchingProducts, qty, selectedWarehouse, autoWarehouse, pickWarehouse],
   );
 
   const postSaleEvent = useEffectEvent(postSale);
@@ -274,29 +308,58 @@ export function QuickSalePage() {
   const change = receivedAmount - totals.total;
 
   function addToCart(product: Product, quantity = 1, priceOverride?: number) {
-    if (!selectedWarehouse) {
+    const warehouseId = autoWarehouse
+      ? pickWarehouse(product.id, quantity * warehouseUnitFactor(product, product.unit))
+      : selectedWarehouse;
+    if (!warehouseId && autoWarehouse) {
+      toast.error("لا يوجد مستودع لديه رصيد يكفي الكمية المطلوبة");
+      return false;
+    }
+    if (!warehouseId) {
       toast.error("اختر مستودع أولاً");
       return false;
     }
-    const stock = qty(product.id, selectedWarehouse);
+    const stock = qty(product.id, warehouseId);
+    const reserved = cart
+      .filter((item) => item.product.id === product.id && item.warehouseId === warehouseId)
+      .reduce((sum, item) => sum + item.qty, 0);
     if (stock <= 0) {
       toast.error(`غير متوفر في المخزن المحدد: ${product.name}`);
+      return false;
+    }
+    if (!autoWarehouse && reserved + quantity > stock) {
+      toast.error("الكمية تتجاوز المخزون");
       return false;
     }
     const tier: PriceKey = "price";
     const price = priceOverride ?? product.price;
     const existingIndex = cart.findIndex(
-      (i) => i.product.id === product.id && i.price === price && i.tier === tier,
+      (i) =>
+        i.product.id === product.id &&
+        i.price === price &&
+        i.tier === tier &&
+        i.warehouseId === warehouseId &&
+        (!autoWarehouse || i.unitName === product.unit),
     );
     const existing = cart[existingIndex];
     if (existing) {
       const newQty = existing.qty + quantity;
-      if (newQty > stock) {
+      if (!autoWarehouse && newQty > stock) {
         toast.error("الكمية تتجاوز المخزون");
         return false;
       }
       setCart((c) =>
-        c.map((item, idx) => (idx === existingIndex ? { ...item, qty: newQty } : item)),
+        c.map((item, idx) =>
+          idx === existingIndex
+            ? {
+                ...item,
+                qty: newQty,
+                lineDiscountYER: item.lineDiscountPct
+                  ? saleLinePercentDiscount(item.price, newQty, item.lineDiscountPct)
+                  : item.lineDiscountYER,
+              }
+            : item,
+        ),
       );
     } else {
       setCart((c) => [
@@ -307,7 +370,7 @@ export function QuickSalePage() {
           qty: quantity,
           price,
           tier,
-          warehouseId: selectedWarehouse,
+          warehouseId: warehouseId,
           unitName: product.unit,
           lineDiscountPct: 0,
           lineDiscountYER: 0,
@@ -329,9 +392,11 @@ export function QuickSalePage() {
           patch.price !== undefined ||
           patch.lineDiscountPct !== undefined
         ) {
-          const lineTotal = updated.price * updated.qty;
-          const discountPct = updated.lineDiscountPct ?? 0;
-          const discountYER = Math.round(((lineTotal * discountPct) / 100) * 100) / 100;
+          const discountYER = saleLinePercentDiscount(
+            updated.price,
+            updated.qty,
+            updated.lineDiscountPct,
+          );
           return { ...updated, lineDiscountYER: discountYER };
         }
         return updated;
@@ -349,7 +414,13 @@ export function QuickSalePage() {
           toast.error("يتجاوز المخزون");
           return item;
         }
-        return { ...item, qty: newQty };
+        return {
+          ...item,
+          qty: newQty,
+          lineDiscountYER: item.lineDiscountPct
+            ? saleLinePercentDiscount(item.price, newQty, item.lineDiscountPct)
+            : item.lineDiscountYER,
+        };
       }),
     );
   }
@@ -373,6 +444,10 @@ export function QuickSalePage() {
   }
 
   async function postSale(printAfterPosting = true) {
+    if (unconfirmed.invoiceIds.length) {
+      toast.error("تحقق من الفواتير التي لم تُؤكد قبل ترحيل بيع جديد");
+      return;
+    }
     if (postingRef.current) return;
     if (cart.length === 0) {
       toast.error("السلة فارغة");
@@ -400,6 +475,7 @@ export function QuickSalePage() {
         warehouseId: selectedWarehouse,
         paymentMethod,
         onCredit: paymentMethod === "credit",
+        affectsDrawer: paymentMethod === "cash",
         headerDiscountYer: totals.invoiceDiscount,
         headerTaxYer: totals.tax,
         notes: [notes || `بيع سريع - ${paymentMethod}`, referenceNo ? `مرجع: ${referenceNo}` : ""]
@@ -418,15 +494,26 @@ export function QuickSalePage() {
       };
       if (!navigator.onLine) {
         const rate = Number(exchangeRates.find((row) => row.currency_code === "YER")?.rate_to_yer);
-        await queueNewSale(draft, rate);
+        await queueNewSale(draft, rate, session?.user.id);
+        if (!isCurrentSaleOwner()) return;
+        setLastInvoice(null);
         toast.info("حُفظ البيع على هذا الجهاز؛ سيُرحّل عند عودة الاتصال");
         clearAll(true);
         return;
       }
       const invoice = await saveSaleDraft(draft);
+      if (!isCurrentSaleOwner()) return;
       const invoiceNumber = invoice.number;
-      const posted = await postSaleDocument(invoice.id);
-      if (posted === "queued") toast.info("لا يوجد اتصال؛ سيُرحَّل البيع عند عودة الاتصال");
+      const posted = await postSaleDocument(
+        invoice.id,
+        singleSalePayment(draft, invoice.paidAmount),
+        session?.user.id,
+      );
+      if (!isCurrentSaleOwner()) return;
+      if (posted === "queued") {
+        setLastInvoice(null);
+        toast.info("لم يتأكد ترحيل الفاتورة؛ حُفظ طلب المزامنة");
+      }
       if (posted === "posted") {
         const text = [
           `فاتورة مبيعات #${invoiceNumber}`,
@@ -442,6 +529,24 @@ export function QuickSalePage() {
         setLastInvoice({
           number: String(invoiceNumber),
           text,
+          locations: cart.map((item) => ({
+            full: invoiceLocation(
+              item.product,
+              item.warehouseId,
+              warehouses,
+              shelfStock,
+              canField("shelf"),
+              canField("quantity"),
+            ),
+            basic: invoiceLocation(
+              item.product,
+              item.warehouseId,
+              warehouses,
+              [],
+              canField("shelf"),
+              false,
+            ),
+          })),
           pdf: {
             number: String(invoiceNumber),
             date: new Date().toLocaleString("en-GB"),
@@ -452,6 +557,8 @@ export function QuickSalePage() {
             logoUrl: settings?.logo_url ?? null,
             items: cart.map((item) => ({
               name: item.product.name,
+              unit: item.unitName,
+              note: item.note,
               quantity: item.qty,
               unitPrice: item.price,
               total: item.price * item.qty - item.lineDiscountYER,
@@ -468,6 +575,8 @@ export function QuickSalePage() {
       if (posted === "posted") toast.success(`تم البيع السريع #${invoiceNumber}`);
       clearAll(true);
     } catch (e: unknown) {
+      if (e instanceof SalePostingOutcomeUnknownError) unconfirmed.mark(e.invoiceId);
+      if (!isCurrentSaleOwner()) return;
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       postingRef.current = false;
@@ -475,11 +584,24 @@ export function QuickSalePage() {
     }
   }
 
-  async function sharePdf() {
+  async function shareFile(kind: "pdf" | "image") {
     if (!lastInvoice || sharingPdf) return;
     setSharingPdf(true);
     try {
-      const result = await shareInvoicePdf(lastInvoice.pdf);
+      const showLocation = canField("shelf");
+      const pdf: InvoicePdfData = {
+        ...lastInvoice.pdf,
+        showLocation,
+        items: lastInvoice.pdf.items.map((item, index) => {
+          return {
+            ...item,
+            location: showLocation
+              ? (lastInvoice.locations[index]?.[canField("quantity") ? "full" : "basic"] ?? null)
+              : null,
+          };
+        }),
+      };
+      const result = await (kind === "pdf" ? shareInvoicePdf(pdf) : shareInvoiceImage(pdf));
       if (result === "downloaded") toast.info("تم تنزيل الفاتورة؛ يمكنك إرفاقها في واتساب");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "تعذر تجهيز الفاتورة");
@@ -509,6 +631,7 @@ export function QuickSalePage() {
           .map(
             (i) => `
           <div class="flex"><span>${escapeReceiptText(i.product.name)} × ${i.qty}</span><span>${(i.price * i.qty).toFixed(2)}</span></div>
+          ${canField("shelf") ? `<div>المستودع / الرف: ${escapeReceiptText(invoiceLocation(i.product, i.warehouseId, warehouses, shelfStock, true, canField("quantity")) ?? "—")}</div>` : ""}
           ${i.lineDiscountYER > 0 ? `<div class="flex"><span>  خصم ${i.lineDiscountPct}%</span><span>-${i.lineDiscountYER.toFixed(2)}</span></div>` : ""}
         `,
           )
@@ -545,6 +668,8 @@ export function QuickSalePage() {
         return;
       }
       if (addToCart(product)) {
+        if (paymentMethod !== "credit")
+          requestAnimationFrame(() => receivedInputRef.current?.focus());
         if (!barcodeOnly) {
           setSearchQuery("");
           setShowProductDialog(false);
@@ -552,6 +677,24 @@ export function QuickSalePage() {
       }
     }
   }
+
+  usePrefixedBarcode(
+    !showCustomerDialog &&
+      !showNewCustomerDialog &&
+      !showProductDialog &&
+      !showCalculator &&
+      !showHoldDialog,
+    [barcodeInputRef, receivedInputRef],
+    (code) => {
+      const product = findByCode(products, code);
+      if (!product) {
+        toast.error("الصنف غير موجود");
+        return;
+      }
+      if (addToCart(product) && paymentMethod !== "credit")
+        requestAnimationFrame(() => receivedInputRef.current?.focus());
+    },
+  );
 
   function holdCart() {
     if (postingRef.current) return;
@@ -652,6 +795,7 @@ export function QuickSalePage() {
 
   return (
     <AppShell title="المبيعات السريعة">
+      <UnconfirmedSalesNotice {...unconfirmed} />
       <div className="space-y-6" dir="rtl">
         <SalesDocumentHeader
           mode="quick"
@@ -664,8 +808,13 @@ export function QuickSalePage() {
             <>
               <div className="flex flex-wrap items-center gap-3">
                 <Label htmlFor="quick-warehouse" className="text-muted-foreground">
-                  المستودع
+                  {autoWarehouse ? "مستودع رأس الفاتورة" : "المستودع"}
                 </Label>
+                {autoWarehouse && (
+                  <span className="text-xs text-muted-foreground">
+                    اختيار تلقائي للبنود الجديدة
+                  </span>
+                )}
                 <Select value={selectedWarehouse} onValueChange={setSelectedWarehouse}>
                   <SelectTrigger id="quick-warehouse" className="w-56 max-w-full">
                     <SelectValue placeholder="اختر المستودع" />
@@ -731,6 +880,9 @@ export function QuickSalePage() {
                       className="ps-11"
                     />
                   </div>
+                  <p className="text-xs text-muted-foreground">
+                    للمسح أثناء إدخال المبلغ اضبط الماسح لإرسال F8 قبل الرمز و Enter بعده.
+                  </p>
                 </div>
               </div>
               <div
@@ -749,7 +901,10 @@ export function QuickSalePage() {
                     <div className="min-w-0 flex-1">
                       <div className="font-bold">{p.name}</div>
                       <div className="text-xs text-muted-foreground">
-                        {p.code} · المتوفر: {formatNumber(qty(p.id, selectedWarehouse))}
+                        {p.code}
+                        {canField("quantity") &&
+                          !autoWarehouse &&
+                          ` · المتوفر: ${formatNumber(qty(p.id, selectedWarehouse))}`}
                       </div>
                     </div>
                     <span className="font-bold tabular-nums text-primary">
@@ -858,6 +1013,15 @@ export function QuickSalePage() {
                                 <span className="text-muted-foreground">ر.ي</span>
                               </span>
                             </div>
+                            <SaleLineWarehouse
+                              productName={item.product.name}
+                              productId={item.product.id}
+                              warehouseId={item.warehouseId}
+                              warehouses={warehouses}
+                              qty={qty}
+                              canSeeQuantity={canField("quantity")}
+                              onChange={(warehouseId) => updateLine(item.id, { warehouseId })}
+                            />
                             {item.lineDiscountPct > 0 && (
                               <span className="text-xs text-success">
                                 خصم {item.lineDiscountPct}%
@@ -1177,9 +1341,17 @@ export function QuickSalePage() {
                 variant="outline"
                 className="w-full min-h-12"
                 disabled={!lastInvoice || sharingPdf}
-                onClick={sharePdf}
+                onClick={() => shareFile("pdf")}
               >
                 {sharingPdf ? "جارٍ تجهيز الفاتورة…" : "مشاركة أو تنزيل الفاتورة PDF"}
+              </Button>
+              <Button
+                variant="outline"
+                className="w-full min-h-12"
+                disabled={!lastInvoice || sharingPdf}
+                onClick={() => shareFile("image")}
+              >
+                مشاركة أو تنزيل الفاتورة صورة
               </Button>
             </aside>
           </div>
@@ -1240,6 +1412,17 @@ export function QuickSalePage() {
                 ))}
             </div>
             <DialogFooter>
+              {canAction("customers.manage") && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setShowCustomerDialog(false);
+                    setShowNewCustomerDialog(true);
+                  }}
+                >
+                  <UserPlus className="h-4 w-4" /> إضافة عميل جديد
+                </Button>
+              )}
               <Button variant="outline" onClick={() => setShowCustomerDialog(false)}>
                 إلغاء
               </Button>
@@ -1247,6 +1430,16 @@ export function QuickSalePage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <NewSalesCustomerDialog
+        key={session?.user.id}
+        open={showNewCustomerDialog}
+        onOpenChange={setShowNewCustomerDialog}
+        onCreated={(customer) => {
+          upsertCustomer(customer);
+          setSelectedCustomer(customer);
+        }}
+      />
 
       {/* Product Dialog */}
       <Dialog open={showProductDialog} onOpenChange={setShowProductDialog}>
@@ -1282,7 +1475,9 @@ export function QuickSalePage() {
                       {p.code} • {p.price.toFixed(2)} ر.ي
                     </div>
                   </div>
-                  <Badge variant="secondary">{formatNumber(qty(p.id, selectedWarehouse))}</Badge>
+                  {canField("quantity") && !autoWarehouse && (
+                    <Badge variant="secondary">{formatNumber(qty(p.id, selectedWarehouse))}</Badge>
+                  )}
                 </Button>
               ))}
             </div>

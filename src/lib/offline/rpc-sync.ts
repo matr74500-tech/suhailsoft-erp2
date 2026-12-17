@@ -1,3 +1,4 @@
+import { findVisibleProduct } from "@/lib/visible-products";
 import type { Database } from "@/integrations/supabase/types";
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -6,6 +7,8 @@ import {
   pauseStockConflict,
   recordRpcFailure,
   removeRpc,
+  rpcBackoffDelayMs,
+  rpcShouldAutoRetry,
   setRpcConflict,
   type ConflictInfo,
   type QueuedRpc,
@@ -42,20 +45,18 @@ type FetchedRow = {
   eq: (
     column: string,
     value: unknown,
-  ) => { maybeSingle: () => Promise<{ data: Record<string, unknown> | null }> };
+  ) => {
+    maybeSingle: () => Promise<{
+      data: Record<string, unknown> | null;
+      error: { message: string } | null;
+    }>;
+  };
 };
-
-/** Products: check `updated_at` before applying `save_product_offline`; reads go through the permission-aware lookup. */
-async function fetchProductRow(id: string): Promise<Record<string, unknown> | null> {
-  const { data } = await supabase.rpc("visible_products");
-  const rows = (data ?? []) as unknown as Record<string, unknown>[];
-  return rows.find((row) => row["id"] === id) ?? null;
-}
 
 async function detectProductConflict(item: QueuedRpc): Promise<ConflictInfo | null> {
   const id = item.args["_id"];
   if (typeof id !== "string") return null;
-  const data = await fetchProductRow(id);
+  const data = await findVisibleProduct(id);
   if (!data) return null;
   return buildConflictInfo(item, data);
 }
@@ -68,7 +69,8 @@ async function fetchCatalogSetting(
   const query = supabase
     .from(table as TableName)
     .select("id, updated_at, name") as unknown as FetchedRow;
-  const { data } = await query.eq("id", id).maybeSingle();
+  const { data, error } = await query.eq("id", id).maybeSingle();
+  if (error) throw new Error(error.message);
   return data;
 }
 
@@ -90,10 +92,12 @@ type SyncResult = {
 
 let currentSync: Promise<SyncResult> | undefined;
 
-export async function syncQueuedRpc(options?: { forceIds?: string[] }): Promise<SyncResult> {
+type SyncOptions = { forceIds?: string[]; onlyIds?: string[]; automatic?: boolean };
+
+export async function syncQueuedRpc(options?: SyncOptions): Promise<SyncResult> {
   // Online events, the timer and route remounts may all request the same replay.
   if (currentSync) {
-    if (!options?.forceIds?.length) return currentSync;
+    if (!options?.forceIds?.length && !options?.onlyIds?.length) return currentSync;
     await currentSync.catch(() => undefined);
     return syncQueuedRpc(options);
   }
@@ -103,10 +107,33 @@ export async function syncQueuedRpc(options?: { forceIds?: string[] }): Promise<
   return currentSync;
 }
 
-async function runQueuedRpc(options?: { forceIds?: string[] }): Promise<SyncResult> {
+async function runQueuedRpc(options?: SyncOptions): Promise<SyncResult> {
   const queue = await getRpcQueue();
-  const { data: authData } = await supabase.auth.getSession();
   if (!queue.length) return { synced: 0, remaining: 0, errors: [], failedIds: [] };
+  const { data: authData } = await supabase.auth.getSession();
+  if (!authData.session) {
+    return {
+      synced: 0,
+      remaining: queue.length,
+      errors: ["سجّل الدخول بالحساب نفسه لمزامنة العمليات المحفوظة"],
+      failedIds: [],
+    };
+  }
+  const ownerId = authData.session.user.id;
+  const now = Date.now();
+  const candidates = options?.automatic
+    ? queue.filter(
+        (item) =>
+          (!item.ownerId || item.ownerId === ownerId) &&
+          !item.stockConflict &&
+          !item.conflict &&
+          item.status !== "manual" &&
+          rpcShouldAutoRetry(item.attempts) &&
+          (item.attempts === 0 ||
+            now - (item.lastAttemptedAt ?? item.createdAt) >= rpcBackoffDelayMs(item.attempts)),
+      )
+    : queue;
+  if (!candidates.length) return { synced: 0, remaining: queue.length, errors: [], failedIds: [] };
   let allowedRpcNames: Set<string>;
   try {
     allowedRpcNames = await getAllowedRpcNames();
@@ -122,31 +149,27 @@ async function runQueuedRpc(options?: { forceIds?: string[] }): Promise<SyncResu
   const errors: string[] = [];
   const failedIds: string[] = [];
   const force = new Set(options?.forceIds ?? []);
+  const selected = new Set([...(options?.onlyIds ?? []), ...(options?.forceIds ?? [])]);
   const pending = new Set(queue.map((item) => item.id));
   const fail = async (id: string, message: string) => {
     errors.push(message);
     failedIds.push(id);
     await recordRpcFailure(id);
   };
-  for (const item of queue) {
-    if (options?.forceIds?.length && !force.has(item.id)) continue;
-    if (item.stockConflict && !force.has(item.id)) continue;
+  for (const item of candidates) {
+    if (selected.size && !selected.has(item.id)) continue;
+    if ((item.stockConflict || item.conflict) && !force.has(item.id)) continue;
     if (item.status === "manual") continue;
     if (item.after && pending.has(item.after)) continue;
-    if (!allowedRpcNames.has(item.name)) {
-      errors.push(`RPC محظور على طابور الأوفلاين: ${item.name}`);
-      await recordRpcFailure(item.id);
-      continue;
-    }
-    if (!authData.session) {
-      errors.push("سجّل الدخول بالحساب نفسه لمزامنة العمليات المحفوظة");
-      break;
-    }
     if (item.ownerId && item.ownerId !== authData.session.user.id) {
       errors.push("هناك عمليات محفوظة بحساب مستخدم آخر؛ افتح الحساب الذي أنشأها لمزامنتها");
       continue;
     }
     try {
+      if (!allowedRpcNames.has(item.name)) {
+        await fail(item.id, `هذه العملية غير مسموح بها دون اتصال: ${item.name}`);
+        continue;
+      }
       if (item.name === "upload_product_image_offline") {
         const productId = item.args["_product_id"];
         const operationId = item.args["_operation_id"];
@@ -174,6 +197,7 @@ async function runQueuedRpc(options?: { forceIds?: string[] }): Promise<SyncResu
           continue;
         }
         await removeRpc(item.id);
+        pending.delete(item.id);
         synced++;
         continue;
       }
