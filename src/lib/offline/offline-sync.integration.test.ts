@@ -372,6 +372,29 @@ describe("offline sync integration", () => {
     expect(rpcCalls[1]).toEqual(rpcCalls[2]);
     expect(await getRpcQueue()).toHaveLength(0);
   });
+  it("keeps electronic payments out of drawer and replays the original wallet allocation", async () => {
+    allowedRpcNames.add("post_sale_with_payments");
+    try {
+      await queueNewSale(
+        { ...sale, paymentMethod: "wallet", walletId: "wallet-1", affectsDrawer: false },
+        2,
+      );
+      const [draft, post] = await getRpcQueue();
+      expect(draft?.args).toMatchObject({ _paid_amount: 100, _affects_drawer: false });
+      expect(post).toMatchObject({
+        name: "post_sale_with_payments",
+        after: draft?.id,
+        args: { _payments: [{ amount: 100, payment_method: "wallet", wallet_id: "wallet-1" }] },
+      });
+      await syncQueuedRpc();
+      expect(rpcCalls.map((r) => r.name)).toEqual([
+        "save_sale_draft_offline",
+        "post_sale_with_payments",
+      ]);
+    } finally {
+      allowedRpcNames.delete("post_sale_with_payments");
+    }
+  });
   it("queues both sale steps together, and posts only after the queued draft succeeds", async () => {
     await queueNewSale(sale, 1);
     const [draft, post] = await getRpcQueue();

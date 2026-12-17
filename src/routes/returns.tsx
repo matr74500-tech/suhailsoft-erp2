@@ -67,6 +67,7 @@ type ReturnLine = {
   warehouseId: string;
   name: string;
   unitName: string | null;
+  factor: number | null;
   soldQty: number;
   unitPrice: number;
   returnQty: string;
@@ -95,7 +96,9 @@ function fmtDate(value: string | null): string {
 }
 
 export function ReturnsPage() {
-  const { canAction, session } = useAuth();
+  const { canAction, canField, session } = useAuth();
+  const showShelves = canField("shelf") && canField("quantity");
+  const [shelves, setShelves] = useState(new Map<string, string>());
   const { products, warehouses } = useInventory();
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [selected, setSelected] = useState<Invoice | null>(null);
@@ -187,6 +190,7 @@ export function ReturnsPage() {
           warehouseId: line.warehouse_id ?? selected.warehouse_id ?? "",
           name: productMap.get(line.product_id)?.name ?? line.product_id,
           unitName: line.unit_name,
+          factor: line.conversion_factor,
           soldQty: Number(line.quantity),
           unitPrice: Number(line.unit_price_yer),
           returnQty: "",
@@ -206,6 +210,31 @@ export function ReturnsPage() {
       active = false;
     };
   }, [selected, productMap]);
+
+  useEffect(() => {
+    setShelves(new Map());
+    if (!selected || !showShelves) return;
+    let active = true;
+    void catalogPages(
+      (from, to) =>
+        supabase
+          .from("sale_line_snapshots")
+          .select("line_id,shelf,sales_items!inner(invoice_id)", { count: "exact" })
+          .eq("sales_items.invoice_id", selected.id)
+          .order("line_id")
+          .range(from, to),
+      (row) => row.line_id,
+    )
+      .then(({ data }) => {
+        if (active) setShelves(new Map(data.map((row) => [row.line_id, row.shelf ?? ""])));
+      })
+      .catch(() => {
+        /* Older invoices and servers may not have snapshots. */
+      });
+    return () => {
+      active = false;
+    };
+  }, [selected, showShelves, session?.user.id]);
 
   const filteredInvoices = useMemo(() => {
     const term = q.trim();
@@ -360,7 +389,7 @@ export function ReturnsPage() {
     const args = {
       _operation_id: operationId,
       _invoice_id: selected.id?.trim(),
-      _customer_id: selected.customer_id?.trim() || "",
+      _customer_id: selected.customer_id?.trim() || null,
       _customer_name: selected.customer_name ?? "",
       _warehouse: returnWarehouse,
       _currency_code: selected.currency_code,
@@ -369,6 +398,7 @@ export function ReturnsPage() {
       _payment_method: "نقدي",
       _notes: notes.trim() ? notes.trim() : "",
       _items: includedLines.map((l) => ({
+        original_line_id: l.salesItemId,
         product_id: l.productId,
         quantity: Number(l.returnQty),
         unit_price_yer: l.unitPrice,
@@ -529,7 +559,9 @@ export function ReturnsPage() {
                       متزامنة أو مرتجعات معلّقة للمزامنة.
                     </p>
                   )}
-                  {lines.some((line) => line.unitName && line.unitName !== "حبة") && (
+                  {lines.some(
+                    (line) => !line.factor && line.unitName && line.unitName !== "حبة",
+                  ) && (
                     <p className="text-sm text-amber-700 dark:text-amber-400 mb-2">
                       قد لا يحوّل الخادم وحدة البيع إلى الوحدة الأساسية عند الإرجاع؛ راجع رصيد
                       المخزون وتكلفة المرتجع للوحدات الأكبر.
@@ -557,6 +589,11 @@ export function ReturnsPage() {
                               مستودع البيع:{" "}
                               {warehouses.find((w) => w.id === l.warehouseId)?.name ?? "—"}
                             </div>
+                            {showShelves && shelves.get(l.salesItemId) && (
+                              <div className="text-xs text-muted-foreground">
+                                الرف وقت البيع: {shelves.get(l.salesItemId)}
+                              </div>
+                            )}
                           </td>
                           <td className="p-2">{l.soldQty}</td>
                           <td className="p-2">

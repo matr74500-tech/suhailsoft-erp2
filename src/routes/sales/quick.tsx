@@ -51,6 +51,7 @@ import { useInventory, type Product } from "@/hooks/use-inventory";
 import { useAuth } from "@/lib/use-auth";
 import { findByCode, PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
 import {
+  singleSalePayment,
   postSaleDocument,
   SalePostingOutcomeUnknownError,
   queueNewSale,
@@ -193,7 +194,7 @@ function QuickSaleScreen() {
     number: string;
     text: string;
     pdf: InvoicePdfData;
-    locations: { productId: string; warehouseId: string }[];
+    locations: { full: string | null; basic: string | null }[];
   } | null>(null);
   const [sharingPdf, setSharingPdf] = useState(false);
   const [heldCarts, setHeldCarts] = useHeldCarts<{
@@ -474,6 +475,7 @@ function QuickSaleScreen() {
         warehouseId: selectedWarehouse,
         paymentMethod,
         onCredit: paymentMethod === "credit",
+        affectsDrawer: paymentMethod === "cash",
         headerDiscountYer: totals.invoiceDiscount,
         headerTaxYer: totals.tax,
         notes: [notes || `بيع سريع - ${paymentMethod}`, referenceNo ? `مرجع: ${referenceNo}` : ""]
@@ -502,7 +504,11 @@ function QuickSaleScreen() {
       const invoice = await saveSaleDraft(draft);
       if (!isCurrentSaleOwner()) return;
       const invoiceNumber = invoice.number;
-      const posted = await postSaleDocument(invoice.id, undefined, session?.user.id);
+      const posted = await postSaleDocument(
+        invoice.id,
+        singleSalePayment(draft, invoice.paidAmount),
+        session?.user.id,
+      );
       if (!isCurrentSaleOwner()) return;
       if (posted === "queued") {
         setLastInvoice(null);
@@ -524,8 +530,22 @@ function QuickSaleScreen() {
           number: String(invoiceNumber),
           text,
           locations: cart.map((item) => ({
-            productId: item.product.id,
-            warehouseId: item.warehouseId,
+            full: invoiceLocation(
+              item.product,
+              item.warehouseId,
+              warehouses,
+              shelfStock,
+              canField("shelf"),
+              canField("quantity"),
+            ),
+            basic: invoiceLocation(
+              item.product,
+              item.warehouseId,
+              warehouses,
+              [],
+              canField("shelf"),
+              false,
+            ),
           })),
           pdf: {
             number: String(invoiceNumber),
@@ -573,18 +593,10 @@ function QuickSaleScreen() {
         ...lastInvoice.pdf,
         showLocation,
         items: lastInvoice.pdf.items.map((item, index) => {
-          const reference = lastInvoice.locations[index];
           return {
             ...item,
-            location: reference
-              ? invoiceLocation(
-                  products.find((product) => product.id === reference.productId),
-                  reference.warehouseId,
-                  warehouses,
-                  shelfStock,
-                  showLocation,
-                  canField("quantity"),
-                )
+            location: showLocation
+              ? (lastInvoice.locations[index]?.[canField("quantity") ? "full" : "basic"] ?? null)
               : null,
           };
         }),

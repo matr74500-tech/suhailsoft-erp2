@@ -2192,6 +2192,7 @@ export type Database = {
           created_at: string;
           full_name: string | null;
           id: string;
+          sale_warehouse_preference: Json | null;
           username: string;
         };
         ComputedFields: never;
@@ -2199,12 +2200,14 @@ export type Database = {
           created_at?: string;
           full_name?: string | null;
           id: string;
+          sale_warehouse_preference?: Json | null;
           username: string;
         };
         Update: {
           created_at?: string;
           full_name?: string | null;
           id?: string;
+          sale_warehouse_preference?: Json | null;
           username?: string;
         };
         Relationships: [];
@@ -3002,8 +3005,24 @@ export type Database = {
           },
         ];
       };
+      sale_line_snapshots: {
+        Row: { line_id: string; shelf: string | null; unit_cost: number };
+        ComputedFields: never;
+        Insert: { line_id: string; shelf?: string | null; unit_cost: number };
+        Update: { line_id?: string; shelf?: string | null; unit_cost?: number };
+        Relationships: [
+          {
+            foreignKeyName: "sale_line_snapshots_line_id_fkey";
+            columns: ["line_id"];
+            isOneToOne: true;
+            referencedRelation: "sales_items";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       sales_items: {
         Row: {
+          conversion_factor: number | null;
           bonus_qty: number;
           id: string;
           invoice_id: string;
@@ -3020,6 +3039,7 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          conversion_factor?: number | null;
           bonus_qty?: number;
           id?: string;
           invoice_id: string;
@@ -3035,6 +3055,7 @@ export type Database = {
           warehouse_id?: string | null;
         };
         Update: {
+          conversion_factor?: number | null;
           bonus_qty?: number;
           id?: string;
           invoice_id?: string;

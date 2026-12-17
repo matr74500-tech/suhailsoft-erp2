@@ -44,7 +44,7 @@ vi.mock("@/integrations/supabase/client", () => ({
   },
 }));
 
-import { collect, executeRestore, readBackupFile } from "@/routes/backup";
+import { collect, executeRestore, readBackupFile } from "@/lib/backup";
 
 const file = (contents: string) => ({ text: async () => contents }) as File;
 beforeEach(() => {
@@ -76,6 +76,15 @@ describe("backup and restore", () => {
     expect(
       await readBackupFile(file(JSON.stringify({ tables: { products: [{ id: "ok" }, null] } }))),
     ).toContain("سجل غير صالح");
+  });
+
+  it("rejects a truncated backup and never reports an empty restore as successful", async () => {
+    const tables = { products: [{ id: "one" }] };
+    expect(
+      await readBackupFile(file(JSON.stringify({ tables, row_counts: { products: 2 } }))),
+    ).toContain("عدد السجلات");
+    expect((await executeRestore({ tables }, new Set())).ok).toBe(false);
+    expect(api.writes).toEqual([]);
   });
 
   it("restores parent rows first, preserves existing rows and skips unallowed tables", async () => {

@@ -43,6 +43,8 @@ export type SaleDraftInput = {
   paymentMethod: string;
   /** True when nothing is collected now (credit sale). */
   onCredit: boolean;
+  affectsDrawer?: boolean;
+  walletId?: string | undefined;
   /** Invoice-level discount, on top of any per-line discounts. */
   headerDiscountYer?: number;
   /** Invoice-level tax, on top of any per-line taxes. */
@@ -89,7 +91,7 @@ function normalizeTier(tier: string | null | undefined): string {
 
 export async function saveSaleDraft(
   input: SaleDraftInput,
-): Promise<{ id: string; number: string }> {
+): Promise<{ id: string; number: string; paidAmount: number }> {
   if (input.lines.length === 0) throw new Error("الفاتورة فارغة");
   const currency = input.currencyCode ?? "YER";
   const { data: rateRow, error: rateError } = await supabase
@@ -104,10 +106,8 @@ export async function saveSaleDraft(
   const rate = Number(rateRow?.rate_to_yer ?? 0);
   if (!(rate > 0)) throw new Error("لا يوجد سعر صرف محدّث لعملة الفاتورة");
 
-  const { data, error } = await supabase.rpc(
-    "save_sale_draft",
-    saleDraftArgs(input, rate) as never,
-  );
+  const args = saleDraftArgs(input, rate);
+  const { data, error } = await supabase.rpc("save_sale_draft", args as never);
   if (error) throw new Error(error.message);
   const id = data as unknown as string;
   if (!id) throw new Error("فشل إنشاء الفاتورة");
@@ -116,7 +116,11 @@ export async function saveSaleDraft(
     .select("number, display_number")
     .eq("id", id)
     .maybeSingle();
-  return { id, number: String(saved?.display_number ?? saved?.number ?? "") };
+  return {
+    id,
+    number: String(saved?.display_number ?? saved?.number ?? ""),
+    paidAmount: args._paid_amount,
+  };
 }
 
 function saleDraftArgs(input: SaleDraftInput, rate: number) {
@@ -132,7 +136,7 @@ function saleDraftArgs(input: SaleDraftInput, rate: number) {
     _currency_code: input.currencyCode ?? "YER",
     _rate_to_yer: rate,
     _payment_method: input.paymentMethod,
-    _affects_drawer: !input.onCredit,
+    _affects_drawer: !input.onCredit && (input.affectsDrawer ?? true),
     _paid_amount: salePaidAmount(total, rate, input.onCredit),
     _discount_yer: headerDiscount,
     _tax_yer: headerTax,
@@ -170,18 +174,20 @@ export async function queueNewSale(
   const id = crypto.randomUUID();
   const postId = crypto.randomUUID();
   const documentDate = input.documentDate || new Intl.DateTimeFormat("sv-SE").format(new Date());
+  const draftArgs = saleDraftArgs({ ...input, id, documentDate }, rate);
+  const payments = singleSalePayment(input, draftArgs._paid_amount);
   await enqueueRpcs(
     [
       {
         id,
         name: "save_sale_draft_offline",
-        args: saleDraftArgs({ ...input, id, documentDate }, rate),
+        args: draftArgs,
       },
       {
         id: postId,
         after: id,
-        name: "post_sale_offline",
-        args: { _id: id, _operation_id: postId },
+        name: payments ? "post_sale_with_payments" : "post_sale_offline",
+        args: { _id: id, _operation_id: postId, ...(payments ? { _payments: payments } : {}) },
       },
     ],
     ownerId,
@@ -194,6 +200,22 @@ export type SalePaymentAllocation = {
   amount: number;
   wallet_id?: string;
 };
+
+export function singleSalePayment(
+  input: Pick<SaleDraftInput, "paymentMethod" | "walletId" | "onCredit" | "affectsDrawer">,
+  amount: number,
+): SalePaymentAllocation[] | undefined {
+  if (input.onCredit || input.affectsDrawer !== false || input.paymentMethod === "mixed")
+    return undefined;
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error("تحقق من مبلغ الدفع الإلكتروني");
+  return [
+    {
+      payment_method: input.paymentMethod,
+      amount,
+      ...(input.walletId ? { wallet_id: input.walletId } : {}),
+    },
+  ];
+}
 
 /** A sent request may have committed even though its response and local queue write failed. */
 export class SalePostingOutcomeUnknownError extends Error {

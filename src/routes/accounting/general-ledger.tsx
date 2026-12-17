@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { catalogPages } from "@/lib/catalog-pages";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Eye } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
@@ -87,17 +88,18 @@ export function GeneralLedgerPage() {
 
   useEffect(() => {
     let active = true;
-    void supabase
-      .from("accounts")
-      .select("id, code, name_ar, name_en, account_type")
-      .order("code")
-      .then(({ data, error: queryError }) => {
+    void catalogPages(
+      (from, to) =>
+        supabase
+          .from("accounts")
+          .select("id, code, name_ar, name_en, account_type", { count: "exact" })
+          .order("code")
+          .order("id")
+          .range(from, to),
+      (row) => row.id,
+    )
+      .then(({ data }) => {
         if (!active) return;
-        if (queryError) {
-          setAccountsError(queryError.message);
-          toast.error(queryError.message);
-          return;
-        }
         setAccounts(
           (data ?? []).map((account) => ({
             id: account.id,
@@ -107,12 +109,33 @@ export function GeneralLedgerPage() {
             account_type: account.account_type || "",
           })),
         );
+      })
+      .catch(() => {
+        if (!active) return;
+        const message = "تعذر تحميل دليل الحسابات كاملًا؛ أعد تحميل الصفحة";
+        setAccountsError(message);
+        toast.error(message);
       });
     return () => {
       active = false;
     };
   }, []);
 
+  const [exporting, setExporting] = useState(false);
+  const ledgerQuery = useCallback(() => {
+    let query = supabase
+      .from("general_ledger")
+      .select("*", { count: "exact" })
+      .order("source_date", { ascending: false })
+      .order("id");
+
+    if (search.from) query = query.gte("source_date", search.from);
+    if (search.to) query = query.lte("source_date", `${search.to}T23:59:59.999Z`);
+    if (search.account) query = query.eq("account_code", search.account);
+    if (accountCodes) query = query.in("account_code", accountCodes);
+
+    return query;
+  }, [search.from, search.to, search.account, accountCodes]);
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -137,17 +160,7 @@ export function GeneralLedgerPage() {
       };
     }
     const offset = (search.page - 1) * limit;
-    let query = supabase
-      .from("general_ledger")
-      .select("*", { count: "exact" })
-      .order("source_date", { ascending: false })
-      .range(offset, offset + limit - 1);
-
-    if (search.from) query = query.gte("source_date", search.from);
-    if (search.to) query = query.lte("source_date", `${search.to}T23:59:59.999Z`);
-    if (search.account) query = query.eq("account_code", search.account);
-    if (accountCodes) query = query.in("account_code", accountCodes);
-
+    const query = ledgerQuery().range(offset, offset + limit - 1);
     void query.then(({ data, count, error: queryError }) => {
       if (!active) return;
       if (queryError) setError(queryError.message);
@@ -158,7 +171,7 @@ export function GeneralLedgerPage() {
     return () => {
       active = false;
     };
-  }, [search.page, search.from, search.to, search.account, accountCodes, accountsError]);
+  }, [search.page, ledgerQuery, accountCodes, accountsError]);
 
   function updateFilters(patch: Partial<GeneralLedgerSearch>) {
     void navigate({
@@ -174,8 +187,23 @@ export function GeneralLedgerPage() {
       : `${date.getDate()}/${date.getMonth() + 1}/${date.getFullYear()}`;
   };
 
-  function downloadCsv() {
-    const rows = entries.map((entry) => [
+  async function exportAll() {
+    setExporting(true);
+    try {
+      const { data } = await catalogPages(
+        (from, to) => ledgerQuery().range(from, to),
+        (entry) => entry.id,
+      );
+      if (data.length !== total) throw new Error();
+      downloadCsv(data);
+    } catch {
+      toast.error("تعذّر تصدير السجل كاملًا؛ حدّث الصفحة وأعد المحاولة");
+    } finally {
+      setExporting(false);
+    }
+  }
+  function downloadCsv(records = entries) {
+    const rows = records.map((entry) => [
       formatDate(entry.source_date),
       entry.description,
       entry.account_code,
@@ -190,11 +218,12 @@ export function GeneralLedgerPage() {
     const csvContent = rowsWithHeader
       .map((r) => r.map((field) => `"${String(field ?? "").replace(/"/g, '""')}"`).join(","))
       .join("\n");
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const blob = new Blob(["\uFEFF", csvContent], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
     link.download = "general-ledger.csv";
     link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   }
 
   return (
@@ -249,8 +278,8 @@ export function GeneralLedgerPage() {
             <Button
               variant="outline"
               size="sm"
-              onClick={downloadCsv}
-              disabled={entries.length === 0}
+              onClick={() => downloadCsv()}
+              disabled={loading || !!error || entries.length === 0}
             >
               تنزيل الصفحة CSV
             </Button>
@@ -319,8 +348,12 @@ export function GeneralLedgerPage() {
               <span>
                 {entries.length} من {total} قيد
               </span>
-              <button onClick={downloadCsv} className="text-primary hover:underline text-sm">
-                تنزيل الصفحة كـ CSV
+              <button
+                disabled={loading || !!error || exporting}
+                onClick={exportAll}
+                className="text-primary hover:underline text-sm"
+              >
+                {exporting ? "جارٍ التصدير…" : "تنزيل كل النتائج CSV"}
               </button>
             </div>
             <div className="mt-2">

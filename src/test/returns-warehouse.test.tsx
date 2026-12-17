@@ -59,7 +59,11 @@ vi.mock("@/components/BarcodeScanner", () => ({
   ),
 }));
 vi.mock("@/lib/use-auth", () => ({
-  useAuth: () => ({ canAction: () => true, session: { user: { id: fixture.userId } } }),
+  useAuth: () => ({
+    canAction: () => true,
+    canField: () => true,
+    session: { user: { id: fixture.userId } },
+  }),
 }));
 vi.mock("@/hooks/use-inventory", () => ({
   useInventory: () => ({
@@ -106,15 +110,17 @@ vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     from: (table: string) => {
       const data =
-        table === "sales_invoices"
-          ? fixture.invoices
-          : table === "sales_items"
-            ? fixture.items
-            : table === "sales_returns"
-              ? fixture.postedReturns
-              : table === "sales_return_items"
-                ? fixture.returnItems
-                : [];
+        table === "sale_line_snapshots"
+          ? [{ line_id: "line2", shelf: "A5" }]
+          : table === "sales_invoices"
+            ? fixture.invoices
+            : table === "sales_items"
+              ? fixture.items
+              : table === "sales_returns"
+                ? fixture.postedReturns
+                : table === "sales_return_items"
+                  ? fixture.returnItems
+                  : [];
       let selectedReturnIds: string[] = [];
       const query = {
         select: () => query,
@@ -174,12 +180,17 @@ describe("return warehouse", () => {
 
   it("returns a single source line to its own warehouse", async () => {
     const inputs = await openReturn();
+    expect(await screen.findByText(/الرف وقت البيع: A5/)).toBeInTheDocument();
     fireEvent.change(inputs[1]!, { target: { value: "1" } });
     fireEvent.click(screen.getByRole("button", { name: "اعتماد المرتجع" }));
     await waitFor(() => expect(fixture.rpc).toHaveBeenCalledTimes(1));
     expect(fixture.rpc).toHaveBeenCalledWith(
       "post_return",
-      expect.objectContaining({ _warehouse: "w2" }),
+      expect.objectContaining({
+        _warehouse: "w2",
+        _customer_id: null,
+        _items: [expect.objectContaining({ original_line_id: "line2" })],
+      }),
     );
   });
 

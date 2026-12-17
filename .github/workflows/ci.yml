@@ -90,13 +90,11 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Build Web Assets
         run: bun run build
-      - name: Verify Build Output
-        run: |
-          ls -la .vercel/output/static
-          test -f .vercel/output/static/favicon.ico || (echo "built static assets not found!" && exit 1)
       - name: Prepare Capacitor Android
+        env:
+          ERP_ANDROID_URL: ${{ vars.ERP_ANDROID_URL }}
         run: |
-          npx cap add android
+          test -n "$ERP_ANDROID_URL" || { echo "Set ERP_ANDROID_URL to the deployed HTTPS origin"; exit 1; }
           npx cap sync android
       - name: Build Debug APK
         run: |

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useSaleWarehousePreference } from "@/hooks/use-sale-warehouse";
 import { orderSaleWarehouses, type WarehouseOption } from "@/lib/sale-warehouse";
 import { Button } from "@/components/ui/button";
@@ -12,7 +13,8 @@ export function SaleWarehouseSettings({
   owner: string;
   warehouses: readonly WarehouseOption[];
 }) {
-  const { value, save } = useSaleWarehousePreference(owner);
+  const [busy, setBusy] = useState(false);
+  const { value, save, publish } = useSaleWarehousePreference(owner);
   const ordered = orderSaleWarehouses(warehouses, value.priority);
   function persist(next: typeof value) {
     try {
@@ -40,8 +42,9 @@ export function SaleWarehouseSettings({
         <Label htmlFor="sale-warehouse-auto">اختيار المستودع تلقائيًا حسب الرصيد</Label>
       </div>
       <p className="text-sm text-muted-foreground">
-        يُحفظ الإعداد لهذا الحساب في هذا المتصفح. عند تفعيله، يبدأ التطبيق بأعلى مستودع في القائمة
-        لديه رصيد يكفي البند. يتطلب الوضع التلقائي صلاحية عرض الكميات.
+        تُحفظ التغييرات محليًا. اضغط مزامنة لتطبيقها على أجهزة الحساب الأخرى عند فتح شاشة البيع أو
+        العودة إليها. عند تفعيله، يبدأ التطبيق بأعلى مستودع في القائمة لديه رصيد يكفي البند. يتطلب
+        الوضع التلقائي صلاحية عرض الكميات.
       </p>
       <ol className="list-decimal space-y-2 ps-6">
         {ordered.map((warehouse, index) => (
@@ -72,6 +75,23 @@ export function SaleWarehouseSettings({
           </li>
         ))}
       </ol>
+      <Button
+        type="button"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          try {
+            await publish();
+            toast.success("تم حفظ الأولويات على الحساب");
+          } catch {
+            toast.error("تعذرت المزامنة. بقي إعداد هذا المتصفح محفوظًا، أعد المحاولة.");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        {busy ? "جارٍ الحفظ…" : "مزامنة الأولويات مع أجهزة الحساب"}
+      </Button>
     </section>
   );
 }

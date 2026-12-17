@@ -121,7 +121,7 @@ async function addItem() {
 describe("invoice shelf preview", () => {
   beforeEach(() => {
     fixture.canShelf = true;
-    fixture.save.mockReset().mockResolvedValue({ id: "sale-1", number: "42" });
+    fixture.save.mockReset().mockResolvedValue({ id: "sale-1", number: "42", paidAmount: 10 });
     fixture.post.mockReset().mockResolvedValue("posted");
     fixture.queue.mockReset().mockResolvedValue(undefined);
     fixture.sharePdf.mockReset().mockResolvedValue("downloaded");
@@ -157,18 +157,26 @@ describe("invoice shelf preview", () => {
     ["بطاقة", "card"],
     ["محفظة", "wallet"],
     ["محفظة تجريبية", "محفظة تجريبية"],
-  ])("warns before saving %s with zero paid", async (label, method) => {
+  ])("posts %s as a paid non-drawer allocation", async (label, method) => {
     await addItem();
     fireEvent.keyDown(screen.getByLabelText("شروط الدفع"), { key: "Enter" });
     fireEvent.click(await screen.findByRole("option", { name: label }));
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "تُحفظ هذه الطريقة حاليًا بمبلغ مدفوع صفر",
-    );
-    fireEvent.click(screen.getByRole("button", { name: "حفظ مسودة" }));
+    fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
     await waitFor(() =>
-      expect(fixture.save).toHaveBeenCalledWith(
-        expect.objectContaining({ paymentMethod: method, onCredit: true }),
+      expect(fixture.post).toHaveBeenCalledWith(
+        "sale-1",
+        [
+          {
+            payment_method: method,
+            amount: 10,
+            ...(method === "محفظة تجريبية" ? { wallet_id: "wallet-1" } : {}),
+          },
+        ],
+        "u1",
       ),
+    );
+    expect(fixture.save).toHaveBeenCalledWith(
+      expect.objectContaining({ paymentMethod: method, onCredit: false, affectsDrawer: false }),
     );
   });
 
@@ -246,7 +254,9 @@ describe("invoice shelf preview", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "آخر فاتورة PDF" })).toBeEnabled(),
     );
+    fixture.shelves[0]!.shelf = "رف جديد";
     fireEvent.click(screen.getByRole("button", { name: "آخر فاتورة PDF" }));
+    fixture.shelves[0]!.shelf = "رف أ";
     await waitFor(() =>
       expect(fixture.sharePdf).toHaveBeenCalledWith(
         expect.objectContaining({

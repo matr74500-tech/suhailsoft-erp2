@@ -53,6 +53,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { shareTextOrFile } from "@/lib/share";
 import type { Tables } from "@/integrations/supabase/types";
 import {
+  singleSalePayment,
   postSaleDocument,
   SalePostingOutcomeUnknownError,
   queueNewSale,
@@ -135,6 +136,8 @@ type HeldInvoice = {
   invoiceDate: string;
   dueDate: string;
   paymentTerms: string;
+  splitMode: boolean;
+  splitPayments: SplitPayment[];
   currency: string;
   exchangeRate: number;
   notes: string;
@@ -182,7 +185,7 @@ function SalesInvoiceScreen() {
   const [sharingFile, setSharingFile] = useState(false);
   const [lastPostedInvoice, setLastPostedInvoice] = useState<{
     pdf: InvoicePdfData;
-    locations: { productId: string; warehouseId: string }[];
+    locations: { full: string | null; basic: string | null }[];
   } | null>(null);
   const [selectedRep, setSelectedRep] = useState<string>("");
   const [warehouseChoice, setSelectedWarehouse] = useState("");
@@ -248,9 +251,16 @@ function SalesInvoiceScreen() {
     return { subtotal, discount, taxable, tax, total };
   }, [cart, taxRate]);
 
+  const electronic = !splitMode && paymentTerms !== "cash" && paymentTerms !== "credit";
+  const collected = splitMode || paymentTerms !== "credit";
+  const drawer = splitMode
+    ? splitPayments.some((p) => p.method === "cash" && p.amount > 0)
+    : paymentTerms === "cash";
   const splitTotal = splitPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
   const splitRemaining = Math.round((totals.total - splitTotal) * 100) / 100;
-  const splitBalanced = Math.abs(splitRemaining) < 0.01;
+  const splitBalanced =
+    Math.abs(splitRemaining) < 0.01 &&
+    splitPayments.every((p) => Number.isFinite(p.amount) && p.amount >= 0);
 
   async function addToCart(product: Product) {
     const warehouseId = autoWarehouse
@@ -345,7 +355,9 @@ function SalesInvoiceScreen() {
       warehouseId: selectedWarehouse,
       currencyCode: currency,
       paymentMethod: splitMode ? "mixed" : paymentTerms,
-      onCredit: splitMode ? false : paymentTerms !== "cash",
+      onCredit: !collected,
+      affectsDrawer: drawer,
+      walletId: walletOptions.find((w) => w.name === paymentTerms)?.id,
       headerTaxYer: totals.tax,
       notes: [
         notes,
@@ -438,18 +450,11 @@ function SalesInvoiceScreen() {
         ...lastPostedInvoice.pdf,
         showLocation,
         items: lastPostedInvoice.pdf.items.map((item, index) => {
-          const ref = lastPostedInvoice.locations[index];
           return {
             ...item,
-            location: ref
-              ? invoiceLocation(
-                  products.find((product) => product.id === ref.productId),
-                  ref.warehouseId,
-                  warehouses,
-                  shelfStock,
-                  showLocation,
-                  canField("quantity"),
-                )
+            location: showLocation
+              ? (lastPostedInvoice.locations[index]?.[canField("quantity") ? "full" : "basic"] ??
+                null)
               : null,
           };
         }),
@@ -473,8 +478,8 @@ function SalesInvoiceScreen() {
       toast.error("غير مصرح بالترحيل");
       return;
     }
-    if (splitMode && !navigator.onLine) {
-      toast.error("الدفع المقسّم يحتاج اتصالًا بالإنترنت. بقيت السلة كما هي.");
+    if ((splitMode || electronic) && !navigator.onLine) {
+      toast.error("الدفع الإلكتروني أو المقسّم يحتاج اتصالًا بالإنترنت. بقيت السلة كما هي.");
       return;
     }
     if (cart.length === 0) {
@@ -489,8 +494,9 @@ function SalesInvoiceScreen() {
       toast.error(`أكمل المدفوعات؛ المتبقي ${splitRemaining.toFixed(2)}`);
       return;
     }
-    if (!selectedCustomer && (splitMode || paymentTerms !== "cash")) {
-      if (!confirm("لا يوجد عميل. المتابعة كبيع نقدي؟")) return;
+    if (!selectedCustomer && !collected) {
+      toast.error("اختر عميلًا للبيع الآجل");
+      return;
     }
     setIsPosting(true);
     try {
@@ -509,6 +515,7 @@ function SalesInvoiceScreen() {
       if (!isCurrentSaleOwner()) return;
       const invId = saved.id;
       const invNum = saved.number;
+
       const posted = await postSaleDocument(
         invId,
         splitMode
@@ -519,7 +526,7 @@ function SalesInvoiceScreen() {
                 amount: Number(p.amount) || 0,
                 wallet_id: walletOptions.find((w) => w.name === p.method)?.id ?? "",
               }))
-          : undefined,
+          : singleSalePayment(draftInput(), saved.paidAmount),
         session?.user.id,
       );
       if (!isCurrentSaleOwner()) return;
@@ -530,8 +537,22 @@ function SalesInvoiceScreen() {
         toast.success(`تم الترحيل - فاتورة #${invNum}`);
         setLastPostedInvoice({
           locations: cart.map((item) => ({
-            productId: item.product.id,
-            warehouseId: item.warehouseId,
+            full: invoiceLocation(
+              item.product,
+              item.warehouseId,
+              warehouses,
+              shelfStock,
+              canField("shelf"),
+              canField("quantity"),
+            ),
+            basic: invoiceLocation(
+              item.product,
+              item.warehouseId,
+              warehouses,
+              [],
+              canField("shelf"),
+              false,
+            ),
           })),
           pdf: {
             number: String(invNum),
@@ -579,9 +600,9 @@ function SalesInvoiceScreen() {
       discount_yer: totals.discount,
       tax_yer: totals.tax,
       total_yer: totals.total,
-      paid_amount: paymentTerms === "cash" ? totals.total : 0,
-      payment_method: paymentTerms,
-      affects_drawer: paymentTerms === "cash",
+      paid_amount: splitMode ? splitTotal : collected ? totals.total : 0,
+      payment_method: splitMode ? "mixed" : paymentTerms,
+      affects_drawer: drawer,
       status: st,
       notes,
       reference_no: referenceNo,
@@ -693,6 +714,8 @@ function SalesInvoiceScreen() {
       invoiceDate,
       dueDate,
       paymentTerms,
+      splitMode,
+      splitPayments,
       currency,
       exchangeRate,
       notes,
@@ -714,6 +737,8 @@ function SalesInvoiceScreen() {
     setInvoiceDate(held.invoiceDate);
     setDueDate(held.dueDate);
     setPaymentTerms(held.paymentTerms);
+    setSplitMode(held.splitMode);
+    setSplitPayments(held.splitPayments);
     setCurrency(held.currency);
     setExchangeRate(held.exchangeRate);
     setNotes(held.notes);
@@ -978,9 +1003,8 @@ function SalesInvoiceScreen() {
                     </SelectContent>
                   </Select>
                   {!splitMode && paymentTerms !== "cash" && paymentTerms !== "credit" && (
-                    <p className="text-xs text-destructive" role="status">
-                      تُحفظ هذه الطريقة حاليًا بمبلغ مدفوع صفر؛ راجع تسجيل الدفع وتسويته قبل اعتماد
-                      الفاتورة.
+                    <p className="text-xs text-muted-foreground" role="status">
+                      يُسجّل المبلغ كدفعة إلكترونية عند الترحيل دون إضافته إلى درج النقد.
                     </p>
                   )}
                 </div>
@@ -1377,25 +1401,27 @@ function SalesInvoiceScreen() {
               <div className="flex justify-between gap-3 text-sm">
                 <span className="text-muted-foreground">طريقة الدفع</span>
                 <span className="font-bold">
-                  {paymentTerms === "cash"
-                    ? "نقدي"
-                    : paymentTerms === "credit"
-                      ? "آجل"
-                      : paymentTerms === "card"
-                        ? "بطاقة"
-                        : "محفظة"}
+                  {splitMode
+                    ? "متعدد"
+                    : paymentTerms === "cash"
+                      ? "نقدي"
+                      : paymentTerms === "credit"
+                        ? "آجل"
+                        : paymentTerms === "card"
+                          ? "بطاقة"
+                          : "محفظة"}
                 </span>
               </div>
               <div className="flex justify-between gap-3 text-sm">
                 <span className="text-muted-foreground">المدفوع</span>
                 <span dir="ltr" className="font-bold tabular-nums">
-                  {(paymentTerms === "cash" ? totals.total : 0).toFixed(2)}
+                  {(splitMode ? splitTotal : collected ? totals.total : 0).toFixed(2)}
                 </span>
               </div>
               <div className="flex justify-between gap-3 rounded-md bg-secondary px-3 py-3 font-bold">
                 <span>المتبقي</span>
                 <span dir="ltr" className="tabular-nums text-primary">
-                  {(paymentTerms === "cash" ? 0 : totals.total).toFixed(2)}
+                  {(splitMode ? splitRemaining : collected ? 0 : totals.total).toFixed(2)}
                 </span>
               </div>
             </section>

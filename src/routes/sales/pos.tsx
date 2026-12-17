@@ -15,6 +15,7 @@ import { availableProductsFirst } from "@/lib/sales-product-order";
 
 import { useSalesCustomers, type SalesCustomer as Customer } from "@/hooks/use-sales-customers";
 import {
+  singleSalePayment,
   postSaleDocument,
   SalePostingOutcomeUnknownError,
   queueNewSale,
@@ -199,7 +200,7 @@ function POSScreen() {
   const [splitPayments, setSplitPayments] = useState<SplitPayment[]>([]);
   const [lastInvoice, setLastInvoice] = useState<{
     pdf: InvoicePdfData;
-    locations: { productId: string; warehouseId: string }[];
+    locations: { full: string | null; basic: string | null }[];
   } | null>(null);
   const [sharingInvoice, setSharingInvoice] = useState(false);
   const [taxRate, setTaxRate] = useState(0);
@@ -302,7 +303,9 @@ function POSScreen() {
   const change = receivedAmount - totals.total;
   const splitTotal = splitPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
   const splitRemaining = Math.round((totals.total - splitTotal) * 100) / 100;
-  const splitBalanced = Math.abs(splitRemaining) < 0.01;
+  const splitBalanced =
+    Math.abs(splitRemaining) < 0.01 &&
+    splitPayments.every((p) => Number.isFinite(p.amount) && p.amount >= 0);
 
   async function loadWallets() {
     const { data } = await supabase
@@ -495,18 +498,10 @@ function POSScreen() {
         ...lastInvoice.pdf,
         showLocation,
         items: lastInvoice.pdf.items.map((item, index) => {
-          const reference = lastInvoice.locations[index];
           return {
             ...item,
-            location: reference
-              ? invoiceLocation(
-                  products.find((product) => product.id === reference.productId),
-                  reference.warehouseId,
-                  warehouses,
-                  shelfStock,
-                  showLocation,
-                  canField("quantity"),
-                )
+            location: showLocation
+              ? (lastInvoice.locations[index]?.[canField("quantity") ? "full" : "basic"] ?? null)
               : null,
           };
         }),
@@ -565,6 +560,10 @@ function POSScreen() {
         warehouseId: selectedWarehouse,
         paymentMethod: splitMode ? "mixed" : paymentMethod,
         onCredit: splitMode ? false : paymentMethod === "credit",
+        affectsDrawer: splitMode
+          ? splitPayments.some((p) => p.method === "cash" && p.amount > 0)
+          : paymentMethod === "cash",
+        walletId: walletOptions.find((w) => w.name === paymentMethod)?.id,
         notes: splitMode ? `POS - mixed split payment` : `POS - ${paymentMethod}`,
         // The tax is already included in each line; do not charge it again on the header.
         headerTaxYer: 0,
@@ -601,7 +600,7 @@ function POSScreen() {
                   amount: Number(p.amount) || 0,
                   wallet_id: walletOptions.find((w) => w.name === p.method)?.id ?? "",
                 }))
-            : undefined,
+            : singleSalePayment(draft, invoice.paidAmount),
           session?.user.id,
         );
         if (!isCurrentSaleOwner()) return;
@@ -612,8 +611,22 @@ function POSScreen() {
           toast.success(`تم البيع - فاتورة #${invoiceNumber}`);
           setLastInvoice({
             locations: cart.map((item) => ({
-              productId: item.product.id,
-              warehouseId: item.warehouseId,
+              full: invoiceLocation(
+                item.product,
+                item.warehouseId,
+                warehouses,
+                shelfStock,
+                canField("shelf"),
+                canField("quantity"),
+              ),
+              basic: invoiceLocation(
+                item.product,
+                item.warehouseId,
+                warehouses,
+                [],
+                canField("shelf"),
+                false,
+              ),
             })),
             pdf: {
               number: String(invoiceNumber),
@@ -1331,6 +1344,7 @@ function POSScreen() {
                         )}
                         onClick={() => {
                           setPaymentMethod(m.id);
+                          if (m.id === "credit") setSplitMode(false);
                           if (m.id !== "credit") setShowPayment(true);
                         }}
                       >

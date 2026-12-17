@@ -60,5 +60,37 @@ while IFS= read -r migration; do
   fi
 done <"$scratch/journal"
 
+for migration in drizzle/migrations/{0042,0050,0051}_*.sql; do
+  db --single-transaction --file="$migration"
+done
+# The release can be retried without redefining an unknown server implementation.
+db --single-transaction --file=drizzle/migrations/0050_fix_post_return_return_validation.sql
 db --file=tests/sql/cash-shift-smoke.sql
+db --file=tests/sql/sales-integrity.sql
+# Race two separate sessions for the last dozen. Both commands must finish.
+race_return() {
+  db <<'SQL'
+BEGIN;
+SELECT set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000001',true);
+SET LOCAL ROLE authenticated;
+SELECT public.post_return(gen_random_uuid(),invoice_id,NULL,'Walk-in','10000000-0000-4000-8000-000000000002',
+  'YER',1,'cash','نقدي','race',jsonb_build_array(jsonb_build_object(
+    'product_id',product_id,'quantity',1,'unit_price_yer',1200,'original_line_id',id)))
+FROM public.sales_items WHERE conversion_factor=12;
+SELECT pg_sleep(0.2);
+COMMIT;
+SQL
+}
+race_return >"$scratch/one" 2>&1 &
+one=$!
+race_return >"$scratch/two" 2>&1 &
+two=$!
+successes=0
+if wait "$one"; then successes=$((successes+1)); fi
+if wait "$two"; then successes=$((successes+1)); fi
+if ((successes!=1)) || ! grep -q 'كمية المرتجع تتجاوز' "$scratch/one" "$scratch/two"; then
+  cat "$scratch/one" "$scratch/two" >&2
+  exit 1
+fi
+db -c "DO \$\$ BEGIN IF (SELECT sum(quantity) FROM public.stock) IS DISTINCT FROM 24 THEN RAISE EXCEPTION 'race balance'; END IF; END \$\$;"
 printf 'Cash shift, sale replay, return, stock, cash, and journal reconciliation passed.\n'

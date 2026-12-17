@@ -18,23 +18,27 @@ vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     from: (table: string) => {
       if (table === "accounts") {
-        return {
-          select: () => ({
-            order: async () => ({
-              data: [
-                { id: "1", code: "101", name_ar: "النقد", name_en: "Cash", account_type: "asset" },
-                {
-                  id: "2",
-                  code: "201",
-                  name_ar: "التزام",
-                  name_en: "Liability",
-                  account_type: "liability",
-                },
-              ],
-              error: null,
-            }),
+        const accounts = {
+          select: () => accounts,
+          order: () => accounts,
+          range: async (from: number) => ({
+            data: [
+              { id: "1", code: "101", name_ar: "النقد", name_en: "Cash", account_type: "asset" },
+              {
+                id: "2",
+                code: "201",
+                name_ar: "التزام",
+                name_en: "Liability",
+                account_type: "liability",
+              },
+            ]
+              .reverse()
+              .slice(from, from + 1),
+            count: 2,
+            error: null,
           }),
         };
+        return accounts;
       }
       const query = {
         select: () => query,

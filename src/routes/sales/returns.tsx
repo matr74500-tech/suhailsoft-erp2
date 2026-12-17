@@ -13,7 +13,6 @@ import {
   Contact,
   CreditCard,
   Wallet,
-  RotateCcw,
   Save,
   FileText,
   Mail,
@@ -138,7 +137,7 @@ const RETURN_REASONS = [
 
 function SalesReturnsPage() {
   const { canAction } = useAuth();
-  const { products: inventoryProducts, qty } = useInventory();
+  const { products: inventoryProducts } = useInventory();
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [reps, setReps] = useState<SalesRep[]>([]);
@@ -206,7 +205,7 @@ function SalesReturnsPage() {
   const loadInvoicesForCustomer = useCallback(async (customerId: string) => {
     const { data } = await supabase
       .from("sales_invoices")
-      .select("*, sales_items(*)")
+      .select("*, items:sales_items(*)")
       .eq("customer_id", customerId)
       .eq("status", "posted")
       .order("created_at", { ascending: false })
@@ -242,6 +241,11 @@ function SalesReturnsPage() {
       toast.error("اختر مستودع أولاً");
       return;
     }
+    if (cart.some((i) => i.originalInvoiceId !== invoice.id)) {
+      toast.error("أكمل المرتجع الحالي أولاً");
+      return;
+    }
+    setSelectedInvoice(invoice);
     const existing = cart.find((i) => i.originalLineId === line.id);
     if (existing) {
       if (existing.qty >= line.quantity) {
@@ -259,7 +263,7 @@ function SalesReturnsPage() {
           price: line.unit_price_yer,
           tier: "price",
           warehouseId: selectedWarehouse,
-          unitName: product.unit,
+          unitName: line.unit_name || product.unit,
           originalInvoiceId: invoice.id,
           originalInvoiceNumber: invoice.number?.toString() || "",
           originalLineId: line.id,
@@ -279,19 +283,15 @@ function SalesReturnsPage() {
       toast.error("اختر مستودع أولاً");
       return;
     }
-    const stock: number = qty(product.id, selectedWarehouse);
-    if (stock <= 0) {
-      toast.error("غير متوفر في المخزن المحدد");
+    if (cart.some((i) => i.originalLineId)) {
+      toast.error("أكمل مرتجع الفاتورة أولاً");
       return;
     }
+    setSelectedInvoice(null);
     const existing = cart.find(
       (i) => i.product.id === product.id && i.price === product.price && i.tier === "price",
     );
     if (existing) {
-      if (existing.qty >= stock) {
-        toast.error("الكمية تتجاوز المخزون");
-        return;
-      }
       setCart((c) => c.map((i) => (i.id === existing.id ? { ...i, qty: i.qty + 1 } : i)));
     } else {
       setCart((c) => [
@@ -399,10 +399,21 @@ function SalesReturnsPage() {
       toast.error("اختر مستودع");
       return;
     }
+    if (
+      cart.some(
+        (i) =>
+          i.originalLineId &&
+          (i.originalInvoiceId !== selectedInvoice?.id ||
+            selectedInvoice.customer_id !== selectedCustomer?.id),
+      )
+    ) {
+      toast.error("راجع العميل والفاتورة الأصلية");
+      return;
+    }
     if (!selectedCustomer) {
       if (!confirm("لا يوجد عميل. المتابعة؟")) return;
     }
-    if (!canAction("sales.post")) {
+    if (!canAction("returns.manage")) {
       toast.error("غير مصرح بالترحيل");
       return;
     }
@@ -417,8 +428,8 @@ function SalesReturnsPage() {
         _customer_id: selectedCustomer?.id ?? null,
         _customer_name: selectedCustomer?.name ?? "نقدي",
         _warehouse: selectedWarehouse,
-        _currency_code: "YER",
-        _rate_to_yer: 1,
+        _currency_code: selectedInvoice?.currency_code ?? "YER",
+        _rate_to_yer: selectedInvoice?.exchange_rate_to_yer ?? 1,
         // The value goes back to the customer's account when there is one, otherwise it is refunded in cash.
         _refund_kind: selectedCustomer ? "credit" : "cash",
         _payment_method: "نقدي",
@@ -426,6 +437,7 @@ function SalesReturnsPage() {
           .filter(Boolean)
           .join(" · "),
         _items: cart.map((item) => ({
+          original_line_id: item.originalLineId || null,
           product_id: item.product.id,
           quantity: item.qty,
           unit_price_yer: Math.max(
@@ -570,7 +582,7 @@ function SalesReturnsPage() {
                       <Label>العميل *</Label>
                       <div className="flex gap-2">
                         <Select
-                          value={selectedCustomer?.id || ""}
+                          value={selectedCustomer?.id || "__cash__"}
                           onValueChange={(v) =>
                             setSelectedCustomer(customers.find((c) => c.id === v) || null)
                           }
@@ -579,7 +591,7 @@ function SalesReturnsPage() {
                             <SelectValue placeholder="اختر عميل" />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="">نقدي (بدون عميل)</SelectItem>
+                            <SelectItem value="__cash__">نقدي (بدون عميل)</SelectItem>
                             {customers.map((c) => (
                               <SelectItem key={c.id} value={c.id}>
                                 {c.name} - ${formatNumber(c.balance_yer || 0)}
@@ -598,12 +610,15 @@ function SalesReturnsPage() {
                     </div>
                     <div>
                       <Label>المندوب</Label>
-                      <Select value={selectedRep} onValueChange={setSelectedRep}>
+                      <Select
+                        value={selectedRep || "__none__"}
+                        onValueChange={(v) => setSelectedRep(v === "__none__" ? "" : v)}
+                      >
                         <SelectTrigger>
                           <SelectValue placeholder="اختر" />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="">—</SelectItem>
+                          <SelectItem value="__none__">—</SelectItem>
                           {reps.map((r) => (
                             <SelectItem key={r.id} value={r.id}>
                               {r.name}
@@ -961,28 +976,30 @@ function SalesReturnsPage() {
               autoFocus
             />
             <div className="max-h-96 overflow-y-auto space-y-2">
-              {filteredInvoices.map((inv) => (
-                <Button
-                  key={inv.id}
-                  variant="outline"
-                  className="w-full justify-start gap-3 text-start p-3"
-                  onClick={() => {
-                    setSelectedInvoice(inv);
-                    setShowInvoiceSearch(false);
-                  }}
-                >
-                  <div className="flex-1 text-start">
-                    <div className="font-medium">
-                      فاتورة #${inv.number} - ${formatNumber(inv.total_yer || 0)}
-                    </div>
-                    <div className="text-xs text-muted-foreground">
-                      ${new Date(inv.created_at).toLocaleString("ar-SA")} • $
-                      {inv.items?.length || 0} صنف
-                    </div>
-                  </div>
-                  <RotateCcw className="h-5 w-5 text-warning-foreground" />
-                </Button>
-              ))}
+              {filteredInvoices
+                .filter((inv) => inv.customer_id === selectedCustomer?.id)
+                .map((inv) => (
+                  <section key={inv.id}>
+                    <h3 className="font-medium">
+                      فاتورة #{inv.number} · {formatNumber(inv.total_yer || 0)}
+                    </h3>
+                    {inv.items?.map((line) => {
+                      const product = products.find((p) => p.id === line.product_id);
+                      return (
+                        <Button
+                          key={line.id}
+                          variant="outline"
+                          className="w-full justify-start"
+                          disabled={!product}
+                          onClick={() => product && addFromInvoice(product, inv, line)}
+                        >
+                          {product?.name ?? "صنف غير متاح"} · {line.quantity} {line.unit_name} ·{" "}
+                          {formatNumber(line.unit_price_yer)}
+                        </Button>
+                      );
+                    })}
+                  </section>
+                ))}
             </div>
           </div>
         </DialogContent>
