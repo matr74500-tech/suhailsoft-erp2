@@ -1,0 +1,23 @@
+repo: "matr74500-tech/suhailsoft-erp2"
+branch: "main"
+
+blocked_dirs:
+  - "node_modules/"
+  - "android/"
+  - ".github/"
+  - "supabase/migrations/"
+
+blocked_files:
+  - "package-lock.json"
+  - "pnpm-lock.yaml"
+  - "bun.lock"
+
+rules: |
+  - المشروع: ERP مبني على React و TypeScript و Tailwind و Supabase.
+  - حافظ على التوافق مع TypeScript الصارم وتجنب إنشاء Triggers جديدة في قاعدة البيانات.
+  - حوّل قيمة UUID الفارغة "" إلى NULL عند الإرسال أو التحقق.
+  - التزم بتسمية الحقول والعملات (YER / SAR) والمحافظ المحلية دون كسر الفواتير التفصيلية.
+  - شغّل الفحوصات المتاحة (lint / typecheck / build / tests) قبل اعتماد أي PR.
+
+draft: true
+max_attempts: 2
