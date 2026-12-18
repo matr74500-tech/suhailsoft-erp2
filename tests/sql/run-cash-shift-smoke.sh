@@ -69,6 +69,13 @@ db --single-transaction --file=drizzle/migrations/0053_allow_cash_sale_excess.sq
 db --single-transaction --file=drizzle/migrations/0054_allow_named_cash_excess.sql
 db --file=tests/sql/cash-shift-smoke.sql
 db --file=tests/sql/sales-named-cash-excess.sql
+# The wallet/split migrations target a separate legacy accounting schema.
+# Supply only the wallet setup and allocation relation used by the active trigger.
+sed '/^UPDATE public.account_mappings/,$d' db/migrations/001_phase1_electronic_wallets.sql | db --single-transaction
+db --file=tests/sql/sales-payment-fixture.sql
+db --single-transaction --file=drizzle/migrations/0055_allow_electronic_and_split_excess.sql
+db --single-transaction --file=drizzle/migrations/0055_allow_electronic_and_split_excess.sql
+db --file=tests/sql/sales-electronic-excess.sql
 db --file=tests/sql/sales-integrity.sql
 # Race two separate sessions for the last dozen. Both commands must finish.
 race_return() {

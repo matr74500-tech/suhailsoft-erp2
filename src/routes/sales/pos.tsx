@@ -16,6 +16,7 @@ import { availableProductsFirst } from "@/lib/sales-product-order";
 import { useSalesCustomers, type SalesCustomer as Customer } from "@/hooks/use-sales-customers";
 import {
   singleSalePayment,
+  splitSalePayments,
   postSaleDocument,
   SalePostingOutcomeUnknownError,
   queueNewSale,
@@ -204,7 +205,7 @@ function POSScreen() {
   } | null>(null);
   const [sharingInvoice, setSharingInvoice] = useState(false);
   const [taxRate, setTaxRate] = useState(0);
-  const [receivedAmount, setReceivedAmount] = useState(0);
+  const [enteredAmount, setReceivedAmount] = useState<number | null>(null);
   const [showPayment, setShowPayment] = useState(false);
   const [isPosting, setIsPosting] = useState(false);
   const [offlineMode, setOfflineMode] = useState(false);
@@ -325,12 +326,12 @@ function POSScreen() {
     );
   }, [taxRate]);
 
+  const receivedAmount = enteredAmount ?? (paymentMethod === "cash" ? 0 : totals.total);
   const change = receivedAmount - totals.total;
   const splitTotal = splitPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
   const splitRemaining = Math.round((totals.total - splitTotal) * 100) / 100;
   const splitBalanced =
-    Math.abs(splitRemaining) < 0.01 &&
-    splitPayments.every((p) => Number.isFinite(p.amount) && p.amount >= 0);
+    splitRemaining <= 0 && splitPayments.every((p) => Number.isFinite(p.amount) && p.amount >= 0);
 
   async function loadWallets() {
     const { data } = await supabase
@@ -453,7 +454,7 @@ function POSScreen() {
     if (confirm("مسح السلة بالكامل؟")) {
       setCart([]);
       setSelectedCustomer(null);
-      setReceivedAmount(0);
+      setReceivedAmount(null);
       setShowPayment(false);
     }
   }
@@ -476,7 +477,7 @@ function POSScreen() {
     setPaymentMethod("cash");
     setCart([]);
     setSelectedCustomer(null);
-    setReceivedAmount(0);
+    setReceivedAmount(null);
     setShowPayment(false);
     toast.success("تم تعليق الفاتورة");
   }
@@ -570,7 +571,7 @@ function POSScreen() {
       toast.error(`أكمل المدفوعات؛ المتبقي ${splitRemaining.toFixed(2)}`);
       return;
     }
-    if (!splitMode && paymentMethod === "cash" && receivedAmount < totals.total) {
+    if (!splitMode && paymentMethod !== "credit" && receivedAmount < totals.total) {
       toast.error(
         `المبلغ المستلم أقل من الإجمالي؛ المتبقي ${(totals.total - receivedAmount).toFixed(2)}`,
       );
@@ -592,7 +593,11 @@ function POSScreen() {
         affectsDrawer: splitMode
           ? splitPayments.some((p) => p.method === "cash" && p.amount > 0)
           : paymentMethod === "cash",
-        receivedAmountYer: !splitMode && paymentMethod === "cash" ? receivedAmount : undefined,
+        receivedAmountYer: splitMode
+          ? splitTotal
+          : paymentMethod !== "credit"
+            ? receivedAmount
+            : undefined,
         walletId: walletOptions.find((w) => w.name === paymentMethod)?.id,
         notes: splitMode ? `POS - mixed split payment` : `POS - ${paymentMethod}`,
         // The tax is already included in each line; do not charge it again on the header.
@@ -623,13 +628,7 @@ function POSScreen() {
         const posted = await postSaleDocument(
           invoice.id,
           splitMode
-            ? splitPayments
-                .filter((p) => Number(p.amount) > 0)
-                .map((p) => ({
-                  payment_method: p.method,
-                  amount: Number(p.amount) || 0,
-                  wallet_id: walletOptions.find((w) => w.name === p.method)?.id ?? "",
-                }))
+            ? splitSalePayments(splitPayments, walletOptions, invoice.paidAmount, invoice.rateToYer)
             : singleSalePayment(draft, invoice.paidAmount),
           session?.user.id,
         );
@@ -687,7 +686,7 @@ function POSScreen() {
       }
       setCart([]);
       setSelectedCustomer(null);
-      setReceivedAmount(0);
+      setReceivedAmount(null);
       setShowPayment(false);
       setPaymentMethod("cash");
       setSplitMode(false);
@@ -728,7 +727,7 @@ function POSScreen() {
         <div class="line bold">الإجمالي<span>${totals.total.toFixed(2)}</span></div>
         <div class="line">${escapeReceiptText(paymentMethod === "cash" ? "نقدي" : paymentMethod)}<span>${paymentMethod === "credit" ? "0.00" : totals.total.toFixed(2)}</span></div>
         ${
-          splitMode
+          splitMode && splitRemaining >= 0
             ? `<div class="line bold">الدفع المتعدد</div>${splitPayments
                 .filter((p) => Number(p.amount) > 0)
                 .map(
@@ -736,7 +735,7 @@ function POSScreen() {
                     `<div class="line"><span>${escapeReceiptText(p.method)}</span><span>${(Number(p.amount) || 0).toFixed(2)}</span></div>`,
                 )
                 .join("")}`
-            : paymentMethod === "cash"
+            : !splitMode && paymentMethod === "cash"
               ? `<div class="line">المدفوع للفاتورة<span>${totals.total.toFixed(2)}</span></div>`
               : ""
         }
@@ -1461,49 +1460,57 @@ function POSScreen() {
                       </Button>
                       <div className={splitBalanced ? "text-success" : "text-destructive"}>
                         المدفوع: {splitTotal.toFixed(2)} / الإجمالي: {totals.total.toFixed(2)} ·
-                        المتبقي: {splitRemaining.toFixed(2)}
+                        {splitRemaining < 0 ? "الزيادة كدخل إضافي" : "المتبقي"}:{" "}
+                        {Math.abs(splitRemaining).toFixed(2)}
                       </div>
                     </div>
                   )}
 
                   {paymentMethod !== "credit" && (
                     <div className="space-y-2">
-                      <Label>المبلغ المستلم</Label>
-                      <div className="relative">
-                        <Input
-                          ref={receivedInputRef}
-                          type="number"
-                          step="0.1"
-                          value={receivedAmount}
-                          onChange={(e) => setReceivedAmount(Number(e.target.value) || 0)}
-                          className="text-2xl text-center font-bold"
-                          placeholder="0.00"
-                        />
-                        <Calculator
-                          className="absolute right-2 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground"
-                          onClick={() => setShowCalculator(true)}
-                        />
-                      </div>
-                      {!splitMode && paymentMethod === "cash" && (
-                        <div
-                          className={cn(
-                            "text-center text-lg font-bold",
-                            change >= 0 ? "text-success" : "text-destructive",
-                          )}
-                        >
-                          {change >= 0 ? "الزيادة النقدية كدخل إضافي" : "المبلغ الناقص"}:{" "}
-                          {Math.abs(change).toFixed(2)} ر.ي
-                        </div>
+                      {!splitMode && (
+                        <>
+                          <Label>المبلغ المستلم</Label>
+                          <div className="relative">
+                            <Input
+                              ref={receivedInputRef}
+                              type="number"
+                              step="0.1"
+                              value={enteredAmount ?? ""}
+                              onChange={(e) =>
+                                setReceivedAmount(
+                                  e.target.value === "" ? null : e.target.valueAsNumber,
+                                )
+                              }
+                              className="text-2xl text-center font-bold"
+                              placeholder="0.00"
+                            />
+                            <Calculator
+                              className="absolute right-2 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground"
+                              onClick={() => setShowCalculator(true)}
+                            />
+                          </div>
+                          <div
+                            className={cn(
+                              "text-center text-lg font-bold",
+                              change >= 0 ? "text-success" : "text-destructive",
+                            )}
+                          >
+                            {change >= 0
+                              ? paymentMethod === "cash"
+                                ? "الزيادة النقدية كدخل إضافي"
+                                : "الزيادة كدخل إضافي"
+                              : "المبلغ الناقص"}
+                            : {Math.abs(change).toFixed(2)} ر.ي
+                          </div>
+                        </>
                       )}
 
                       <Button
                         className="w-full h-14 text-lg font-bold bg-primary text-primary-foreground"
                         onClick={() => postSale()}
                         disabled={
-                          isPosting ||
-                          (splitMode
-                            ? !splitBalanced
-                            : paymentMethod === "cash" && receivedAmount < totals.total)
+                          isPosting || (splitMode ? !splitBalanced : receivedAmount < totals.total)
                         }
                       >
                         {isPosting ? (
@@ -1517,10 +1524,7 @@ function POSScreen() {
                         variant="outline"
                         onClick={() => postSale(false)}
                         disabled={
-                          isPosting ||
-                          (splitMode
-                            ? !splitBalanced
-                            : paymentMethod === "cash" && receivedAmount < totals.total)
+                          isPosting || (splitMode ? !splitBalanced : receivedAmount < totals.total)
                         }
                       >
                         ترحيل بدون طباعة

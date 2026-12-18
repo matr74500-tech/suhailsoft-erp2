@@ -525,7 +525,7 @@ function QuickSaleScreen() {
         paymentMethod,
         onCredit: paymentMethod === "credit",
         affectsDrawer: paymentMethod === "cash",
-        receivedAmountYer: paymentMethod === "cash" ? receivedAmount : undefined,
+        receivedAmountYer: paymentMethod !== "credit" ? receivedAmount : undefined,
         headerDiscountYer: totals.invoiceDiscount,
         headerTaxYer: totals.tax,
         notes: [notes || `بيع سريع - ${paymentMethod}`, referenceNo ? `مرجع: ${referenceNo}` : ""]
@@ -1347,7 +1347,7 @@ function QuickSaleScreen() {
                         ? "المبلغ الناقص"
                         : paymentMethod === "cash"
                           ? "الزيادة النقدية كدخل إضافي"
-                          : "المبلغ الزائد"}
+                          : "الزيادة كدخل إضافي"}
                     </span>
                     <span dir="ltr" className="tabular-nums">
                       {Math.abs(change).toFixed(2)}

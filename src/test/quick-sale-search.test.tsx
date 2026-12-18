@@ -210,6 +210,28 @@ describe("quick sale product search", () => {
     },
   );
 
+  it("passes electronic excess to the payment allocation", async () => {
+    fixtures.save.mockResolvedValue({ id: "invoice-1", number: "42", paidAmount: 120 });
+    const search = await openPage();
+    fireEvent.change(search, { target: { value: "111" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "بطاقة" }));
+    const received = screen.getByLabelText("المبلغ المستلم / ر.ي");
+    fireEvent.change(received, { target: { value: "120" } });
+    expect(screen.getByText("الزيادة كدخل إضافي")).toBeInTheDocument();
+    fireEvent.keyDown(received, { key: "Enter" });
+    await waitFor(() =>
+      expect(fixtures.post).toHaveBeenCalledWith(
+        "invoice-1",
+        [{ amount: 120, payment_method: "card" }],
+        "test",
+      ),
+    );
+    expect(fixtures.save).toHaveBeenCalledWith(
+      expect.objectContaining({ receivedAmountYer: 120, affectsDrawer: false }),
+    );
+  });
+
   it("does not add an ambiguous result or clear the query", async () => {
     const search = await openPage();
     fireEvent.change(search, { target: { value: "حليب" } });

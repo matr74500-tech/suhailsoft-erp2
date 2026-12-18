@@ -1822,7 +1822,7 @@ function SalesScreen() {
                     />
                     {receivedAmount !== "" && Number(receivedAmount) > finalAmount && (
                       <p className="text-sm text-success">
-                        الزيادة النقدية المسجلة كدخل إضافي:{" "}
+                        الزيادة المسجلة كدخل إضافي:{" "}
                         {(Number(receivedAmount) - finalAmount).toFixed(2)}
                       </p>
                     )}

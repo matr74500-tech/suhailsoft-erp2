@@ -103,7 +103,7 @@ function normalizeTier(tier: string | null | undefined): string {
 
 export async function saveSaleDraft(
   input: SaleDraftInput,
-): Promise<{ id: string; number: string; paidAmount: number }> {
+): Promise<{ id: string; number: string; paidAmount: number; rateToYer: number }> {
   if (input.lines.length === 0) throw new Error("الفاتورة فارغة");
   const currency = input.currencyCode ?? "YER";
   const { data: rateRow, error: rateError } = await supabase
@@ -132,6 +132,7 @@ export async function saveSaleDraft(
     id,
     number: String(saved?.display_number ?? saved?.number ?? ""),
     paidAmount: args._paid_amount,
+    rateToYer: rate,
   };
 }
 
@@ -212,6 +213,32 @@ export type SalePaymentAllocation = {
   amount: number;
   wallet_id?: string;
 };
+
+/** Split amounts are entered in YER; allocate invoice-currency cents without rounding drift. */
+export function splitSalePayments(
+  rows: { method: string; amount: number }[],
+  wallets: { name: string; id: string }[],
+  paidAmount: number,
+  rateToYer = 1,
+): SalePaymentAllocation[] {
+  let runningYer = 0;
+  let assignedCents = 0;
+  const paidCents = Math.round(paidAmount * 100);
+  const positive = rows.filter((row) => row.amount > 0);
+  return positive
+    .map((row, index) => {
+      runningYer += row.amount;
+      const cumulativeCents =
+        index === positive.length - 1
+          ? paidCents
+          : Math.min(paidCents, Math.floor((runningYer / rateToYer) * 100 + 1e-7));
+      const amount = (cumulativeCents - assignedCents) / 100;
+      assignedCents = cumulativeCents;
+      const wallet = wallets.find((entry) => entry.name === row.method);
+      return { payment_method: row.method, amount, ...(wallet ? { wallet_id: wallet.id } : {}) };
+    })
+    .filter((row) => row.amount > 0);
+}
 
 export function singleSalePayment(
   input: Pick<SaleDraftInput, "paymentMethod" | "walletId" | "onCredit" | "affectsDrawer">,

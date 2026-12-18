@@ -3,7 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
 vi.mock("@/lib/offline/rpc-queue", () => ({ enqueueRpc: vi.fn() }));
 
-import { saleLineTotalYer, salePaidAmount, saleTotalYer } from "./sales-documents";
+import {
+  saleLineTotalYer,
+  salePaidAmount,
+  saleTotalYer,
+  splitSalePayments,
+} from "./sales-documents";
 
 describe("sales document totals", () => {
   it("line total is quantity x price minus line discount plus line tax", () => {
@@ -28,6 +33,25 @@ describe("sales document totals", () => {
     ];
     expect(saleTotalYer(lines, 40, 15)).toBe(365);
     expect(saleTotalYer(lines, 1000, 0)).toBe(0);
+  });
+
+  it("preserves split payment destinations when converting excess to invoice currency", () => {
+    const rate = 140;
+    const amount = salePaidAmount(1000, rate, false, 1120);
+    expect(
+      splitSalePayments(
+        [
+          { method: "cash", amount: 301 },
+          { method: "wallet", amount: 819 },
+        ],
+        [{ name: "wallet", id: "w1" }],
+        amount,
+        rate,
+      ),
+    ).toEqual([
+      { payment_method: "cash", amount: 2.15 },
+      { payment_method: "wallet", wallet_id: "w1", amount: 5.85 },
+    ]);
   });
 
   it("a credit sale collects nothing and a paid sale never collects more than the total", () => {

@@ -61,6 +61,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import {
   singleSalePayment,
+  splitSalePayments,
   postSaleDocument,
   SalePostingOutcomeUnknownError,
   queueNewSale,
@@ -317,8 +318,7 @@ function SalesInvoiceScreen() {
   const splitTotal = splitPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
   const splitRemaining = Math.round((totals.total - splitTotal) * 100) / 100;
   const splitBalanced =
-    Math.abs(splitRemaining) < 0.01 &&
-    splitPayments.every((p) => Number.isFinite(p.amount) && p.amount >= 0);
+    splitRemaining <= 0 && splitPayments.every((p) => Number.isFinite(p.amount) && p.amount >= 0);
 
   async function addToCart(product: Product) {
     const unitName = product.unit;
@@ -466,7 +466,11 @@ function SalesInvoiceScreen() {
       affectsDrawer: drawer,
       walletId: walletOptions.find((w) => w.name === paymentTerms)?.id,
       receivedAmountYer:
-        !splitMode && paymentTerms === "cash" ? (receivedAmountYer ?? totals.total) : undefined,
+        splitMode && splitBalanced
+          ? splitTotal
+          : !splitMode && collected
+            ? (receivedAmountYer ?? totals.total)
+            : undefined,
       headerTaxYer: totals.tax,
       notes: [
         notes,
@@ -684,11 +688,7 @@ function SalesInvoiceScreen() {
       toast.error(`أكمل المدفوعات؛ المتبقي ${splitRemaining.toFixed(2)}`);
       return;
     }
-    if (
-      !splitMode &&
-      paymentTerms === "cash" &&
-      (receivedAmountYer ?? totals.total) < totals.total
-    ) {
+    if (!splitMode && collected && (receivedAmountYer ?? totals.total) < totals.total) {
       toast.error("المبلغ المستلم أقل من إجمالي الفاتورة");
       return;
     }
@@ -718,13 +718,7 @@ function SalesInvoiceScreen() {
       const posted = await postSaleDocument(
         invId,
         splitMode
-          ? splitPayments
-              .filter((p) => Number(p.amount) > 0)
-              .map((p) => ({
-                payment_method: p.method,
-                amount: Number(p.amount) || 0,
-                wallet_id: walletOptions.find((w) => w.name === p.method)?.id ?? "",
-              }))
+          ? splitSalePayments(splitPayments, walletOptions, saved.paidAmount, saved.rateToYer)
           : singleSalePayment(draftInput(), saved.paidAmount),
         session?.user.id,
       );
@@ -883,7 +877,7 @@ function SalesInvoiceScreen() {
           <tr class="total-row"><td>الإجمالي</td><td>${totals.total.toFixed(2)}</td></tr>
         </table>
         ${
-          splitMode
+          splitMode && splitRemaining >= 0
             ? `<table class="totals"><tr><td colspan="2" class="total-row">الدفع المتعدد</td></tr>${splitPayments
                 .filter((p) => Number(p.amount) > 0)
                 .map(
@@ -1301,8 +1295,9 @@ function SalesInvoiceScreen() {
                       إضافة طريقة دفع
                     </Button>
                     <div className={splitBalanced ? "text-success" : "text-destructive"}>
-                      المدفوع {splitTotal.toFixed(2)} · الإجمالي {totals.total.toFixed(2)} · المتبقي{" "}
-                      {splitRemaining.toFixed(2)}
+                      المدفوع {splitTotal.toFixed(2)} · الإجمالي {totals.total.toFixed(2)} ·{" "}
+                      {splitRemaining < 0 ? "الزيادة كدخل إضافي" : "المتبقي"}{" "}
+                      {Math.abs(splitRemaining).toFixed(2)}
                     </div>
                   </div>
                 )}
@@ -1694,7 +1689,7 @@ function SalesInvoiceScreen() {
                   {(splitMode ? splitTotal : collected ? totals.total : 0).toFixed(2)}
                 </span>
               </div>
-              {!splitMode && paymentTerms === "cash" && (
+              {!splitMode && collected && (
                 <div className="space-y-2">
                   <Label htmlFor="invoice-received-amount">المبلغ المستلم / ر.ي</Label>
                   <Input
