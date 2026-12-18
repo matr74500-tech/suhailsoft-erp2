@@ -737,7 +737,7 @@ function POSScreen() {
                 )
                 .join("")}`
             : paymentMethod === "cash"
-              ? `<div class="line">المستلم<span>${receivedAmount.toFixed(2)}</span></div>`
+              ? `<div class="line">المدفوع للفاتورة<span>${totals.total.toFixed(2)}</span></div>`
               : ""
         }
         <hr>
@@ -1484,14 +1484,17 @@ function POSScreen() {
                           onClick={() => setShowCalculator(true)}
                         />
                       </div>
-                      <div
-                        className={cn(
-                          "text-center text-lg font-bold",
-                          change >= 0 ? "text-success" : "text-destructive",
-                        )}
-                      >
-                        الباقي: {change.toFixed(2)} ر.ي
-                      </div>
+                      {!splitMode && paymentMethod === "cash" && (
+                        <div
+                          className={cn(
+                            "text-center text-lg font-bold",
+                            change >= 0 ? "text-success" : "text-destructive",
+                          )}
+                        >
+                          {change >= 0 ? "الزيادة النقدية كدخل إضافي" : "المبلغ الناقص"}:{" "}
+                          {Math.abs(change).toFixed(2)} ر.ي
+                        </div>
+                      )}
 
                       <Button
                         className="w-full h-14 text-lg font-bold bg-primary text-primary-foreground"

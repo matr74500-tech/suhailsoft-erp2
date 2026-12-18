@@ -134,6 +134,24 @@ describe("POS warehouse selection and tax", () => {
     vi.unstubAllGlobals();
   });
 
+  it("shows and posts excess cash as additional income", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<POSPage />);
+    fireEvent.click(within(screen.getByRole("list")).getByRole("button", { name: /حليب/ }));
+    fireEvent.change(screen.getByPlaceholderText("0.00"), { target: { value: "120" } });
+    expect(screen.getByText(/الزيادة النقدية كدخل إضافي: 20.00/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
+    await waitFor(() =>
+      expect(fixture.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          paymentMethod: "cash",
+          receivedAmountYer: 120,
+        }),
+      ),
+    );
+    expect(fixture.post).toHaveBeenCalledTimes(1);
+  });
+
   it("blocks a duplicate POS sale when its posting outcome is unknown", async () => {
     const key = "sales-unconfirmed:v1:user";
     localStorage.removeItem(key);
@@ -226,6 +244,8 @@ describe("POS warehouse selection and tax", () => {
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
     expect(write.mock.calls[0]![0]).toContain("الرئيسي / أ");
     expect(write.mock.calls[0]![0]).toContain("الفرعي / رف &lt;ب&gt;");
+    expect(write.mock.calls[0]![0]).toContain("المدفوع للفاتورة<span>275.00</span>");
+    expect(write.mock.calls[0]![0]).not.toContain("المدفوع للفاتورة<span>300.00</span>");
   });
 
   it("shares the confirmed invoice as PDF or image without exposing restricted shelf data", async () => {

@@ -525,8 +525,7 @@ function QuickSaleScreen() {
         paymentMethod,
         onCredit: paymentMethod === "credit",
         affectsDrawer: paymentMethod === "cash",
-        // The excess is change given back to the customer on this screen.
-        receivedAmountYer: paymentMethod === "cash" ? totals.total : undefined,
+        receivedAmountYer: paymentMethod === "cash" ? receivedAmount : undefined,
         headerDiscountYer: totals.invoiceDiscount,
         headerTaxYer: totals.tax,
         notes: [notes || `بيع سريع - ${paymentMethod}`, referenceNo ? `مرجع: ${referenceNo}` : ""]
@@ -696,7 +695,7 @@ function QuickSaleScreen() {
         <div class="flex b totals"><span>الإجمالي</span><span>${totals.total.toFixed(2)}</span></div>
         <hr>
         <div class="flex"><span>${paymentMethod === "cash" ? "نقدي" : paymentMethod === "card" ? "بطاقة" : paymentMethod === "wallet" ? "محفظة" : "آجل"}</span><span>${paymentMethod === "credit" ? "0" : totals.total.toFixed(2)}</span></div>
-        ${paymentMethod === "cash" ? `<div class="flex"><span>المستلم</span><span>${receivedAmount.toFixed(2)}</span></div>` : ""}
+        ${paymentMethod === "cash" ? `<div class="flex"><span>المدفوع للفاتورة</span><span>${totals.total.toFixed(2)}</span></div>` : ""}
         ${notes ? `<div class="c text-xs">${escapeReceiptText(notes)}</div>` : ""}
         <hr><div class="c">شكراً لتعاملكم</div>
       </body></html>
@@ -1343,7 +1342,13 @@ function QuickSaleScreen() {
                         : "bg-danger-soft text-destructive",
                     )}
                   >
-                    <span>{change >= 0 ? "الباقي للعميل" : "المبلغ الناقص"}</span>
+                    <span>
+                      {change < 0
+                        ? "المبلغ الناقص"
+                        : paymentMethod === "cash"
+                          ? "الزيادة النقدية كدخل إضافي"
+                          : "المبلغ الزائد"}
+                    </span>
                     <span dir="ltr" className="tabular-nums">
                       {Math.abs(change).toFixed(2)}
                     </span>

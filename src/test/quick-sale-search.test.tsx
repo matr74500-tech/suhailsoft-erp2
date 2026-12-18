@@ -195,17 +195,18 @@ describe("quick sale product search", () => {
   });
 
   it.each([false, true])(
-    "posts on Enter with the invoice total (manual tender: %s)",
+    "posts on Enter with the received cash amount (manual tender: %s)",
     async (manual) => {
       const search = await openPage();
       fireEvent.change(search, { target: { value: "111" } });
       fireEvent.keyDown(search, { key: "Enter" });
       const received = screen.getByLabelText("المبلغ المستلم / ر.ي");
       if (manual) fireEvent.change(received, { target: { value: "500" } });
+      if (manual) expect(screen.getByText("الزيادة النقدية كدخل إضافي")).toBeInTheDocument();
       fireEvent.keyDown(received, { key: "Enter" });
       await waitFor(() => expect(fixtures.post).toHaveBeenCalledTimes(1));
       const draft = fixtures.save.mock.calls[0]?.[0];
-      expect(draft.receivedAmountYer).toBe(saleTotalYer(draft.lines));
+      expect(draft.receivedAmountYer).toBe(manual ? 500 : saleTotalYer(draft.lines));
     },
   );
 
@@ -734,6 +735,55 @@ describe("quick sale checkout", () => {
       expect(fixtures.post).not.toHaveBeenCalled();
     } finally {
       online.mockRestore();
+    }
+  });
+
+  it("retains the full received cash amount in an offline sale", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    fixtures.queue.mockReset().mockResolvedValue(undefined);
+    try {
+      await openPage();
+      fireEvent.click(
+        within(screen.getByLabelText("نتائج بحث الأصناف")).getByRole("button", {
+          name: /علبة حليب/,
+        }),
+      );
+      fireEvent.change(screen.getByLabelText("المبلغ المستلم / ر.ي"), { target: { value: "120" } });
+      fireEvent.click(screen.getByRole("button", { name: "ترحيل الفاتورة بدون طباعة" }));
+      await waitFor(() =>
+        expect(fixtures.queue).toHaveBeenCalledWith(
+          expect.objectContaining({ receivedAmountYer: 120 }),
+          1,
+          "test",
+        ),
+      );
+      expect(fixtures.save).not.toHaveBeenCalled();
+    } finally {
+      online.mockRestore();
+    }
+  });
+
+  it("omits excess cash from the customer's printed receipt", async () => {
+    const write = vi.fn();
+    const open = vi
+      .spyOn(window, "open")
+      .mockReturnValue({ document: { write, close: vi.fn() } } as unknown as Window);
+    try {
+      await openPage();
+      fireEvent.click(
+        within(screen.getByLabelText("نتائج بحث الأصناف")).getByRole("button", {
+          name: /علبة حليب/,
+        }),
+      );
+      fireEvent.change(screen.getByLabelText("المبلغ المستلم / ر.ي"), { target: { value: "120" } });
+      fireEvent.click(screen.getByRole("button", { name: "إتمام البيع وطباعة" }));
+      await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+      expect(write.mock.calls[0]![0]).toContain("<span>المدفوع للفاتورة</span><span>100.00</span>");
+      expect(write.mock.calls[0]![0]).not.toContain(
+        "<span>المدفوع للفاتورة</span><span>120.00</span>",
+      );
+    } finally {
+      open.mockRestore();
     }
   });
 
