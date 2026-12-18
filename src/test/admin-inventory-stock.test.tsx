@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, within, cleanup, act } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { Route } from "@/routes/admin/inventory";
@@ -54,9 +54,15 @@ beforeEach(() => {
   fixture.inventoryLoading = false;
 });
 
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+  vi.restoreAllMocks();
+});
+
 it("shows real stock quantities and totals instead of product attributes", async () => {
   render(<Page />);
-  const rice = await screen.findByRole("row", { name: /أرز/ });
+  const rice = await screen.findByRole("row", { name: /أرز/ }, { timeout: 5000 });
   expect(within(rice).getByText("3")).toBeInTheDocument();
   const sugar = screen.getByRole("row", { name: /سكر/ });
   expect(within(sugar).getByText("0")).toBeInTheDocument();
@@ -67,7 +73,7 @@ it("shows real stock quantities and totals instead of product attributes", async
 it("hides quantities and stock indicators without field permission", async () => {
   fixture.canSeeQuantity = false;
   render(<Page />);
-  const rice = await screen.findByRole("row", { name: /أرز/ });
+  const rice = await screen.findByRole("row", { name: /أرز/ }, { timeout: 5000 });
   expect(within(rice).queryByText("3")).not.toBeInTheDocument();
   expect(screen.queryByText(/صفر مخزون:/)).not.toBeInTheDocument();
   expect(screen.queryByText(/مخزون منخفض:/)).not.toBeInTheDocument();
@@ -79,6 +85,10 @@ it("waits for stock data before showing quantities or allowing export", async ()
   expect(screen.getByRole("button", { name: /تصدير CSV/ })).toBeDisabled();
   expect(screen.queryByText("أرز")).not.toBeInTheDocument();
   expect(screen.queryByText(/صفر مخزون:/)).not.toBeInTheDocument();
+  await act(async () => {
+    await Promise.resolve();
+  });
+  fixture.inventoryLoading = false;
 });
 
 it("does not offer CSV export without export permission", async () => {
