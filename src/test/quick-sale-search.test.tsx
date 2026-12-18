@@ -194,6 +194,21 @@ describe("quick sale product search", () => {
     expect(received.value).toBe("500");
   });
 
+  it.each([false, true])(
+    "posts on Enter with the invoice total (manual tender: %s)",
+    async (manual) => {
+      const search = await openPage();
+      fireEvent.change(search, { target: { value: "111" } });
+      fireEvent.keyDown(search, { key: "Enter" });
+      const received = screen.getByLabelText("المبلغ المستلم / ر.ي");
+      if (manual) fireEvent.change(received, { target: { value: "500" } });
+      fireEvent.keyDown(received, { key: "Enter" });
+      await waitFor(() => expect(fixtures.post).toHaveBeenCalledTimes(1));
+      const draft = fixtures.save.mock.calls[0]?.[0];
+      expect(draft.receivedAmountYer).toBe(saleTotalYer(draft.lines));
+    },
+  );
+
   it("does not add an ambiguous result or clear the query", async () => {
     const search = await openPage();
     fireEvent.change(search, { target: { value: "حليب" } });

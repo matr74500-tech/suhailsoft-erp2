@@ -4,13 +4,15 @@ import { useActiveSaleOwner } from "@/hooks/use-active-sale-owner";
 import { useUnconfirmedSales } from "@/hooks/use-unconfirmed-sales";
 import { UnconfirmedSalesNotice } from "@/components/UnconfirmedSalesNotice";
 import { SaleLineWarehouse } from "@/components/SaleLineWarehouse";
+import { BarcodeScanner } from "@/components/BarcodeScanner";
+import { usePrefixedBarcode } from "@/hooks/use-prefixed-barcode";
 import { NewSalesCustomerDialog } from "@/components/NewSalesCustomerDialog";
 import { createInvoicePdf, shareInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
 import { shareInvoiceImage } from "@/lib/invoice-image";
 import { invoiceLocation } from "@/lib/invoice-location";
 import { shelfLocation } from "@/lib/shelf-location";
 import { useSalesCustomers, type SalesCustomer as Customer } from "@/hooks/use-sales-customers";
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   Search,
@@ -221,6 +223,25 @@ function SalesInvoiceScreen() {
   const [editingLine, setEditingLine] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isPosting, setIsPosting] = useState(false);
+  const postingRef = useRef(false);
+  const barcodeRef = useRef<HTMLInputElement>(null);
+  const receivedRef = useRef<HTMLInputElement>(null);
+
+  usePrefixedBarcode(
+    !showNewCustomer && !isPosting && !isSaving,
+    [barcodeRef, receivedRef],
+    scanProduct,
+  );
+
+  function scanProduct(code: string) {
+    if (postingRef.current || isSaving) return;
+    const product = findByCode(products, code);
+    if (!product) {
+      toast.error("الصنف غير موجود");
+      return;
+    }
+    void addToCart(product);
+  }
   const [status, setStatus] = useState<"draft" | "posted">("draft");
   const [heldInvoices, setHeldInvoices] = useState<HeldInvoice[]>([]);
   const [invoiceId, setInvoiceId] = useState<string | null>(null);
@@ -309,7 +330,10 @@ function SalesInvoiceScreen() {
       toast.error("لا يوجد مستودع لديه رصيد يكفي الكمية المطلوبة");
       return;
     }
-    if (!warehouseId) return;
+    if (!warehouseId) {
+      toast.error("اختر مستودعًا");
+      return;
+    }
     const stock = qty(product.id, warehouseId);
     if (stock <= 0) {
       toast.error("غير متوفر في المخزن المحدد");
@@ -639,7 +663,7 @@ function SalesInvoiceScreen() {
       toast.error("تحقق من الفواتير التي لم تُؤكد قبل ترحيل بيع جديد");
       return;
     }
-    if (isPosting || isSaving) return;
+    if (postingRef.current || isSaving) return;
     if (!canAction("sales.post")) {
       toast.error("غير مصرح بالترحيل");
       return;
@@ -672,6 +696,7 @@ function SalesInvoiceScreen() {
       toast.error("اختر عميلًا للبيع الآجل");
       return;
     }
+    postingRef.current = true;
     setIsPosting(true);
     try {
       if (!navigator.onLine) {
@@ -760,6 +785,7 @@ function SalesInvoiceScreen() {
       if (!isCurrentSaleOwner()) return;
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
+      postingRef.current = false;
       setIsPosting(false);
     }
   }
@@ -1391,10 +1417,30 @@ function SalesInvoiceScreen() {
                   if (selected) void addToCart(selected);
                 }}
                 showStock={canField("quantity") && !autoWarehouse}
-                minStock={1}
+                minStock={0}
                 placeholder="ابحث باسم الصنف أو الكود أو الباركود"
                 maxResults={20}
               />
+              <div className="flex items-end gap-2">
+                <div className="grow space-y-1">
+                  <Label htmlFor="invoice-barcode">الباركود</Label>
+                  <Input
+                    id="invoice-barcode"
+                    ref={barcodeRef}
+                    placeholder="امسح الباركود أو أدخله ثم اضغط Enter"
+                    onKeyDown={(event) => {
+                      if (event.key !== "Enter" || event.repeat || event.nativeEvent.isComposing)
+                        return;
+                      event.preventDefault();
+                      const code = event.currentTarget.value.trim();
+                      if (!code) return;
+                      event.currentTarget.value = "";
+                      scanProduct(code);
+                    }}
+                  />
+                </div>
+                <BarcodeScanner onDetected={scanProduct} />
+              </div>
               <div className="overflow-x-auto">
                 <Table className="w-full min-w-max">
                   <TableHeader>
@@ -1656,8 +1702,20 @@ function SalesInvoiceScreen() {
                     type="number"
                     min={totals.total}
                     step="0.01"
-                    value={receivedAmountYer ?? totals.total}
-                    onChange={(event) => setReceivedAmountYer(Number(event.target.value) || 0)}
+                    ref={receivedRef}
+                    value={receivedAmountYer ?? ""}
+                    placeholder={totals.total.toFixed(2)}
+                    onChange={(event) =>
+                      setReceivedAmountYer(
+                        event.target.value === "" ? null : event.target.valueAsNumber,
+                      )
+                    }
+                    onKeyDown={(event) => {
+                      if (event.key !== "Enter" || event.repeat || event.nativeEvent.isComposing)
+                        return;
+                      event.preventDefault();
+                      void postOnly();
+                    }}
                   />
                   {receivedAmountYer !== null && receivedAmountYer > totals.total && (
                     <p className="text-xs text-success">

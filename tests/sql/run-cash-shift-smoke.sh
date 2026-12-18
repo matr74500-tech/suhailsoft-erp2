@@ -60,11 +60,12 @@ while IFS= read -r migration; do
   fi
 done <"$scratch/journal"
 
-for migration in drizzle/migrations/{0042,0050,0051}_*.sql; do
+for migration in drizzle/migrations/{0042,0050,0051,0053}_*.sql; do
   db --single-transaction --file="$migration"
 done
 # The release can be retried without redefining an unknown server implementation.
 db --single-transaction --file=drizzle/migrations/0050_fix_post_return_return_validation.sql
+db --single-transaction --file=drizzle/migrations/0053_allow_cash_sale_excess.sql
 db --file=tests/sql/cash-shift-smoke.sql
 db --file=tests/sql/sales-integrity.sql
 # Race two separate sessions for the last dozen. Both commands must finish.
