@@ -70,6 +70,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
+import { createDocumentsReviewPdf } from "@/lib/documents-review-pdf";
 
 export const Route = createFileRoute("/documents_review")({
   head: () => ({
@@ -163,6 +164,7 @@ function DocumentsReviewPage() {
   const { canAction } = useAuth();
   const [tab, setTab] = useState<DocTab>("sales");
   const [loading, setLoading] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [data, setData] = useState<Record<DocTab, DocumentRow[]>>({
     sales: [],
     returns: [],
@@ -372,6 +374,32 @@ function DocumentsReviewPage() {
     URL.revokeObjectURL(url);
   };
 
+  const exportPDF = async () => {
+    setExportingPdf(true);
+    try {
+      const labels: Record<DocTab, string> = {
+        sales: "فواتير المبيعات",
+        returns: "مرتجعات المبيعات",
+        receipts: "سندات القبض",
+        payments: "سندات الصرف",
+      };
+      const columns = ALL_COLUMNS[
+        tab === "receipts" || tab === "payments" ? "vouchers" : tab
+      ].filter((column) => column.key !== "select" && visibleColumns[tab].includes(column.key));
+      const blob = await createDocumentsReviewPdf(labels[tab], columns, currentData);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${tab}-${new Date().toISOString().slice(0, 10)}.pdf`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "تعذر تصدير PDF");
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   function handleSort(key: string) {
     if (sortBy === key) setSortDesc((d) => !d);
     else {
@@ -476,11 +504,10 @@ function DocumentsReviewPage() {
                 <Button
                   variant="outline"
                   className="w-full justify-start"
-                  onClick={() => {
-                    /* PDF */
-                  }}
+                  onClick={exportPDF}
+                  disabled={loading || exportingPdf}
                 >
-                  <FileText className="size-4 ml-1" /> PDF (قريباً)
+                  <FileText className="size-4 ml-1" /> PDF (الصفحة الحالية)
                 </Button>
               </PopoverContent>
             </Popover>

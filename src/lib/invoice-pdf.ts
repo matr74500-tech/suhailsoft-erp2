@@ -36,7 +36,7 @@ export function invoiceItemDescription(item: InvoicePdfData["items"][number]): s
     .join("\n");
 }
 
-async function fontBase64(): Promise<string> {
+export async function loadArabicPdfFont(): Promise<string> {
   const response = await fetch(fontUrl);
   if (!response.ok) throw new Error("تعذر تحميل الخط العربي للفاتورة");
   const bytes = new Uint8Array(await response.arrayBuffer());
@@ -74,7 +74,7 @@ async function fetchLogo(url: string): Promise<Uint8Array> {
 export async function createInvoicePdf(invoice: InvoicePdfData): Promise<Blob> {
   const [{ jsPDF }, font, logo] = await Promise.all([
     import("jspdf"),
-    fontBase64(),
+    loadArabicPdfFont(),
     invoice.logoUrl ? fetchLogo(invoice.logoUrl) : Promise.resolve(null),
   ]);
   const doc = new jsPDF({ unit: "mm", format: "a4", compress: true });
