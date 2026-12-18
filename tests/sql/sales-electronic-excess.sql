@@ -19,6 +19,14 @@ DECLARE
 BEGIN
   SELECT w.id,a.code INTO STRICT wallet,wallet_code FROM public.wallets_ w
   JOIN public.accounts a ON a.id=w.account_id WHERE w.name='Test wallet';
+  FOREACH method IN ARRAY ARRAY['credit','آجل','cash','نقدي YER','سعودي SAR'] LOOP
+    BEGIN
+      PERFORM public.save_sale_draft(NULL,NULL,'Walk-in',wh,'YER',1,method,false,120,0,0,'',items,NULL,false,NULL,NULL);
+      RAISE EXCEPTION 'Excess without a valid payment method unexpectedly accepted: %',method;
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM NOT LIKE 'المبلغ المدفوع أكبر من إجمالي الفاتورة%' THEN RAISE; END IF;
+    END;
+  END LOOP;
   FOREACH method IN ARRAY ARRAY['Test wallet','mixed','card'] LOOP
     inv := public.save_sale_draft(NULL,NULL,'Walk-in',wh,'YER',1,method,false,120,0,0,'',items,NULL,false,NULL,NULL);
     op := gen_random_uuid();

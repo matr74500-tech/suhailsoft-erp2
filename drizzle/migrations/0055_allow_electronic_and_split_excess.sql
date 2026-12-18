@@ -1,5 +1,28 @@
 -- Requires 0054 and the wallet/allocation schema (db/migrations/001 and 002).
 -- Validate allocations before posting, so stock, cash and journal commit together.
+-- Refuse to replace a payment implementation or helper customized by the deployment.
+DO $guard$
+DECLARE
+  target regprocedure;
+  body_hash text;
+BEGIN
+  target := to_regprocedure('public.post_sale_with_payments(uuid,jsonb,uuid)');
+  IF target IS NOT NULL THEN
+    SELECT md5(prosrc) INTO body_hash FROM pg_proc WHERE oid=target;
+    IF body_hash NOT IN ('3cdbfa0c61003f9ff8099df6be167b32', 'b6f5ccab9b4cbe19590f734569966b14') THEN
+      RAISE EXCEPTION 'Review the deployed post_sale_with_payments before applying 0055';
+    END IF;
+  END IF;
+  target := to_regprocedure('public.sale_payment_journal_debits(uuid,text,boolean,numeric,numeric)');
+  IF target IS NOT NULL THEN
+    SELECT md5(prosrc) INTO body_hash FROM pg_proc WHERE oid=target;
+    IF body_hash <> 'e91c1502e7a0286f90557cad138f5e61' THEN
+      RAISE EXCEPTION 'Review the deployed sale_payment_journal_debits before applying 0055';
+    END IF;
+  END IF;
+END;
+$guard$;
+
 CREATE OR REPLACE FUNCTION public.post_sale_with_payments(_id uuid,_payments jsonb,_operation_id uuid DEFAULT NULL)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
 DECLARE inv public.sales_invoices; p jsonb; pm text; amt numeric; wid uuid; collected numeric := 0; drawer boolean := false;
@@ -81,7 +104,7 @@ REVOKE ALL ON FUNCTION public.sale_payment_journal_debits(uuid,text,boolean,nume
 DO $migration$
 DECLARE draft regprocedure; def text; patched text;
   old_rule text := $rule$IF NOT (_affects_drawer IS TRUE AND (coalesce(_payment_method, '') = 'cash' OR position('نقدي' IN coalesce(_payment_method, '')) > 0 OR _payment_method LIKE 'سعودي%')) AND _paid_amount$rule$;
-  new_rule text := $rule$IF NOT (coalesce(_payment_method,'') NOT IN ('credit','آجل') AND (_affects_drawer IS TRUE OR (coalesce(_payment_method,'') NOT IN ('','cash') AND position('نقدي' IN coalesce(_payment_method,''))=0 AND _payment_method NOT LIKE 'سعودي%'))) AND _paid_amount$rule$;
+  new_rule text := $rule$IF NOT (_affects_drawer IS TRUE AND (coalesce(_payment_method, '') = 'cash' OR position('نقدي' IN coalesce(_payment_method, '')) > 0 OR _payment_method LIKE 'سعودي%')) AND (coalesce(_payment_method,'') IN ('credit','آجل','','cash') OR position('نقدي' IN coalesce(_payment_method,''))>0 OR _payment_method LIKE 'سعودي%') AND _paid_amount$rule$;
 BEGIN
   FOR draft IN SELECT oid::regprocedure FROM pg_proc WHERE pronamespace='public'::regnamespace
     AND proname IN ('save_sale_draft','save_sale_draft_base')

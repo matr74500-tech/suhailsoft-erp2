@@ -73,7 +73,23 @@ db --file=tests/sql/sales-named-cash-excess.sql
 # Supply only the wallet setup and allocation relation used by the active trigger.
 sed '/^UPDATE public.account_mappings/,$d' db/migrations/001_phase1_electronic_wallets.sql | db --single-transaction
 db --file=tests/sql/sales-payment-fixture.sql
+# A customized server implementation must not be overwritten by 0055.
+db -c "CREATE FUNCTION public.post_sale_with_payments(uuid,jsonb,uuid) RETURNS void LANGUAGE plpgsql AS \$\$ BEGIN RAISE EXCEPTION 'custom'; END \$\$;"
+if db --single-transaction --file=drizzle/migrations/0055_allow_electronic_and_split_excess.sql >"$scratch/guard.log" 2>&1; then
+  printf '0055 unexpectedly accepted an unknown payment implementation.\n' >&2
+  exit 1
+fi
+if ! grep -q 'Review the deployed post_sale_with_payments' "$scratch/guard.log"; then
+  cat "$scratch/guard.log" >&2
+  exit 1
+fi
+db -c 'DROP FUNCTION public.post_sale_with_payments(uuid,jsonb,uuid)'
+sed -n '/^CREATE OR REPLACE FUNCTION public.post_sale_with_payments/,/^END \$\$; GRANT /p' db/migrations/002_split_payment_allocations.sql | db --single-transaction
 db --single-transaction --file=drizzle/migrations/0055_allow_electronic_and_split_excess.sql
+db --single-transaction --file=drizzle/migrations/0055_allow_electronic_and_split_excess.sql
+# Earlier releases remain safe to replay after subsequent migrations.
+db --single-transaction --file=drizzle/migrations/0053_allow_cash_sale_excess.sql
+db --single-transaction --file=drizzle/migrations/0054_allow_named_cash_excess.sql
 db --single-transaction --file=drizzle/migrations/0055_allow_electronic_and_split_excess.sql
 db --file=tests/sql/sales-electronic-excess.sql
 db --file=tests/sql/sales-integrity.sql
