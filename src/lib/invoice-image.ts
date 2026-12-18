@@ -29,6 +29,7 @@ export async function createInvoiceImage(invoice: InvoicePdfData): Promise<Blob>
     `رقم الفاتورة: ${invoice.number}`,
     `التاريخ: ${invoice.date}`,
     `العميل: ${invoice.customer}`,
+    invoice.documentStatus,
   ]
     .filter((line): line is string => Boolean(line))
     .flatMap((line) => wrap(line, 920));

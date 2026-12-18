@@ -3,6 +3,7 @@ import fontUrl from "@/assets/fonts/DejaVuSans.ttf?url";
 export type InvoicePdfData = {
   number: string;
   date: string;
+  documentStatus?: string;
   customer: string;
   businessName: string;
   address?: string | null;
@@ -153,6 +154,13 @@ export async function createInvoicePdf(invoice: InvoicePdfData): Promise<Blob> {
     ensure(6);
     textRight(part, right, y);
     y += 5;
+  }
+  if (invoice.documentStatus) {
+    ensure(8);
+    doc.setTextColor(180, 83, 9);
+    textRight(invoice.documentStatus, right, y);
+    doc.setTextColor(0, 0, 0);
+    y += 7;
   }
   y += 4;
   ensure(22);

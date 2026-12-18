@@ -49,7 +49,13 @@ import { SalesDocumentHeader, SalesTotals } from "@/components/SalesWorkspace";
 import { AppShell } from "@/components/AppShell";
 import { useInventory, type Product } from "@/hooks/use-inventory";
 import { useAuth } from "@/lib/use-auth";
-import { findByCode, PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
+import {
+  findByCode,
+  getMinimumSalePrice,
+  getPriceByKey,
+  PRICE_TIERS,
+  type PriceKey,
+} from "@/lib/inventory-utils";
 import {
   singleSalePayment,
   postSaleDocument,
@@ -158,9 +164,39 @@ function QuickSaleScreen() {
   const { canAction, canField, session } = useAuth();
   const unconfirmed = useUnconfirmedSales(session?.user.id);
   const isCurrentSaleOwner = useActiveSaleOwner(session?.user.id);
-  const { products, qty, settings, warehouses, exchangeRates, shelfStock } = useInventory();
+  const { products, qty, settings, warehouses, exchangeRates, shelfStock, reload } = useInventory();
   const { customers, offline, missingOffline, upsertCustomer } = useSalesCustomers();
   const [cart, setCart] = useState<CartItem[]>([]);
+  useEffect(() => {
+    setCart((items) =>
+      items.map((item) => {
+        const product = products.find((entry) => entry.id === item.product.id);
+        if (!product) return item;
+        const previousBasePrice = getPriceByKey(item.product, item.tier);
+        const updatedBasePrice = getPriceByKey(product, item.tier);
+        const previousPrice =
+          previousBasePrice === undefined
+            ? undefined
+            : previousBasePrice * warehouseUnitFactor(item.product, item.unitName);
+        const updatedPrice =
+          updatedBasePrice === undefined
+            ? undefined
+            : updatedBasePrice * warehouseUnitFactor(product, item.unitName);
+        const price =
+          previousPrice !== undefined && item.price === previousPrice && updatedPrice !== undefined
+            ? updatedPrice
+            : item.price;
+        return {
+          ...item,
+          product,
+          price,
+          lineDiscountYER: item.lineDiscountPct
+            ? saleLinePercentDiscount(price, item.qty, item.lineDiscountPct)
+            : item.lineDiscountYER,
+        };
+      }),
+    );
+  }, [products]);
   const [searchQuery, setSearchQuery] = useState("");
   const [customerQuery, setCustomerQuery] = useState("");
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
@@ -332,7 +368,11 @@ function QuickSaleScreen() {
       return false;
     }
     const tier: PriceKey = "price";
-    const price = priceOverride ?? product.price;
+    const price = (priceOverride ?? product.price) * warehouseUnitFactor(product, product.unit);
+    if (price < getMinimumSalePrice(product, product.unit)) {
+      toast.error(`لا يمكن أن يقل السعر عن أقل سعر مسجل للصنف ${product.name}`);
+      return false;
+    }
     const existingIndex = cart.findIndex(
       (i) =>
         i.product.id === product.id &&
@@ -386,6 +426,13 @@ function QuickSaleScreen() {
     setCart((c) =>
       c.map((item) => {
         if (item.id !== id) return item;
+        if (
+          patch.price !== undefined &&
+          patch.price < getMinimumSalePrice(item.product, item.unitName)
+        ) {
+          toast.error(`لا يمكن أن يقل السعر عن أقل سعر مسجل للصنف ${item.product.name}`);
+          return item;
+        }
         const updated = { ...item, ...patch };
         if (
           patch.qty !== undefined ||
@@ -476,6 +523,7 @@ function QuickSaleScreen() {
         paymentMethod,
         onCredit: paymentMethod === "credit",
         affectsDrawer: paymentMethod === "cash",
+        receivedAmountYer: paymentMethod === "cash" ? receivedAmount : undefined,
         headerDiscountYer: totals.invoiceDiscount,
         headerTaxYer: totals.tax,
         notes: [notes || `بيع سريع - ${paymentMethod}`, referenceNo ? `مرجع: ${referenceNo}` : ""]
@@ -569,6 +617,7 @@ function QuickSaleScreen() {
             total: totals.total,
           },
         });
+        await reload();
       }
 
       if (printAfterPosting && posted === "posted") printReceipt(invoice.id, invoiceNumber);
@@ -644,7 +693,7 @@ function QuickSaleScreen() {
         <div class="flex b totals"><span>الإجمالي</span><span>${totals.total.toFixed(2)}</span></div>
         <hr>
         <div class="flex"><span>${paymentMethod === "cash" ? "نقدي" : paymentMethod === "card" ? "بطاقة" : paymentMethod === "wallet" ? "محفظة" : "آجل"}</span><span>${paymentMethod === "credit" ? "0" : totals.total.toFixed(2)}</span></div>
-        ${paymentMethod === "cash" ? `<div class="flex"><span>المستلم</span><span>${receivedAmount.toFixed(2)}</span></div><div class="flex b"><span>الباقي</span><span>${change.toFixed(2)}</span></div>` : ""}
+        ${paymentMethod === "cash" ? `<div class="flex"><span>المستلم</span><span>${receivedAmount.toFixed(2)}</span></div>` : ""}
         ${notes ? `<div class="c text-xs">${escapeReceiptText(notes)}</div>` : ""}
         <hr><div class="c">شكراً لتعاملكم</div>
       </body></html>
@@ -999,6 +1048,7 @@ function QuickSaleScreen() {
                                   <Input
                                     type="number"
                                     step="0.01"
+                                    min={getMinimumSalePrice(item.product, item.unitName)}
                                     value={item.price}
                                     onChange={(e) => {
                                       const n = Number(e.target.value) || 0;

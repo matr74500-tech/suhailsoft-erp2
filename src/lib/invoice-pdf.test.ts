@@ -89,6 +89,7 @@ describe("invoice PDF", () => {
     await createInvoicePdf({
       number: "1",
       date: "2026-12-15",
+      documentStatus: "طلب عميل - غير مرحّل",
       customer: "نقدي",
       businessName: "منشأة",
       items: [
@@ -113,5 +114,6 @@ describe("invoice PDF", () => {
     expect(rendered.text).toContain("صنف (درزن)");
     expect(rendered.text).toContain("مجاني: 2");
     expect(rendered.text).toContain("ملاحظة");
+    expect(rendered.text).toContain("طلب عميل - غير مرحّل");
   });
 });

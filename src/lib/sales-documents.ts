@@ -49,6 +49,8 @@ export type SaleDraftInput = {
   headerDiscountYer?: number;
   /** Invoice-level tax, on top of any per-line taxes. */
   headerTaxYer?: number;
+  /** Cash actually received in YER; any amount above the total is additional income. */
+  receivedAmountYer?: number | undefined;
   notes?: string;
   lines: SaleLine[];
   documentDate?: string | null;
@@ -79,9 +81,19 @@ export function saleTotalYer(lines: SaleLine[], headerDiscountYer = 0, headerTax
   return Math.max(0, subtotal - num(headerDiscountYer) + num(headerTaxYer));
 }
 
-/** Amount collected now, in the invoice currency; never more than the invoice total. */
-export function salePaidAmount(totalYer: number, rateToYer: number, onCredit: boolean): number {
+/** Amount collected now, in invoice currency; cash overpayment is retained as additional income. */
+export function salePaidAmount(
+  totalYer: number,
+  rateToYer: number,
+  onCredit: boolean,
+  receivedAmountYer?: number,
+): number {
   if (onCredit || !(rateToYer > 0)) return 0;
+  if (receivedAmountYer !== undefined) {
+    if (!Number.isFinite(receivedAmountYer) || receivedAmountYer < 0)
+      throw new Error("تحقق من المبلغ المستلم");
+    return Math.floor((receivedAmountYer / rateToYer) * 100 + 1e-7) / 100;
+  }
   return Math.floor((totalYer / rateToYer) * 100 + 1e-7) / 100;
 }
 
@@ -137,7 +149,7 @@ function saleDraftArgs(input: SaleDraftInput, rate: number) {
     _rate_to_yer: rate,
     _payment_method: input.paymentMethod,
     _affects_drawer: !input.onCredit && (input.affectsDrawer ?? true),
-    _paid_amount: salePaidAmount(total, rate, input.onCredit),
+    _paid_amount: salePaidAmount(total, rate, input.onCredit, input.receivedAmountYer),
     _discount_yer: headerDiscount,
     _tax_yer: headerTax,
     _notes: input.notes ?? "",

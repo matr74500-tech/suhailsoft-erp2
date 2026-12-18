@@ -66,7 +66,7 @@ import { BarcodeScanner } from "@/components/BarcodeScanner";
 import { useInventory, type Product } from "@/hooks/use-inventory";
 import { useAuth } from "@/lib/use-auth";
 import { useUiTheme } from "@/hooks/use-ui-theme";
-import { findByCode, PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
+import { findByCode, getMinimumSalePrice, PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
 import { isContactPickerSupported, pickPhoneContact } from "@/lib/contacts";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
@@ -236,7 +236,32 @@ function POSScreen() {
     warehouses,
     exchangeRates,
     shelfStock,
+    reload,
   } = useInventory();
+  useEffect(() => {
+    setCart((items) =>
+      items.map((item) => {
+        const product = products.find((entry) => entry.id === item.product.id);
+        if (!product) return item;
+        const previousPrice =
+          Number(item.product[item.tier]) * warehouseUnitFactor(item.product, item.unitName);
+        const updatedPrice =
+          Number(product[item.tier]) * warehouseUnitFactor(product, item.unitName);
+        const price =
+          Number.isFinite(previousPrice) &&
+          item.price === previousPrice &&
+          Number.isFinite(updatedPrice)
+            ? updatedPrice
+            : item.price;
+        return {
+          ...item,
+          product,
+          price,
+          lineTaxYER: calculateLineTax(price, item.qty, item.lineDiscountYER || 0, taxRate),
+        };
+      }),
+    );
+  }, [products, taxRate]);
   const selectedWarehouse = warehouses.some((warehouse) => warehouse.id === warehouseChoice)
     ? warehouseChoice
     : (warehouses[0]?.id ?? "");
@@ -343,7 +368,11 @@ function POSScreen() {
       return false;
     }
     const tier: PriceKey = "price";
-    const price = priceOverride ?? product.price;
+    const price = (priceOverride ?? product.price) * warehouseUnitFactor(product, product.unit);
+    if (price < getMinimumSalePrice(product, product.unit)) {
+      toast.error(`لا يمكن أن يقل السعر عن أقل سعر مسجل للصنف ${product.name}`);
+      return false;
+    }
     const existingIndex = cart.findIndex(
       (i) =>
         i.product.id === product.id &&
@@ -563,6 +592,7 @@ function POSScreen() {
         affectsDrawer: splitMode
           ? splitPayments.some((p) => p.method === "cash" && p.amount > 0)
           : paymentMethod === "cash",
+        receivedAmountYer: !splitMode && paymentMethod === "cash" ? receivedAmount : undefined,
         walletId: walletOptions.find((w) => w.name === paymentMethod)?.id,
         notes: splitMode ? `POS - mixed split payment` : `POS - ${paymentMethod}`,
         // The tax is already included in each line; do not charge it again on the header.
@@ -652,6 +682,7 @@ function POSScreen() {
             },
           });
           if (printAfterPosting) printReceipt(invoice.id, invoiceNumber);
+          await reload();
         }
       }
       setCart([]);
@@ -706,7 +737,7 @@ function POSScreen() {
                 )
                 .join("")}`
             : paymentMethod === "cash"
-              ? `<div class="line">المستلم<span>${receivedAmount.toFixed(2)}</span></div><div class="line bold">الباقي<span>${change.toFixed(2)}</span></div>`
+              ? `<div class="line">المستلم<span>${receivedAmount.toFixed(2)}</span></div>`
               : ""
         }
         <hr>
@@ -1119,9 +1150,16 @@ function POSScreen() {
                             <Input
                               type="number"
                               step="0.01"
+                              min={getMinimumSalePrice(item.product, item.unitName)}
                               value={item.price}
                               onChange={(e) => {
                                 const n = Number(e.target.value) || 0;
+                                if (n < getMinimumSalePrice(item.product, item.unitName)) {
+                                  toast.error(
+                                    `لا يمكن أن يقل السعر عن أقل سعر مسجل للصنف ${item.product.name}`,
+                                  );
+                                  return;
+                                }
                                 setCart((c) =>
                                   c.map((i) => {
                                     if (i.id !== item.id) return i;

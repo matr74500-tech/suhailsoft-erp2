@@ -98,6 +98,7 @@ vi.mock("@/hooks/use-inventory", () => ({
     warehouses: fixtures.warehouses,
     shelfStock: fixtures.shelves,
     exchangeRates: [{ currency_code: "YER", rate_to_yer: 1 }],
+    reload: vi.fn().mockResolvedValue(undefined),
     qty: (id: string, warehouse?: string) =>
       id === "empty" ? 0 : warehouse === "priority" ? 1 : 10,
   }),

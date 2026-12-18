@@ -1,5 +1,6 @@
 import type { Tables } from "@/integrations/supabase/types";
 import { loadVisibleProducts } from "./visible-products";
+import { unitFactor } from "./product-units";
 
 export type Product = Tables<"products">;
 
@@ -158,6 +159,16 @@ export function formatArabicNumber(num: number): string {
 
 export function getPriceByKey(product: Product, key: PriceKey): number | undefined {
   return product[key as keyof Product] as number | undefined;
+}
+
+export function getMinimumSalePrice(
+  product: Pick<Product, PriceKey | "pack_capacity">,
+  unitName?: string,
+): number {
+  const prices = PRICE_TIERS.map(({ key }) => Number(product[key])).filter(
+    (price) => Number.isFinite(price) && price > 0,
+  );
+  return prices.length ? Math.min(...prices) * (unitName ? unitFactor(product, unitName) : 1) : 0;
 }
 
 export type ExpiryStatus = "expired" | "soon" | "ok" | "none";

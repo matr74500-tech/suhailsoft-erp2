@@ -56,11 +56,13 @@ vi.mock("@/components/SaleLineWarehouse", () => ({
 vi.mock("@/hooks/use-inventory", () => ({
   useInventory: () => ({
     products: fixture.products,
+    categories: [],
     warehouses: fixture.warehouses,
     shelfStock: fixture.shelves,
     units: fixture.units,
     exchangeRates: fixture.rates,
     qty: () => 10,
+    reload: vi.fn().mockResolvedValue(undefined),
   }),
 }));
 vi.mock("@/hooks/use-sales-customers", () => ({

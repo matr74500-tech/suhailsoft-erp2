@@ -34,7 +34,13 @@ import { useInventory, type Product } from "@/hooks/use-inventory";
 import { useAuth } from "@/lib/use-auth";
 import { useUiTheme } from "@/hooks/use-ui-theme";
 import { unitsForProduct, unitFactor } from "@/lib/product-units";
-import { findByCode, PRICE_TIERS, type PriceKey, getPriceByKey } from "@/lib/inventory-utils";
+import {
+  findByCode,
+  getMinimumSalePrice,
+  PRICE_TIERS,
+  type PriceKey,
+  getPriceByKey,
+} from "@/lib/inventory-utils";
 import { isContactPickerSupported, pickPhoneContact } from "@/lib/contacts";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
@@ -150,6 +156,25 @@ function SalesScreen() {
   const { setting: uiSetting } = useUiTheme();
   const { products, warehouses, qty, reload, currencies, exchangeRates, settings, shelfStock } =
     useInventory();
+  useEffect(() => {
+    setCart((items) =>
+      items.map((item) => {
+        const product = products.find((entry) => entry.id === item.product.id);
+        if (!product) return item;
+        const previousPrice =
+          Number(getPriceByKey(item.product, item.tier)) * unitFactor(item.product, item.unitName);
+        const updatedPrice =
+          Number(getPriceByKey(product, item.tier)) * unitFactor(product, item.unitName);
+        const price =
+          Number.isFinite(previousPrice) &&
+          item.price === previousPrice &&
+          Number.isFinite(updatedPrice)
+            ? updatedPrice
+            : item.price;
+        return { ...item, product, price };
+      }),
+    );
+  }, [products]);
   const { view } = Route.useSearch();
   const navigateSales = Route.useNavigate();
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -506,6 +531,10 @@ function SalesScreen() {
   const addToCart = useCallback(
     (p: Product, delta = 1, tier: PriceKey = defaultTier, whId?: string) => {
       const itemPrice = Number(getPriceByKey(p, tier) ?? p.price ?? 0);
+      if (itemPrice < getMinimumSalePrice(p)) {
+        toast.error(`لا يمكن أن يقل السعر عن أقل سعر مسجل للصنف ${p.name}`);
+        return false;
+      }
       const lineWh =
         whId ??
         (autoWarehouse && delta > 0
@@ -842,7 +871,12 @@ function SalesScreen() {
         _rate_to_yer: Number(currentRateCalc),
         _payment_method: paymentMethod,
         _affects_drawer: paymentMethod.includes("نقدي") || paymentMethod.startsWith("سعودي"),
-        _paid_amount: paymentMethod === "آجل" ? 0 : finalAmountCalc,
+        _paid_amount:
+          paymentMethod === "آجل"
+            ? 0
+            : receivedAmount === "" || !Number.isFinite(Number(receivedAmount))
+              ? finalAmountCalc
+              : Number(receivedAmount),
         _discount_yer: discountVal,
         _tax_yer: taxVal,
         _notes: "",
@@ -1038,6 +1072,14 @@ function SalesScreen() {
   }
 
   function receivedAmountIsValid() {
+    if (
+      paymentMethod !== "آجل" &&
+      receivedAmount !== "" &&
+      (!Number.isFinite(Number(receivedAmount)) || Number(receivedAmount) < 0)
+    ) {
+      toast.error("تحقق من مبلغ الدفع");
+      return false;
+    }
     if (
       view !== "invoice" &&
       paymentMethod !== "آجل" &&
@@ -1615,14 +1657,23 @@ function SalesScreen() {
                       <Input
                         className="w-24 h-8 font-mono text-right"
                         type="number"
-                        min="0"
+                        min={getMinimumSalePrice(item.product, item.unitName)}
                         step="any"
                         aria-label={`سعر ${item.product.name}`}
                         value={item.price}
                         disabled={!canAction("sales.override_price")}
                         onChange={(e) => {
                           const price = Number(e.target.value);
-                          if (Number.isFinite(price) && price >= 0) updateCartItem(idx, { price });
+                          if (
+                            !Number.isFinite(price) ||
+                            price < getMinimumSalePrice(item.product, item.unitName)
+                          ) {
+                            toast.error(
+                              `لا يمكن أن يقل السعر عن أقل سعر مسجل للصنف ${item.product.name}`,
+                            );
+                            return;
+                          }
+                          updateCartItem(idx, { price });
                         }}
                       />
                     </div>
@@ -1769,14 +1820,15 @@ function SalesScreen() {
                       value={receivedAmount}
                       onChange={(event) => setReceivedAmount(event.target.value)}
                     />
-                    {receivedAmount !== "" && (
-                      <p className="text-sm">
-                        الباقي: {Math.max(0, Number(receivedAmount) - finalAmount).toFixed(2)}
+                    {receivedAmount !== "" && Number(receivedAmount) > finalAmount && (
+                      <p className="text-sm text-success">
+                        الزيادة النقدية المسجلة كدخل إضافي:{" "}
+                        {(Number(receivedAmount) - finalAmount).toFixed(2)}
                       </p>
                     )}
                     <p className="text-xs text-muted-foreground">
-                      لحساب الباقي؛ الدفع يسجل بقيمة الفاتورة. للمسح أثناء إدخال المبلغ اضبط الماسح
-                      على F8 قبل الباركود و Enter بعده.
+                      ستظهر قيمة الفاتورة فقط في مستند العميل، وتُسجل الزيادة كدخل إضافي. للمسح أثناء
+                      إدخال المبلغ اضبط الماسح على F8 قبل الباركود و Enter بعده.
                     </p>
                   </div>
                 )}
@@ -2046,15 +2098,23 @@ function SalesScreen() {
                           <Input
                             className="w-24 h-9"
                             type="number"
-                            min="0"
+                            min={getMinimumSalePrice(item.product, item.unitName)}
                             step="any"
                             aria-label={`سعر ${item.product.name}`}
                             value={item.price}
                             disabled={!canAction("sales.override_price")}
                             onChange={(e) => {
                               const price = Number(e.target.value);
-                              if (Number.isFinite(price) && price >= 0)
-                                updateCartItem(idx, { price });
+                              if (
+                                !Number.isFinite(price) ||
+                                price < getMinimumSalePrice(item.product, item.unitName)
+                              ) {
+                                toast.error(
+                                  `لا يمكن أن يقل السعر عن أقل سعر مسجل للصنف ${item.product.name}`,
+                                );
+                                return;
+                              }
+                              updateCartItem(idx, { price });
                             }}
                           />
                         </td>
