@@ -6,8 +6,11 @@ type TestFixtures = {
 
 export const test = base.extend<TestFixtures>({
   authenticatedPage: async ({ page }, providePage) => {
-    const username = "matr74500";
-    const password = "TestPass123!";
+    const username = process.env.E2E_USERNAME;
+    const password = process.env.E2E_PASSWORD;
+    if (!username || !password) {
+      throw new Error("Set E2E_USERNAME and E2E_PASSWORD for an isolated test account");
+    }
 
     await page.goto("/login");
     await page.waitForLoadState("networkidle");
