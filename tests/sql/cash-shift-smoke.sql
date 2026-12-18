@@ -26,7 +26,7 @@ DECLARE
 BEGIN
   shift_id := public.open_cash_shift('{"YER":50}');
   sale_id := public.save_sale_draft(
-    NULL, NULL, 'Walk-in', warehouse, 'YER', 1, 'نقدي', true, 200, 0, 0, 'Shift smoke',
+    NULL, NULL, 'Walk-in', warehouse, 'YER', 1, 'نقدي', true, 220, 0, 0, 'Shift smoke',
     jsonb_build_array(jsonb_build_object(
       'product_id', product, 'quantity', 2, 'unit_price_yer', 100,
       'price_tier', 'price', 'warehouse_id', warehouse, 'unit_name', 'each'
@@ -65,27 +65,33 @@ BEGIN
     RAISE EXCEPTION 'Expected one posted return for 100 YER';
   END IF;
   IF (SELECT count(*) FROM public.cash_transactions
-      WHERE (source_id = sale_id AND source_type = 'sale' AND amount = 200)
+      WHERE (source_id = sale_id AND source_type = 'sale' AND amount = 220)
          OR (source_id = return_id AND source_type = 'return' AND amount = -100)) <> 2 THEN
     RAISE EXCEPTION 'Expected one cash receipt and one refund';
   END IF;
 
-  PERFORM public.close_cash_shift(shift_id, '{"YER":150}', 'Shift smoke');
+  PERFORM public.close_cash_shift(shift_id, '{"YER":170}', 'Shift smoke');
   IF NOT EXISTS (
     SELECT 1 FROM public.cash_shifts WHERE id = shift_id AND status = 'closed'
-      AND (expected->>'YER')::numeric = 150 AND (difference->>'YER')::numeric = 0
+      AND (expected->>'YER')::numeric = 170 AND (difference->>'YER')::numeric = 0
   ) THEN
-    RAISE EXCEPTION 'Expected a closed shift with 150 YER and no difference; found %',
+    RAISE EXCEPTION 'Expected a closed shift with 170 YER and no difference; found %',
       (SELECT to_jsonb(s) FROM public.cash_shifts s WHERE id = shift_id);
   END IF;
 
-  -- Amounts include inventory cost: 200 + (2 x 40), and 100 + (1 x 40).
+  -- Amounts include inventory cost: 220 + (2 x 40), and 100 + (1 x 40).
   SELECT count(*), sum(total_debit_base), sum(total_credit_base)
     INTO matching_entries, left_total, right_total
     FROM public.journal_entries
     WHERE status = 'posted' AND source_type = 'sales_invoice' AND source_id = sale_id;
-  IF matching_entries <> 1 OR left_total IS DISTINCT FROM 280 OR right_total IS DISTINCT FROM 280 THEN
-    RAISE EXCEPTION 'Expected one balanced sale journal for 280 YER; got % entry(s), debit %, credit %', matching_entries, left_total, right_total;
+  IF matching_entries <> 1 OR left_total IS DISTINCT FROM 300 OR right_total IS DISTINCT FROM 300 THEN
+    RAISE EXCEPTION 'Expected one balanced sale journal for 300 YER; got % entry(s), debit %, credit %', matching_entries, left_total, right_total;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM public.general_ledger
+    WHERE source_key = sale_id AND account_code = '4100' AND credit = 20
+  ) THEN
+    RAISE EXCEPTION 'Expected 20 YER of other income';
   END IF;
   SELECT count(*), sum(total_debit_base), sum(total_credit_base)
     INTO matching_entries, left_total, right_total

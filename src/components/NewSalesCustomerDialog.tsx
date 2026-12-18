@@ -84,20 +84,48 @@ export function NewSalesCustomerDialog({
     saving.current = true;
     setBusy(true);
     try {
-      const { data, error } = await supabase.rpc("save_customer_offline", {
-        _operation_id: operation.operationId,
-        _id: operation.customerId,
-        _name: operation.name,
-        _code: "",
-        _phone: operation.phone,
-        _secondary_phone: "",
-        _address: "",
-        _customer_type: operation.customerType,
-        _credit_limit_yer: operation.creditLimit,
-        _inactive_alert_enabled: true,
-      });
-      if (error) throw error;
-      if (!data) throw new Error("لم يؤكد الخادم معرف العميل؛ أعد المحاولة");
+      let confirmed: SalesCustomer | undefined;
+      try {
+        const { data, error } = await supabase.rpc("save_customer_offline", {
+          _operation_id: operation.operationId,
+          _id: operation.customerId,
+          _name: operation.name,
+          _code: "",
+          _phone: operation.phone,
+          _secondary_phone: "",
+          _address: "",
+          _customer_type: operation.customerType,
+          _credit_limit_yer: operation.creditLimit,
+          _inactive_alert_enabled: true,
+        });
+        if (error) throw error;
+        if (data)
+          confirmed = {
+            id: data,
+            name: operation.name,
+            phone: operation.phone,
+            code: null,
+            balance_yer: 0,
+          };
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : ((error as { message?: string } | null)?.message ?? "");
+        if (!isTransientNetworkError(error) && !isTransientNetworkError(message)) throw error;
+      }
+      if (!confirmed) {
+        // Some deployments return no ID, or lose the response after committing.
+        // Confirm by the original client UUID instead of issuing a second create.
+        const { data } = await supabase
+          .from("customers")
+          .select("id,name,phone,code,balance_yer")
+          .eq("id", operation.customerId)
+          .eq("active", true)
+          .maybeSingle();
+        if (!data) throw new Error("لم يؤكد الخادم معرف العميل؛ أعد المحاولة");
+        confirmed = data;
+      }
       if (!mounted.current) return;
       pending.current = null;
       setUncertain(false);
@@ -105,13 +133,7 @@ export function NewSalesCustomerDialog({
       setPhone("");
       setCustomerType("cash");
       setCreditLimit("0");
-      onCreated({
-        id: data,
-        name: operation.name,
-        phone: operation.phone,
-        code: null,
-        balance_yer: 0,
-      });
+      onCreated(confirmed);
       onOpenChange(false);
       toast.success("تم حفظ العميل واختياره");
     } catch (error) {

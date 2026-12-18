@@ -4,6 +4,7 @@ import { useActiveSaleOwner } from "@/hooks/use-active-sale-owner";
 import { useUnconfirmedSales } from "@/hooks/use-unconfirmed-sales";
 import { UnconfirmedSalesNotice } from "@/components/UnconfirmedSalesNotice";
 import { SaleLineWarehouse } from "@/components/SaleLineWarehouse";
+import { BarcodeScanner } from "@/components/BarcodeScanner";
 import { NewSalesCustomerDialog } from "@/components/NewSalesCustomerDialog";
 import { usePrefixedBarcode } from "@/hooks/use-prefixed-barcode";
 import { shareInvoiceImage } from "@/lib/invoice-image";
@@ -212,7 +213,7 @@ function QuickSaleScreen() {
     cart,
   );
   const [paymentMethod, setPaymentMethod] = useState<"cash" | "card" | "wallet" | "credit">("cash");
-  const [receivedAmount, setReceivedAmount] = useState(0);
+  const [manualReceived, setReceivedAmount] = useState<number | null>(null);
   const [isPosting, setIsPosting] = useState(false);
   const [showCustomerDialog, setShowCustomerDialog] = useState(false);
   const [showNewCustomerDialog, setShowNewCustomerDialog] = useState(false);
@@ -341,6 +342,7 @@ function QuickSaleScreen() {
     };
   }, [cart, discountMode, invoiceDiscountPct, invoiceDiscountYER, taxEnabled, taxRate]);
 
+  const receivedAmount = manualReceived ?? totals.total;
   const change = receivedAmount - totals.total;
 
   function addToCart(product: Product, quantity = 1, priceOverride?: number) {
@@ -479,7 +481,7 @@ function QuickSaleScreen() {
   function clearAll(skipConfirm = false) {
     if (cart.length && (skipConfirm || confirm("مسح السلة بالكامل؟"))) {
       setCart([]);
-      setReceivedAmount(0);
+      setReceivedAmount(null);
       setSelectedCustomer(null);
       setInvoiceDiscountPct(0);
       setInvoiceDiscountYER(0);
@@ -523,7 +525,8 @@ function QuickSaleScreen() {
         paymentMethod,
         onCredit: paymentMethod === "credit",
         affectsDrawer: paymentMethod === "cash",
-        receivedAmountYer: paymentMethod === "cash" ? receivedAmount : undefined,
+        // The excess is change given back to the customer on this screen.
+        receivedAmountYer: paymentMethod === "cash" ? totals.total : undefined,
         headerDiscountYer: totals.invoiceDiscount,
         headerTaxYer: totals.tax,
         notes: [notes || `بيع سريع - ${paymentMethod}`, referenceNo ? `مرجع: ${referenceNo}` : ""]
@@ -734,16 +737,21 @@ function QuickSaleScreen() {
       !showCalculator &&
       !showHoldDialog,
     [barcodeInputRef, receivedInputRef],
-    (code) => {
-      const product = findByCode(products, code);
-      if (!product) {
-        toast.error("الصنف غير موجود");
-        return;
-      }
-      if (addToCart(product) && paymentMethod !== "credit")
-        requestAnimationFrame(() => receivedInputRef.current?.focus());
-    },
+    addScannedProduct,
   );
+
+  function addScannedProduct(code: string) {
+    if (postingRef.current) return false;
+    const product = findByCode(products, code);
+    if (!product) {
+      toast.error("الصنف غير موجود");
+      return false;
+    }
+    const added = addToCart(product);
+    if (added && paymentMethod !== "credit")
+      requestAnimationFrame(() => receivedInputRef.current?.focus());
+    return added && paymentMethod !== "credit";
+  }
 
   function holdCart() {
     if (postingRef.current) return;
@@ -919,14 +927,20 @@ function QuickSaleScreen() {
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="quick-barcode">الباركود</Label>
-                  <div className="relative">
-                    <Barcode className="absolute start-3 top-1/2 size-5 -translate-y-1/2 text-primary" />
-                    <Input
-                      id="quick-barcode"
-                      ref={barcodeInputRef}
-                      placeholder="رقم الباركود"
-                      onKeyDown={(e) => handleProductSearch(e, true)}
-                      className="ps-11"
+                  <div className="flex items-center gap-2">
+                    <div className="relative flex-1">
+                      <Barcode className="absolute start-3 top-1/2 size-5 -translate-y-1/2 text-primary" />
+                      <Input
+                        id="quick-barcode"
+                        ref={barcodeInputRef}
+                        placeholder="رقم الباركود"
+                        onKeyDown={(e) => handleProductSearch(e, true)}
+                        className="ps-11"
+                      />
+                    </div>
+                    <BarcodeScanner
+                      onDetected={addScannedProduct}
+                      focusAfterScan={() => receivedInputRef.current?.focus()}
                     />
                   </div>
                   <p className="text-xs text-muted-foreground">
@@ -1308,10 +1322,17 @@ function QuickSaleScreen() {
                     ref={receivedInputRef}
                     type="number"
                     step="0.1"
-                    value={receivedAmount}
-                    onChange={(e) => setReceivedAmount(Number(e.target.value) || 0)}
+                    value={manualReceived ?? ""}
+                    onChange={(e) =>
+                      setReceivedAmount(e.target.value === "" ? null : e.target.valueAsNumber)
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key !== "Enter" || e.repeat || e.nativeEvent.isComposing) return;
+                      e.preventDefault();
+                      void postSale(false);
+                    }}
                     className="min-h-14 text-center text-2xl font-bold tabular-nums"
-                    placeholder="0.00"
+                    placeholder={totals.total.toFixed(2)}
                     autoComplete="off"
                   />
                   <div
