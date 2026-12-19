@@ -27,6 +27,7 @@ import {
   AlertTriangle,
   Clock,
   History,
+  Users,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
@@ -766,6 +767,3 @@ function SalesCustomersPage() {
     </AppShell>
   );
 }
-
-// Import missing icons
-import { Users, Activity as ActivityIcon } from "lucide-react";

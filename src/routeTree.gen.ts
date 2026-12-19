@@ -42,6 +42,7 @@ import { Route as Settings_establishmentRouteImport } from './routes/settings_es
 import { Route as Settings_salesRouteImport } from './routes/settings_sales'
 import { Route as Share_settingsRouteImport } from './routes/share_settings'
 import { Route as StocktakeRouteImport } from './routes/stocktake'
+import { Route as SupplierReturnsRouteImport } from './routes/supplier-returns'
 import { Route as SuppliersRouteImport } from './routes/suppliers'
 import { Route as System_timezoneRouteImport } from './routes/system_timezone'
 import { Route as TransfersRouteImport } from './routes/transfers'
@@ -248,6 +249,11 @@ const Share_settingsRoute = Share_settingsRouteImport.update({
 const StocktakeRoute = StocktakeRouteImport.update({
   id: '/stocktake',
   path: '/stocktake',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SupplierReturnsRoute = SupplierReturnsRouteImport.update({
+  id: '/supplier-returns',
+  path: '/supplier-returns',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SuppliersRoute = SuppliersRouteImport.update({
@@ -501,6 +507,7 @@ export interface FileRoutesByFullPath {
   '/settings_sales': typeof Settings_salesRoute
   '/share_settings': typeof Share_settingsRoute
   '/stocktake': typeof StocktakeRoute
+  '/supplier-returns': typeof SupplierReturnsRoute
   '/suppliers': typeof SuppliersRoute
   '/system_timezone': typeof System_timezoneRoute
   '/transfers': typeof TransfersRoute
@@ -578,6 +585,7 @@ export interface FileRoutesByTo {
   '/settings_sales': typeof Settings_salesRoute
   '/share_settings': typeof Share_settingsRoute
   '/stocktake': typeof StocktakeRoute
+  '/supplier-returns': typeof SupplierReturnsRoute
   '/suppliers': typeof SuppliersRoute
   '/system_timezone': typeof System_timezoneRoute
   '/transfers': typeof TransfersRoute
@@ -656,6 +664,7 @@ export interface FileRoutesById {
   '/settings_sales': typeof Settings_salesRoute
   '/share_settings': typeof Share_settingsRoute
   '/stocktake': typeof StocktakeRoute
+  '/supplier-returns': typeof SupplierReturnsRoute
   '/suppliers': typeof SuppliersRoute
   '/system_timezone': typeof System_timezoneRoute
   '/transfers': typeof TransfersRoute
@@ -735,6 +744,7 @@ export interface FileRouteTypes {
     | '/settings_sales'
     | '/share_settings'
     | '/stocktake'
+    | '/supplier-returns'
     | '/suppliers'
     | '/system_timezone'
     | '/transfers'
@@ -812,6 +822,7 @@ export interface FileRouteTypes {
     | '/settings_sales'
     | '/share_settings'
     | '/stocktake'
+    | '/supplier-returns'
     | '/suppliers'
     | '/system_timezone'
     | '/transfers'
@@ -889,6 +900,7 @@ export interface FileRouteTypes {
     | '/settings_sales'
     | '/share_settings'
     | '/stocktake'
+    | '/supplier-returns'
     | '/suppliers'
     | '/system_timezone'
     | '/transfers'
@@ -967,6 +979,7 @@ export interface RootRouteChildren {
   Settings_salesRoute: typeof Settings_salesRoute
   Share_settingsRoute: typeof Share_settingsRoute
   StocktakeRoute: typeof StocktakeRoute
+  SupplierReturnsRoute: typeof SupplierReturnsRoute
   SuppliersRoute: typeof SuppliersRoute
   System_timezoneRoute: typeof System_timezoneRoute
   TransfersRoute: typeof TransfersRoute
@@ -1231,6 +1244,13 @@ declare module '@tanstack/react-router' {
       path: '/stocktake'
       fullPath: '/stocktake'
       preLoaderRoute: typeof StocktakeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/supplier-returns': {
+      id: '/supplier-returns'
+      path: '/supplier-returns'
+      fullPath: '/supplier-returns'
+      preLoaderRoute: typeof SupplierReturnsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/suppliers': {
@@ -1604,6 +1624,7 @@ const rootRouteChildren: RootRouteChildren = {
   Settings_salesRoute: Settings_salesRoute,
   Share_settingsRoute: Share_settingsRoute,
   StocktakeRoute: StocktakeRoute,
+  SupplierReturnsRoute: SupplierReturnsRoute,
   SuppliersRoute: SuppliersRoute,
   System_timezoneRoute: System_timezoneRoute,
   TransfersRoute: TransfersRoute,

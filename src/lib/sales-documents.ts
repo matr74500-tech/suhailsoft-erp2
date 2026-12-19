@@ -380,5 +380,5 @@ export function getDiscountPermissionLabel(userRole: string): string {
   if (userRole === "admin" || userRole === "storekeeper") {
     return "مسموح";
   }
-  return "م restricted";
+  return "غير مسموح";
 }
