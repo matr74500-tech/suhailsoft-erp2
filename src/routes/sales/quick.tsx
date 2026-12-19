@@ -69,6 +69,7 @@ import {
 import { buildWhatsAppUrl } from "@/lib/share";
 import { getWhatsAppSettings, notifySalePosted } from "@/lib/whatsapp-notifications";
 import { calculatePointsEarned, getTierMultiplier, DEFAULT_LOYALTY_SETTINGS } from "@/lib/loyalty";
+import { getEmailSMSSettings, notifySalePostedEmailSMS } from "@/lib/email-sms-notifications";
 import { shareInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
 import { invoiceLocation } from "@/lib/invoice-location";
 import { Input } from "@/components/ui/input";
@@ -660,6 +661,40 @@ function QuickSaleScreen() {
           }
         } catch {
           // نقاط الولاء اختيارية ولا يجب أن تفشل عملية البيع
+        }
+        // إرسال إشعارات البريد الإلكتروني و SMS للعميل بعد نجاح البيع
+        try {
+          if (selectedCustomer?.id) {
+            const emailSMSSettings = await getEmailSMSSettings();
+            const shopName = settings?.business_name || settings?.shop_name || "متجري";
+            await notifySalePostedEmailSMS({
+              invoice: {
+                id: invoice.id,
+                number: invoice.number,
+                display_number: invoice.number,
+                total_yer: totals.total,
+                document_date: new Date().toISOString().slice(0, 10),
+                customer_name: draft.customerName,
+                customer_id: draft.customerId,
+              },
+              customer: {
+                id: selectedCustomer.id,
+                name: selectedCustomer.name,
+                email: (selectedCustomer as { email?: string | null }).email ?? null,
+                phone: selectedCustomer.phone,
+              },
+              shopName,
+              settings: emailSMSSettings,
+              onOpenEmailUrl: (url) => {
+                window.open(url, "_blank");
+              },
+              onOpenSmsUrl: (url) => {
+                window.open(url, "_blank");
+              },
+            });
+          }
+        } catch {
+          // الإرسال عبر البريد الإلكتروني و SMS اختياري ولا يجب أن يفشل عملية البيع
         }
         await reload();
       }

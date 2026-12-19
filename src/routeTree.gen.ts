@@ -85,6 +85,7 @@ import { Route as SalesQuotationsRouteImport } from './routes/sales/quotations'
 import { Route as SalesReportsRouteImport } from './routes/sales/reports'
 import { Route as SalesReturnsRouteImport } from './routes/sales/returns'
 import { Route as SalesServicesRouteImport } from './routes/sales/services'
+import { Route as SettingsEmailSmsNotificationsRouteImport } from './routes/settings/email-sms-notifications'
 import { Route as SettingsWhatsappNotificationsRouteImport } from './routes/settings/whatsapp-notifications'
 
 const IndexRoute = IndexRouteImport.update({
@@ -472,6 +473,12 @@ const SalesServicesRoute = SalesServicesRouteImport.update({
   path: '/services',
   getParentRoute: () => SalesRoute,
 } as any)
+const SettingsEmailSmsNotificationsRoute =
+  SettingsEmailSmsNotificationsRouteImport.update({
+    id: '/email-sms-notifications',
+    path: '/email-sms-notifications',
+    getParentRoute: () => SettingsRoute,
+  } as any)
 const SettingsWhatsappNotificationsRoute =
   SettingsWhatsappNotificationsRouteImport.update({
     id: '/whatsapp-notifications',
@@ -556,6 +563,7 @@ export interface FileRoutesByFullPath {
   '/sales/reports': typeof SalesReportsRoute
   '/sales/returns': typeof SalesReturnsRoute
   '/sales/services': typeof SalesServicesRoute
+  '/settings/email-sms-notifications': typeof SettingsEmailSmsNotificationsRoute
   '/settings/whatsapp-notifications': typeof SettingsWhatsappNotificationsRoute
 }
 export interface FileRoutesByTo {
@@ -635,6 +643,7 @@ export interface FileRoutesByTo {
   '/sales/reports': typeof SalesReportsRoute
   '/sales/returns': typeof SalesReturnsRoute
   '/sales/services': typeof SalesServicesRoute
+  '/settings/email-sms-notifications': typeof SettingsEmailSmsNotificationsRoute
   '/settings/whatsapp-notifications': typeof SettingsWhatsappNotificationsRoute
 }
 export interface FileRoutesById {
@@ -715,6 +724,7 @@ export interface FileRoutesById {
   '/sales/reports': typeof SalesReportsRoute
   '/sales/returns': typeof SalesReturnsRoute
   '/sales/services': typeof SalesServicesRoute
+  '/settings/email-sms-notifications': typeof SettingsEmailSmsNotificationsRoute
   '/settings/whatsapp-notifications': typeof SettingsWhatsappNotificationsRoute
 }
 export interface FileRouteTypes {
@@ -796,6 +806,7 @@ export interface FileRouteTypes {
     | '/sales/reports'
     | '/sales/returns'
     | '/sales/services'
+    | '/settings/email-sms-notifications'
     | '/settings/whatsapp-notifications'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -875,6 +886,7 @@ export interface FileRouteTypes {
     | '/sales/reports'
     | '/sales/returns'
     | '/sales/services'
+    | '/settings/email-sms-notifications'
     | '/settings/whatsapp-notifications'
   id:
     | '__root__'
@@ -954,6 +966,7 @@ export interface FileRouteTypes {
     | '/sales/reports'
     | '/sales/returns'
     | '/sales/services'
+    | '/settings/email-sms-notifications'
     | '/settings/whatsapp-notifications'
   fileRoutesById: FileRoutesById
 }
@@ -1560,6 +1573,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SalesServicesRouteImport
       parentRoute: typeof SalesRoute
     }
+    '/settings/email-sms-notifications': {
+      id: '/settings/email-sms-notifications'
+      path: '/email-sms-notifications'
+      fullPath: '/settings/email-sms-notifications'
+      preLoaderRoute: typeof SettingsEmailSmsNotificationsRouteImport
+      parentRoute: typeof SettingsRoute
+    }
     '/settings/whatsapp-notifications': {
       id: '/settings/whatsapp-notifications'
       path: '/whatsapp-notifications'
@@ -1599,10 +1619,12 @@ const SalesRouteChildren: SalesRouteChildren = {
 const SalesRouteWithChildren = SalesRoute._addFileChildren(SalesRouteChildren)
 
 interface SettingsRouteChildren {
+  SettingsEmailSmsNotificationsRoute: typeof SettingsEmailSmsNotificationsRoute
   SettingsWhatsappNotificationsRoute: typeof SettingsWhatsappNotificationsRoute
 }
 
 const SettingsRouteChildren: SettingsRouteChildren = {
+  SettingsEmailSmsNotificationsRoute: SettingsEmailSmsNotificationsRoute,
   SettingsWhatsappNotificationsRoute: SettingsWhatsappNotificationsRoute,
 }
 
