@@ -4,6 +4,13 @@ import { pageForPath } from "@/lib/permissions";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { CommandPalette } from "@/components/CommandPalette";
 import {
   LogOut,
@@ -19,8 +26,10 @@ import {
   HelpCircle,
   Keyboard,
   ChevronDown,
+  Building2,
 } from "lucide-react";
 import { APP_NAV as NAV, ADMIN_ONLY } from "@/components/app-navigation";
+import { fetchBranches, getCurrentBranchId, setCurrentBranchId, type Branch } from "@/lib/branches";
 import {
   SECTIONS,
   sectionForPath,
@@ -56,6 +65,9 @@ export function AppShellFn(props: AppShellProps) {
   const [navOpen, setNavOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [branchesLoading, setBranchesLoading] = useState(true);
+  const [currentBranch, setCurrentBranch] = useState<Branch | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<string[]>(() => [
     sectionForPath(location.pathname),
   ]);
@@ -85,6 +97,27 @@ export function AppShellFn(props: AppShellProps) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [navOpen]);
+
+  useEffect(() => {
+    let mounted = true;
+    const loadBranches = async () => {
+      if (!session) return;
+      try {
+        setBranchesLoading(true);
+        const data = await fetchBranches();
+        if (mounted) setBranches(data);
+        const currentId = getCurrentBranchId();
+        const found = data.find((b) => b.id === currentId);
+        if (mounted && found) setCurrentBranch(found);
+      } finally {
+        if (mounted) setBranchesLoading(false);
+      }
+    };
+    void loadBranches();
+    return () => {
+      mounted = false;
+    };
+  }, [session]);
 
   if (loading || !session) {
     return (
@@ -272,6 +305,31 @@ export function AppShellFn(props: AppShellProps) {
             </Button>
           )}
           <div className="flex items-center gap-2">
+            {!branchesLoading && branches.length > 0 && (
+              <Select
+                value={currentBranch?.id ?? undefined}
+                onValueChange={(branchId) => {
+                  setCurrentBranchId(branchId);
+                  const next = branches.find((b) => b.id === branchId);
+                  if (next) {
+                    setCurrentBranch(next);
+                    window.location.reload();
+                  }
+                }}
+              >
+                <SelectTrigger className="w-40 sm:w-52 rounded-lg" aria-label="اختيار الفرع الحالي">
+                  <Building2 className="size-4 me-2" />
+                  <SelectValue placeholder="الفرع" />
+                </SelectTrigger>
+                <SelectContent>
+                  {branches.map((branch) => (
+                    <SelectItem key={branch.id} value={branch.id}>
+                      {branch.name} ({branch.code})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
             <NotificationBell />
             <Button
               variant="ghost"

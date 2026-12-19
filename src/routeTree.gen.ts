@@ -16,6 +16,7 @@ import { Route as AlertsRouteImport } from './routes/alerts'
 import { Route as AssistantRouteImport } from './routes/assistant'
 import { Route as BackupRouteImport } from './routes/backup'
 import { Route as Barcode_labelsRouteImport } from './routes/barcode_labels'
+import { Route as BranchesRouteImport } from './routes/branches'
 import { Route as CashRouteImport } from './routes/cash'
 import { Route as CatalogRouteImport } from './routes/catalog'
 import { Route as CleanupRouteImport } from './routes/cleanup'
@@ -124,6 +125,11 @@ const BackupRoute = BackupRouteImport.update({
 const Barcode_labelsRoute = Barcode_labelsRouteImport.update({
   id: '/barcode_labels',
   path: '/barcode_labels',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BranchesRoute = BranchesRouteImport.update({
+  id: '/branches',
+  path: '/branches',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CashRoute = CashRouteImport.update({
@@ -512,6 +518,7 @@ export interface FileRoutesByFullPath {
   '/assistant': typeof AssistantRoute
   '/backup': typeof BackupRoute
   '/barcode_labels': typeof Barcode_labelsRoute
+  '/branches': typeof BranchesRoute
   '/cash': typeof CashRoute
   '/catalog': typeof CatalogRoute
   '/cleanup': typeof CleanupRoute
@@ -595,6 +602,7 @@ export interface FileRoutesByTo {
   '/assistant': typeof AssistantRoute
   '/backup': typeof BackupRoute
   '/barcode_labels': typeof Barcode_labelsRoute
+  '/branches': typeof BranchesRoute
   '/cash': typeof CashRoute
   '/catalog': typeof CatalogRoute
   '/cleanup': typeof CleanupRoute
@@ -679,6 +687,7 @@ export interface FileRoutesById {
   '/assistant': typeof AssistantRoute
   '/backup': typeof BackupRoute
   '/barcode_labels': typeof Barcode_labelsRoute
+  '/branches': typeof BranchesRoute
   '/cash': typeof CashRoute
   '/catalog': typeof CatalogRoute
   '/cleanup': typeof CleanupRoute
@@ -764,6 +773,7 @@ export interface FileRouteTypes {
     | '/assistant'
     | '/backup'
     | '/barcode_labels'
+    | '/branches'
     | '/cash'
     | '/catalog'
     | '/cleanup'
@@ -847,6 +857,7 @@ export interface FileRouteTypes {
     | '/assistant'
     | '/backup'
     | '/barcode_labels'
+    | '/branches'
     | '/cash'
     | '/catalog'
     | '/cleanup'
@@ -930,6 +941,7 @@ export interface FileRouteTypes {
     | '/assistant'
     | '/backup'
     | '/barcode_labels'
+    | '/branches'
     | '/cash'
     | '/catalog'
     | '/cleanup'
@@ -1014,6 +1026,7 @@ export interface RootRouteChildren {
   AssistantRoute: typeof AssistantRoute
   BackupRoute: typeof BackupRoute
   Barcode_labelsRoute: typeof Barcode_labelsRoute
+  BranchesRoute: typeof BranchesRoute
   CashRoute: typeof CashRoute
   CatalogRoute: typeof CatalogRoute
   CleanupRoute: typeof CleanupRoute
@@ -1127,6 +1140,13 @@ declare module '@tanstack/react-router' {
       path: '/barcode_labels'
       fullPath: '/barcode_labels'
       preLoaderRoute: typeof Barcode_labelsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/branches': {
+      id: '/branches'
+      path: '/branches'
+      fullPath: '/branches'
+      preLoaderRoute: typeof BranchesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/cash': {
@@ -1700,6 +1720,7 @@ const rootRouteChildren: RootRouteChildren = {
   AssistantRoute: AssistantRoute,
   BackupRoute: BackupRoute,
   Barcode_labelsRoute: Barcode_labelsRoute,
+  BranchesRoute: BranchesRoute,
   CashRoute: CashRoute,
   CatalogRoute: CatalogRoute,
   CleanupRoute: CleanupRoute,
