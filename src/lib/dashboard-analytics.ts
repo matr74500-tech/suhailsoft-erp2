@@ -7,6 +7,7 @@
  */
 
 import { supabase } from "@/integrations/supabase/client";
+import { branchScoped } from "@/lib/branch-scope";
 import type { Tables } from "@/integrations/supabase/types";
 import { formatNumber, formatCurrency } from "@/lib/arabic";
 import {
@@ -120,12 +121,16 @@ async function fetchSalesSummary(period: DashboardPeriod): Promise<SalesSummary>
     const startISO = startDate.toISOString();
     const endISO = endDate.toISOString();
 
-    const { data: invoices, error } = await supabase
-      .from("sales_invoices")
-      .select("id, number, total_yer, created_at, customer_id")
-      .gte("created_at", startISO)
-      .lte("created_at", endISO)
-      .eq("status", "posted");
+    const { data: invoices, error } = await branchScoped((apply) =>
+      apply(
+        supabase
+          .from("sales_invoices")
+          .select("id, number, total_yer, created_at, customer_id")
+          .gte("created_at", startISO)
+          .lte("created_at", endISO)
+          .eq("status", "posted"),
+      ),
+    );
 
     if (error) throw error;
 
@@ -171,13 +176,17 @@ async function fetchDailySalesChart(): Promise<DailySalesPoint[]> {
     const startISO = startDate.toISOString();
     const endISO = endDate.toISOString();
 
-    const { data: invoices, error } = await supabase
-      .from("sales_invoices")
-      .select("id, total_yer, created_at")
-      .gte("created_at", startISO)
-      .lte("created_at", endISO)
-      .eq("status", "posted")
-      .order("created_at", { ascending: true });
+    const { data: invoices, error } = await branchScoped((apply) =>
+      apply(
+        supabase
+          .from("sales_invoices")
+          .select("id, total_yer, created_at")
+          .gte("created_at", startISO)
+          .lte("created_at", endISO)
+          .eq("status", "posted")
+          .order("created_at", { ascending: true }),
+      ),
+    );
 
     if (error) throw error;
 
@@ -232,12 +241,16 @@ async function fetchTopProducts(limit: number = 5): Promise<TopProduct[]> {
     const endDate = new Date(today);
     endDate.setHours(23, 59, 59, 999);
 
-    const { data: invoices, error: invoicesError } = await supabase
-      .from("sales_invoices")
-      .select("id")
-      .gte("created_at", startDate.toISOString())
-      .lte("created_at", endDate.toISOString())
-      .eq("status", "posted");
+    const { data: invoices, error: invoicesError } = await branchScoped((apply) =>
+      apply(
+        supabase
+          .from("sales_invoices")
+          .select("id")
+          .gte("created_at", startDate.toISOString())
+          .lte("created_at", endDate.toISOString())
+          .eq("status", "posted"),
+      ),
+    );
 
     if (invoicesError) throw invoicesError;
 
@@ -307,12 +320,16 @@ async function fetchTopCustomers(limit: number = 5): Promise<TopCustomer[]> {
     const endDate = new Date(today);
     endDate.setHours(23, 59, 59, 999);
 
-    const { data: invoices, error } = await supabase
-      .from("sales_invoices")
-      .select("id, total_yer, customer_id, customer_name")
-      .gte("created_at", startDate.toISOString())
-      .lte("created_at", endDate.toISOString())
-      .eq("status", "posted");
+    const { data: invoices, error } = await branchScoped((apply) =>
+      apply(
+        supabase
+          .from("sales_invoices")
+          .select("id, total_yer, customer_id, customer_name")
+          .gte("created_at", startDate.toISOString())
+          .lte("created_at", endDate.toISOString())
+          .eq("status", "posted"),
+      ),
+    );
 
     if (error) throw error;
 
@@ -349,9 +366,9 @@ async function fetchTopCustomers(limit: number = 5): Promise<TopCustomer[]> {
 /** جلب عدد الأصناف المسجلة إجمالياً */
 async function fetchTotalProducts(): Promise<number> {
   try {
-    const { count, error } = await supabase
-      .from("products")
-      .select("*", { count: "exact", head: true });
+    const { count, error } = await branchScoped((apply) =>
+      apply(supabase.from("products").select("*", { count: "exact", head: true })),
+    );
     if (error) throw error;
     return count ?? 0;
   } catch {
@@ -362,10 +379,14 @@ async function fetchTotalProducts(): Promise<number> {
 /** جلب عدد طلبات التوريد المعلقة */
 async function fetchPendingReorders(): Promise<number> {
   try {
-    const { count, error } = await supabase
-      .from("reorder_requests")
-      .select("*", { count: "exact", head: true })
-      .neq("status", "received");
+    const { count, error } = await branchScoped((apply) =>
+      apply(
+        supabase
+          .from("reorder_requests")
+          .select("*", { count: "exact", head: true })
+          .neq("status", "received"),
+      ),
+    );
     if (error) throw error;
     return count ?? 0;
   } catch {
@@ -386,12 +407,18 @@ async function fetchCustomerStats(): Promise<{
     endISO.setHours(23, 59, 59, 999);
 
     const [totalResult, newResult] = await Promise.all([
-      supabase.from("customers").select("*", { count: "exact", head: true }),
-      supabase
-        .from("customers")
-        .select("id")
-        .gte("created_at", startISO)
-        .lte("created_at", endISO.toISOString()),
+      branchScoped((apply) =>
+        apply(supabase.from("customers").select("*", { count: "exact", head: true })),
+      ),
+      branchScoped((apply) =>
+        apply(
+          supabase
+            .from("customers")
+            .select("id")
+            .gte("created_at", startISO)
+            .lte("created_at", endISO.toISOString()),
+        ),
+      ),
     ]);
 
     if (totalResult.error) throw totalResult.error;

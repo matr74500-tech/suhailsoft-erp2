@@ -14,6 +14,7 @@
  */
 
 import { supabase } from "@/integrations/supabase/client";
+import { branchScoped } from "@/lib/branch-scope";
 import type { Tables } from "@/integrations/supabase/types";
 import { formatNumber, formatCurrency } from "@/lib/arabic";
 import { buildWhatsAppUrl, type SharePayload } from "@/lib/share";
@@ -148,12 +149,16 @@ export type WeeklyReportSummary = {
 /** جلب العملاء المتأخرين في السداد */
 export async function getOverdueCustomers(): Promise<OverdueCustomer[]> {
   try {
-    const { data: customers, error } = await supabase
-      .from("customers")
-      .select("id, name, phone, email, balance_yer, credit_limit_yer, last_sale_at")
-      .eq("active", true)
-      .gt("balance_yer", 0)
-      .order("balance_yer", { ascending: false });
+    const { data: customers, error } = await branchScoped((apply) =>
+      apply(
+        supabase
+          .from("customers")
+          .select("id, name, phone, email, balance_yer, credit_limit_yer, last_sale_at")
+          .eq("active", true)
+          .gt("balance_yer", 0)
+          .order("balance_yer", { ascending: false }),
+      ),
+    );
 
     if (error) throw error;
 
@@ -196,9 +201,9 @@ export async function getLowStockItems(): Promise<LowStockItem[]> {
 
     const visibleProducts = (products as unknown as Tables<"products">[]) ?? [];
 
-    const { data: stock, error: stockError } = await supabase
-      .from("stock")
-      .select("product_id, quantity, warehouse_id");
+    const { data: stock, error: stockError } = await branchScoped((apply) =>
+      apply(supabase.from("stock").select("product_id, quantity, warehouse_id")),
+    );
 
     if (stockError) throw stockError;
 
@@ -208,9 +213,9 @@ export async function getLowStockItems(): Promise<LowStockItem[]> {
 
     if (minimumsError) throw minimumsError;
 
-    const { data: warehouses, error: warehousesError } = await supabase
-      .from("warehouses")
-      .select("id, name");
+    const { data: warehouses, error: warehousesError } = await branchScoped((apply) =>
+      apply(supabase.from("warehouses").select("id, name")),
+    );
 
     if (warehousesError) throw warehousesError;
 
@@ -276,22 +281,26 @@ export async function getStagnantItems(daysStagnant: number = 90): Promise<Stagn
 
     const visibleProducts = (products as unknown as Tables<"products">[]) ?? [];
 
-    const { data: stock, error: stockError } = await supabase
-      .from("stock")
-      .select("product_id, quantity, warehouse_id");
+    const { data: stock, error: stockError } = await branchScoped((apply) =>
+      apply(supabase.from("stock").select("product_id, quantity, warehouse_id")),
+    );
 
     if (stockError) throw stockError;
 
-    const { data: movements, error: movementsError } = await supabase
-      .from("stock_movements")
-      .select("product_id, created_at")
-      .order("created_at", { ascending: false });
+    const { data: movements, error: movementsError } = await branchScoped((apply) =>
+      apply(
+        supabase
+          .from("stock_movements")
+          .select("product_id, created_at")
+          .order("created_at", { ascending: false }),
+      ),
+    );
 
     if (movementsError) throw movementsError;
 
-    const { data: warehouses, error: warehousesError } = await supabase
-      .from("warehouses")
-      .select("id, name");
+    const { data: warehouses, error: warehousesError } = await branchScoped((apply) =>
+      apply(supabase.from("warehouses").select("id, name")),
+    );
 
     if (warehousesError) throw warehousesError;
 
@@ -365,15 +374,15 @@ export async function getExpiringItems(daysUntilExpiry: number = 30): Promise<Ex
 
     const visibleProducts = (products as unknown as Tables<"products">[]) ?? [];
 
-    const { data: stock, error: stockError } = await supabase
-      .from("stock")
-      .select("product_id, quantity, warehouse_id");
+    const { data: stock, error: stockError } = await branchScoped((apply) =>
+      apply(supabase.from("stock").select("product_id, quantity, warehouse_id")),
+    );
 
     if (stockError) throw stockError;
 
-    const { data: warehouses, error: warehousesError } = await supabase
-      .from("warehouses")
-      .select("id, name");
+    const { data: warehouses, error: warehousesError } = await branchScoped((apply) =>
+      apply(supabase.from("warehouses").select("id, name")),
+    );
 
     if (warehousesError) throw warehousesError;
 
@@ -429,12 +438,16 @@ export async function getDailyReportSummary(date?: string): Promise<DailyReportS
     const startDate = `${targetDate}T00:00:00Z`;
     const endDate = `${targetDate}T23:59:59Z`;
 
-    const { data: invoices, error: invoicesError } = await supabase
-      .from("sales_invoices")
-      .select("id, number, total_yer, customer_id, created_at")
-      .gte("created_at", startDate)
-      .lte("created_at", endDate)
-      .eq("status", "posted");
+    const { data: invoices, error: invoicesError } = await branchScoped((apply) =>
+      apply(
+        supabase
+          .from("sales_invoices")
+          .select("id, number, total_yer, customer_id, created_at")
+          .gte("created_at", startDate)
+          .lte("created_at", endDate)
+          .eq("status", "posted"),
+      ),
+    );
 
     if (invoicesError) throw invoicesError;
 

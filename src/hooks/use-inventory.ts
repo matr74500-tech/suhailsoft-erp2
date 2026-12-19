@@ -2,6 +2,7 @@ import { loadVisibleProducts } from "@/lib/visible-products";
 import { catalogPages } from "@/lib/catalog-pages";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { branchScoped } from "@/lib/branch-scope";
 import type { Tables } from "@/integrations/supabase/types";
 import { useAuth } from "@/lib/use-auth";
 import { InventoryContext } from "./inventory-context";
@@ -92,18 +93,26 @@ export function useInventoryData(active: boolean) {
     const loadRemote = async () =>
       Promise.all([
         loadVisibleProducts(),
-        supabase.from("warehouses").select("*").order("created_at"),
+        branchScoped((apply) => apply(supabase.from("warehouses").select("*").order("created_at"))),
         catalogPages(
           (start, end) =>
-            supabase
-              .from("stock")
-              .select("*", { count: "exact" })
-              .order("product_id")
-              .order("warehouse_id")
-              .range(start, end),
+            branchScoped((apply) =>
+              apply(
+                supabase
+                  .from("stock")
+                  .select("*", { count: "exact" })
+                  .order("product_id")
+                  .order("warehouse_id")
+                  .range(start, end),
+              ),
+            ),
           (row) => `${row.product_id}:${row.warehouse_id}`,
         ),
-        supabase.from("reorder_requests").select("*").order("created_at", { ascending: false }),
+        branchScoped((apply) =>
+          apply(
+            supabase.from("reorder_requests").select("*").order("created_at", { ascending: false }),
+          ),
+        ),
         supabase.from("categories").select("*").order("name"),
         supabase.from("units").select("*").order("created_at"),
         supabase.from("custom_fields").select("*").order("created_at"),
