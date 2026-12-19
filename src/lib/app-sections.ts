@@ -13,8 +13,10 @@ export type SectionId = (typeof SECTIONS)[number]["id"];
 /** Classify each existing page by its function; paths and permissions remain unchanged. */
 export function sectionForPath(path: string): SectionId {
   if (path === "/") return "home";
+  if (path === "/dashboard") return "home";
   if (path === "/sales_settings") return "settings";
-  if (["/sales/reports", "/reports", "/documents_review"].includes(path)) return "reports";
+  if (["/sales/reports", "/reports", "/documents_review", "/notifications"].includes(path))
+    return "reports";
   if (path.startsWith("/sales") || path === "/customers" || path === "/sales_reps") return "sales";
   if (["/purchases", "/purchase_orders", "/suppliers", "/returns", "/reorders"].includes(path))
     return "purchases";
@@ -33,6 +35,7 @@ export function sectionForPath(path: string): SectionId {
     return "inventory";
   if (["/cash", "/expenses", "/wallets", "/account_statements"].includes(path)) return "finance";
   if (path.startsWith("/accounting/")) return "accounting";
+  if (path === "/assistant") return "settings";
   return "settings";
 }
 

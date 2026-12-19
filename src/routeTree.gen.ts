@@ -20,6 +20,7 @@ import { Route as CashRouteImport } from './routes/cash'
 import { Route as CatalogRouteImport } from './routes/catalog'
 import { Route as CleanupRouteImport } from './routes/cleanup'
 import { Route as CustomersRouteImport } from './routes/customers'
+import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as Documents_reviewRouteImport } from './routes/documents_review'
 import { Route as ExpensesRouteImport } from './routes/expenses'
 import { Route as Home_shortcutsRouteImport } from './routes/home_shortcuts'
@@ -143,6 +144,11 @@ const CleanupRoute = CleanupRouteImport.update({
 const CustomersRoute = CustomersRouteImport.update({
   id: '/customers',
   path: '/customers',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DashboardRoute = DashboardRouteImport.update({
+  id: '/dashboard',
+  path: '/dashboard',
   getParentRoute: () => rootRouteImport,
 } as any)
 const Documents_reviewRoute = Documents_reviewRouteImport.update({
@@ -510,6 +516,7 @@ export interface FileRoutesByFullPath {
   '/catalog': typeof CatalogRoute
   '/cleanup': typeof CleanupRoute
   '/customers': typeof CustomersRoute
+  '/dashboard': typeof DashboardRoute
   '/documents_review': typeof Documents_reviewRoute
   '/expenses': typeof ExpensesRoute
   '/home_shortcuts': typeof Home_shortcutsRoute
@@ -592,6 +599,7 @@ export interface FileRoutesByTo {
   '/catalog': typeof CatalogRoute
   '/cleanup': typeof CleanupRoute
   '/customers': typeof CustomersRoute
+  '/dashboard': typeof DashboardRoute
   '/documents_review': typeof Documents_reviewRoute
   '/expenses': typeof ExpensesRoute
   '/home_shortcuts': typeof Home_shortcutsRoute
@@ -675,6 +683,7 @@ export interface FileRoutesById {
   '/catalog': typeof CatalogRoute
   '/cleanup': typeof CleanupRoute
   '/customers': typeof CustomersRoute
+  '/dashboard': typeof DashboardRoute
   '/documents_review': typeof Documents_reviewRoute
   '/expenses': typeof ExpensesRoute
   '/home_shortcuts': typeof Home_shortcutsRoute
@@ -759,6 +768,7 @@ export interface FileRouteTypes {
     | '/catalog'
     | '/cleanup'
     | '/customers'
+    | '/dashboard'
     | '/documents_review'
     | '/expenses'
     | '/home_shortcuts'
@@ -841,6 +851,7 @@ export interface FileRouteTypes {
     | '/catalog'
     | '/cleanup'
     | '/customers'
+    | '/dashboard'
     | '/documents_review'
     | '/expenses'
     | '/home_shortcuts'
@@ -923,6 +934,7 @@ export interface FileRouteTypes {
     | '/catalog'
     | '/cleanup'
     | '/customers'
+    | '/dashboard'
     | '/documents_review'
     | '/expenses'
     | '/home_shortcuts'
@@ -1006,6 +1018,7 @@ export interface RootRouteChildren {
   CatalogRoute: typeof CatalogRoute
   CleanupRoute: typeof CleanupRoute
   CustomersRoute: typeof CustomersRoute
+  DashboardRoute: typeof DashboardRoute
   Documents_reviewRoute: typeof Documents_reviewRoute
   ExpensesRoute: typeof ExpensesRoute
   Home_shortcutsRoute: typeof Home_shortcutsRoute
@@ -1142,6 +1155,13 @@ declare module '@tanstack/react-router' {
       path: '/customers'
       fullPath: '/customers'
       preLoaderRoute: typeof CustomersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/dashboard': {
+      id: '/dashboard'
+      path: '/dashboard'
+      fullPath: '/dashboard'
+      preLoaderRoute: typeof DashboardRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/documents_review': {
@@ -1684,6 +1704,7 @@ const rootRouteChildren: RootRouteChildren = {
   CatalogRoute: CatalogRoute,
   CleanupRoute: CleanupRoute,
   CustomersRoute: CustomersRoute,
+  DashboardRoute: DashboardRoute,
   Documents_reviewRoute: Documents_reviewRoute,
   ExpensesRoute: ExpensesRoute,
   Home_shortcutsRoute: Home_shortcutsRoute,
