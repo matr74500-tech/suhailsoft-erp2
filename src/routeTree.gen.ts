@@ -83,6 +83,7 @@ import { Route as SalesQuotationsRouteImport } from './routes/sales/quotations'
 import { Route as SalesReportsRouteImport } from './routes/sales/reports'
 import { Route as SalesReturnsRouteImport } from './routes/sales/returns'
 import { Route as SalesServicesRouteImport } from './routes/sales/services'
+import { Route as SettingsWhatsappNotificationsRouteImport } from './routes/settings/whatsapp-notifications'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -459,6 +460,12 @@ const SalesServicesRoute = SalesServicesRouteImport.update({
   path: '/services',
   getParentRoute: () => SalesRoute,
 } as any)
+const SettingsWhatsappNotificationsRoute =
+  SettingsWhatsappNotificationsRouteImport.update({
+    id: '/whatsapp-notifications',
+    path: '/whatsapp-notifications',
+    getParentRoute: () => SettingsRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -489,7 +496,7 @@ export interface FileRoutesByFullPath {
   '/sales_reps': typeof Sales_repsRoute
   '/sales_settings': typeof Sales_settingsRoute
   '/scanner_settings': typeof Scanner_settingsRoute
-  '/settings': typeof SettingsRoute
+  '/settings': typeof SettingsRouteWithChildren
   '/settings_establishment': typeof Settings_establishmentRoute
   '/settings_sales': typeof Settings_salesRoute
   '/share_settings': typeof Share_settingsRoute
@@ -535,6 +542,7 @@ export interface FileRoutesByFullPath {
   '/sales/reports': typeof SalesReportsRoute
   '/sales/returns': typeof SalesReturnsRoute
   '/sales/services': typeof SalesServicesRoute
+  '/settings/whatsapp-notifications': typeof SettingsWhatsappNotificationsRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -565,7 +573,7 @@ export interface FileRoutesByTo {
   '/sales_reps': typeof Sales_repsRoute
   '/sales_settings': typeof Sales_settingsRoute
   '/scanner_settings': typeof Scanner_settingsRoute
-  '/settings': typeof SettingsRoute
+  '/settings': typeof SettingsRouteWithChildren
   '/settings_establishment': typeof Settings_establishmentRoute
   '/settings_sales': typeof Settings_salesRoute
   '/share_settings': typeof Share_settingsRoute
@@ -611,6 +619,7 @@ export interface FileRoutesByTo {
   '/sales/reports': typeof SalesReportsRoute
   '/sales/returns': typeof SalesReturnsRoute
   '/sales/services': typeof SalesServicesRoute
+  '/settings/whatsapp-notifications': typeof SettingsWhatsappNotificationsRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -642,7 +651,7 @@ export interface FileRoutesById {
   '/sales_reps': typeof Sales_repsRoute
   '/sales_settings': typeof Sales_settingsRoute
   '/scanner_settings': typeof Scanner_settingsRoute
-  '/settings': typeof SettingsRoute
+  '/settings': typeof SettingsRouteWithChildren
   '/settings_establishment': typeof Settings_establishmentRoute
   '/settings_sales': typeof Settings_salesRoute
   '/share_settings': typeof Share_settingsRoute
@@ -688,6 +697,7 @@ export interface FileRoutesById {
   '/sales/reports': typeof SalesReportsRoute
   '/sales/returns': typeof SalesReturnsRoute
   '/sales/services': typeof SalesServicesRoute
+  '/settings/whatsapp-notifications': typeof SettingsWhatsappNotificationsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -766,6 +776,7 @@ export interface FileRouteTypes {
     | '/sales/reports'
     | '/sales/returns'
     | '/sales/services'
+    | '/settings/whatsapp-notifications'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -842,6 +853,7 @@ export interface FileRouteTypes {
     | '/sales/reports'
     | '/sales/returns'
     | '/sales/services'
+    | '/settings/whatsapp-notifications'
   id:
     | '__root__'
     | '/'
@@ -918,6 +930,7 @@ export interface FileRouteTypes {
     | '/sales/reports'
     | '/sales/returns'
     | '/sales/services'
+    | '/settings/whatsapp-notifications'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -949,7 +962,7 @@ export interface RootRouteChildren {
   Sales_repsRoute: typeof Sales_repsRoute
   Sales_settingsRoute: typeof Sales_settingsRoute
   Scanner_settingsRoute: typeof Scanner_settingsRoute
-  SettingsRoute: typeof SettingsRoute
+  SettingsRoute: typeof SettingsRouteWithChildren
   Settings_establishmentRoute: typeof Settings_establishmentRoute
   Settings_salesRoute: typeof Settings_salesRoute
   Share_settingsRoute: typeof Share_settingsRoute
@@ -1507,6 +1520,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SalesServicesRouteImport
       parentRoute: typeof SalesRoute
     }
+    '/settings/whatsapp-notifications': {
+      id: '/settings/whatsapp-notifications'
+      path: '/whatsapp-notifications'
+      fullPath: '/settings/whatsapp-notifications'
+      preLoaderRoute: typeof SettingsWhatsappNotificationsRouteImport
+      parentRoute: typeof SettingsRoute
+    }
   }
 }
 
@@ -1538,6 +1558,18 @@ const SalesRouteChildren: SalesRouteChildren = {
 
 const SalesRouteWithChildren = SalesRoute._addFileChildren(SalesRouteChildren)
 
+interface SettingsRouteChildren {
+  SettingsWhatsappNotificationsRoute: typeof SettingsWhatsappNotificationsRoute
+}
+
+const SettingsRouteChildren: SettingsRouteChildren = {
+  SettingsWhatsappNotificationsRoute: SettingsWhatsappNotificationsRoute,
+}
+
+const SettingsRouteWithChildren = SettingsRoute._addFileChildren(
+  SettingsRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   Account_statementsRoute: Account_statementsRoute,
@@ -1567,7 +1599,7 @@ const rootRouteChildren: RootRouteChildren = {
   Sales_repsRoute: Sales_repsRoute,
   Sales_settingsRoute: Sales_settingsRoute,
   Scanner_settingsRoute: Scanner_settingsRoute,
-  SettingsRoute: SettingsRoute,
+  SettingsRoute: SettingsRouteWithChildren,
   Settings_establishmentRoute: Settings_establishmentRoute,
   Settings_salesRoute: Settings_salesRoute,
   Share_settingsRoute: Share_settingsRoute,
