@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as Account_statementsRouteImport } from './routes/account_statements'
 import { Route as Activity_logRouteImport } from './routes/activity_log'
 import { Route as AlertsRouteImport } from './routes/alerts'
+import { Route as AssistantRouteImport } from './routes/assistant'
 import { Route as BackupRouteImport } from './routes/backup'
 import { Route as Barcode_labelsRouteImport } from './routes/barcode_labels'
 import { Route as CashRouteImport } from './routes/cash'
@@ -106,6 +107,11 @@ const Activity_logRoute = Activity_logRouteImport.update({
 const AlertsRoute = AlertsRouteImport.update({
   id: '/alerts',
   path: '/alerts',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AssistantRoute = AssistantRouteImport.update({
+  id: '/assistant',
+  path: '/assistant',
   getParentRoute: () => rootRouteImport,
 } as any)
 const BackupRoute = BackupRouteImport.update({
@@ -491,6 +497,7 @@ export interface FileRoutesByFullPath {
   '/account_statements': typeof Account_statementsRoute
   '/activity_log': typeof Activity_logRoute
   '/alerts': typeof AlertsRoute
+  '/assistant': typeof AssistantRoute
   '/backup': typeof BackupRoute
   '/barcode_labels': typeof Barcode_labelsRoute
   '/cash': typeof CashRoute
@@ -571,6 +578,7 @@ export interface FileRoutesByTo {
   '/account_statements': typeof Account_statementsRoute
   '/activity_log': typeof Activity_logRoute
   '/alerts': typeof AlertsRoute
+  '/assistant': typeof AssistantRoute
   '/backup': typeof BackupRoute
   '/barcode_labels': typeof Barcode_labelsRoute
   '/cash': typeof CashRoute
@@ -652,6 +660,7 @@ export interface FileRoutesById {
   '/account_statements': typeof Account_statementsRoute
   '/activity_log': typeof Activity_logRoute
   '/alerts': typeof AlertsRoute
+  '/assistant': typeof AssistantRoute
   '/backup': typeof BackupRoute
   '/barcode_labels': typeof Barcode_labelsRoute
   '/cash': typeof CashRoute
@@ -734,6 +743,7 @@ export interface FileRouteTypes {
     | '/account_statements'
     | '/activity_log'
     | '/alerts'
+    | '/assistant'
     | '/backup'
     | '/barcode_labels'
     | '/cash'
@@ -814,6 +824,7 @@ export interface FileRouteTypes {
     | '/account_statements'
     | '/activity_log'
     | '/alerts'
+    | '/assistant'
     | '/backup'
     | '/barcode_labels'
     | '/cash'
@@ -894,6 +905,7 @@ export interface FileRouteTypes {
     | '/account_statements'
     | '/activity_log'
     | '/alerts'
+    | '/assistant'
     | '/backup'
     | '/barcode_labels'
     | '/cash'
@@ -975,6 +987,7 @@ export interface RootRouteChildren {
   Account_statementsRoute: typeof Account_statementsRoute
   Activity_logRoute: typeof Activity_logRoute
   AlertsRoute: typeof AlertsRoute
+  AssistantRoute: typeof AssistantRoute
   BackupRoute: typeof BackupRoute
   Barcode_labelsRoute: typeof Barcode_labelsRoute
   CashRoute: typeof CashRoute
@@ -1067,6 +1080,13 @@ declare module '@tanstack/react-router' {
       path: '/alerts'
       fullPath: '/alerts'
       preLoaderRoute: typeof AlertsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/assistant': {
+      id: '/assistant'
+      path: '/assistant'
+      fullPath: '/assistant'
+      preLoaderRoute: typeof AssistantRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/backup': {
@@ -1637,6 +1657,7 @@ const rootRouteChildren: RootRouteChildren = {
   Account_statementsRoute: Account_statementsRoute,
   Activity_logRoute: Activity_logRoute,
   AlertsRoute: AlertsRoute,
+  AssistantRoute: AssistantRoute,
   BackupRoute: BackupRoute,
   Barcode_labelsRoute: Barcode_labelsRoute,
   CashRoute: CashRoute,
