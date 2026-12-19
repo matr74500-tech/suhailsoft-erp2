@@ -75,6 +75,7 @@ import type { Tables } from "@/integrations/supabase/types";
 import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
 import { getPrivateSnapshot, savePrivateSnapshot } from "@/lib/offline/inventory-cache";
 import { getWhatsAppSettings, notifySalePosted } from "@/lib/whatsapp-notifications";
+import { calculatePointsEarned, getTierMultiplier, DEFAULT_LOYALTY_SETTINGS } from "@/lib/loyalty";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -668,6 +669,16 @@ function POSScreen() {
             });
           } catch {
             // الإرسال عبر واتساب اختياري ولا يجب أن يفشل عملية البيع
+          }
+          // كسب نقاط الولاء للعميل بعد نجاح البيع
+          try {
+            if (selectedCustomer?.id && totals.total > 0) {
+              const pointsEarned = calculatePointsEarned(totals.total, DEFAULT_LOYALTY_SETTINGS, 1);
+              // في الإصدار المستقبلي، يتم حفظ النقاط في جدول customer_loyalty
+              // ويتم جلب مستوى العميل لحساب مضاعف النقاط
+            }
+          } catch {
+            // نقاط الولاء اختيارية ولا يجب أن تفشل عملية البيع
           }
           setLastInvoice({
             locations: cart.map((item) => ({

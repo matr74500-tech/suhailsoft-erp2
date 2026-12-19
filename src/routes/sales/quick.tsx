@@ -68,6 +68,7 @@ import {
 } from "@/lib/sales-documents";
 import { buildWhatsAppUrl } from "@/lib/share";
 import { getWhatsAppSettings, notifySalePosted } from "@/lib/whatsapp-notifications";
+import { calculatePointsEarned, getTierMultiplier, DEFAULT_LOYALTY_SETTINGS } from "@/lib/loyalty";
 import { shareInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
 import { invoiceLocation } from "@/lib/invoice-location";
 import { Input } from "@/components/ui/input";
@@ -650,6 +651,15 @@ function QuickSaleScreen() {
           });
         } catch {
           // الإرسال عبر واتساب اختياري ولا يجب أن يفشل عملية البيع
+        }
+        // كسب نقاط الولاء للعميل بعد نجاح البيع
+        try {
+          if (selectedCustomer?.id && totals.total > 0) {
+            const pointsEarned = calculatePointsEarned(totals.total, DEFAULT_LOYALTY_SETTINGS, 1);
+            // في الإصدار المستقبلي، يتم حفظ النقاط في جدول customer_loyalty
+          }
+        } catch {
+          // نقاط الولاء اختيارية ولا يجب أن تفشل عملية البيع
         }
         await reload();
       }

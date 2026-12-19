@@ -25,6 +25,7 @@ import { Route as Home_shortcutsRouteImport } from './routes/home_shortcuts'
 import { Route as InventoryRouteImport } from './routes/inventory'
 import { Route as LabelsRouteImport } from './routes/labels'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as LoyaltyRouteImport } from './routes/loyalty'
 import { Route as MovementsRouteImport } from './routes/movements'
 import { Route as PricesRouteImport } from './routes/prices'
 import { Route as ProfileRouteImport } from './routes/profile'
@@ -164,6 +165,11 @@ const LabelsRoute = LabelsRouteImport.update({
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LoyaltyRoute = LoyaltyRouteImport.update({
+  id: '/loyalty',
+  path: '/loyalty',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MovementsRoute = MovementsRouteImport.update({
@@ -490,6 +496,7 @@ export interface FileRoutesByFullPath {
   '/inventory': typeof InventoryRoute
   '/labels': typeof LabelsRoute
   '/login': typeof LoginRoute
+  '/loyalty': typeof LoyaltyRoute
   '/movements': typeof MovementsRoute
   '/prices': typeof PricesRoute
   '/profile': typeof ProfileRoute
@@ -568,6 +575,7 @@ export interface FileRoutesByTo {
   '/inventory': typeof InventoryRoute
   '/labels': typeof LabelsRoute
   '/login': typeof LoginRoute
+  '/loyalty': typeof LoyaltyRoute
   '/movements': typeof MovementsRoute
   '/prices': typeof PricesRoute
   '/profile': typeof ProfileRoute
@@ -647,6 +655,7 @@ export interface FileRoutesById {
   '/inventory': typeof InventoryRoute
   '/labels': typeof LabelsRoute
   '/login': typeof LoginRoute
+  '/loyalty': typeof LoyaltyRoute
   '/movements': typeof MovementsRoute
   '/prices': typeof PricesRoute
   '/profile': typeof ProfileRoute
@@ -727,6 +736,7 @@ export interface FileRouteTypes {
     | '/inventory'
     | '/labels'
     | '/login'
+    | '/loyalty'
     | '/movements'
     | '/prices'
     | '/profile'
@@ -805,6 +815,7 @@ export interface FileRouteTypes {
     | '/inventory'
     | '/labels'
     | '/login'
+    | '/loyalty'
     | '/movements'
     | '/prices'
     | '/profile'
@@ -883,6 +894,7 @@ export interface FileRouteTypes {
     | '/inventory'
     | '/labels'
     | '/login'
+    | '/loyalty'
     | '/movements'
     | '/prices'
     | '/profile'
@@ -962,6 +974,7 @@ export interface RootRouteChildren {
   InventoryRoute: typeof InventoryRoute
   LabelsRoute: typeof LabelsRoute
   LoginRoute: typeof LoginRoute
+  LoyaltyRoute: typeof LoyaltyRoute
   MovementsRoute: typeof MovementsRoute
   PricesRoute: typeof PricesRoute
   ProfileRoute: typeof ProfileRoute
@@ -1125,6 +1138,13 @@ declare module '@tanstack/react-router' {
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/loyalty': {
+      id: '/loyalty'
+      path: '/loyalty'
+      fullPath: '/loyalty'
+      preLoaderRoute: typeof LoyaltyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/movements': {
@@ -1607,6 +1627,7 @@ const rootRouteChildren: RootRouteChildren = {
   InventoryRoute: InventoryRoute,
   LabelsRoute: LabelsRoute,
   LoginRoute: LoginRoute,
+  LoyaltyRoute: LoyaltyRoute,
   MovementsRoute: MovementsRoute,
   PricesRoute: PricesRoute,
   ProfileRoute: ProfileRoute,
