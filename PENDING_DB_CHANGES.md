@@ -20,6 +20,7 @@
 | `types.ts` جدول `service_order_operations` | ✅ محدث | أُضيف التعريف |
 | `service-orders.ts` نوع `ServiceOrderOperation` | ✅ محدث | أُضيف النوع |
 | `supabase/config.toml` project_id | ✅ مصحح | `lewfrrzbhwhpsuuhtdow` |
+| سياسات RLS على `products` و `units` (ترحيل 0056) | ✅ مضاف | إزالة سياسات USING: true واستبدالها بـ employee_can |
 
 ---
 

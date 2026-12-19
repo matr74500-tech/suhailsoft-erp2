@@ -130,7 +130,8 @@ Accounts inserted:
 
 ## ⚠️ Not Applied (Will Not Execute)
 
-- ❌ `erp-staging.sql` - halted until `trg_journal_return`, `trg_journal_supplier_return` created
+- ❌ `erp-staging.sql` - halted
+- ❌ Creating `trg_journal_return` / `trg_journal_supplier_return` - **لن يُنشأ** لأن البدائل `trg_sales_return_journal` و `trg_supplier_return_journal` موجودة بالفعل، وإنشاؤها سيCause ازدواجية في القيود المحاسبية
 - ❌ Merging CodeRabbit branch - deferred
 - ❌ Modifying `post_sale` - works as is
 
@@ -149,8 +150,9 @@ Accounts inserted:
 | `auto_journal` function                   | ✅ Added      | From migration 0031            |
 | `ensure_fiscal_period` function           | ✅ Added      | From migration 0031            |
 | Service orders tables                     | ✅ Created    | From migration 20261219160000  |
-| `trg_journal_return` trigger              | ❌ Missing    | Task separate                  |
-| `trg_journal_supplier_return` trigger     | ❌ Missing    | Task separate                  |
+| RLS hardening on products & units         | ✅ Applied    | From migration 0056              |
+| `trg_journal_return` trigger              | ⚠️ Not needed | `trg_sales_return_journal` exists (same role) |
+| `trg_journal_supplier_return` trigger     | ⚠️ Not needed | `trg_supplier_return_journal` exists (same role) |
 
 ---
 
