@@ -120,6 +120,13 @@ export const APP_NAV: {
     subgroup: "البيع والفواتير",
   },
   {
+    to: "/sales/services",
+    label: "الأعمال والخدمات",
+    icon: ClipboardList,
+    group: "المبيعات",
+    subgroup: "مستندات المبيعات",
+  },
+  {
     to: "/sales/quotations",
     label: "عروض الأسعار",
     icon: Tags,

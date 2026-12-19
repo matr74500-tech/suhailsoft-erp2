@@ -123,8 +123,19 @@ export function NewSalesCustomerDialog({
           .eq("id", operation.customerId)
           .eq("active", true)
           .maybeSingle();
-        if (!data) throw new Error("لم يؤكد الخادم معرف العميل؛ أعد المحاولة");
-        confirmed = data;
+        if (data) {
+          confirmed = data;
+        } else {
+          // Also reconcile by the operation UUID if the server assigned the customer ID.
+          const { data: byOperation } = await supabase
+            .from("customers")
+            .select("id,name,phone,code,balance_yer")
+            .eq("operation_id", operation.operationId)
+            .eq("active", true)
+            .maybeSingle();
+          if (!byOperation) throw new Error("لم يؤكد الخادم معرف العميل؛ أعد المحاولة");
+          confirmed = byOperation;
+        }
       }
       if (!mounted.current) return;
       pending.current = null;

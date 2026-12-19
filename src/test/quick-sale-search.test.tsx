@@ -210,6 +210,11 @@ describe("quick sale product search", () => {
     },
   );
 
+  it("offers service entry directly in the sale screen", async () => {
+    await openPage();
+    expect(screen.getByRole("button", { name: "تسجيل عمل أو خدمة" })).toBeEnabled();
+  });
+
   it("passes electronic excess to the payment allocation", async () => {
     fixtures.save.mockResolvedValue({ id: "invoice-1", number: "42", paidAmount: 120 });
     const search = await openPage();

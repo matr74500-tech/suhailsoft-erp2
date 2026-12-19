@@ -5,7 +5,6 @@ import {
   ClipboardCheck,
   ArrowLeftRight,
   Truck,
-  Search,
   AlertTriangle,
   Warehouse,
   Package,
@@ -35,7 +34,6 @@ import {
   ChartNoAxesCombined,
   ChevronDown,
   Barcode,
-  X,
   type LucideIcon,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
@@ -45,7 +43,7 @@ import { useHomeShortcuts } from "@/hooks/use-home-shortcuts";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { DashboardSearch } from "@/components/DashboardSearch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
@@ -184,7 +182,6 @@ function Dashboard() {
   } = useInventory();
   const { canPage, canField, can, session, username } = useAuth();
   const { shortcuts: savedShortcuts, reload: reloadShortcuts } = useHomeShortcuts();
-  const [query, setQuery] = useState("");
   const [activeGroup, setActiveGroup] = useState("all");
   const [recentInvoices, setRecentInvoices] = useState<RecentInvoice[]>([]);
   const [todaySales, setTodaySales] = useState<number | null>(null);
@@ -245,10 +242,7 @@ function Dashboard() {
   const availableGroups = GROUPS.filter((group) =>
     shortcuts.some((item) => item.group === group.id),
   );
-  const filtered = shortcuts.filter(
-    (item) =>
-      (activeGroup === "all" || item.group === activeGroup) && item.label.includes(query.trim()),
-  );
+  const filtered = shortcuts.filter((item) => activeGroup === "all" || item.group === activeGroup);
   async function refresh() {
     setRefreshing(true);
     try {
@@ -328,6 +322,16 @@ function Dashboard() {
           </Button>
         </header>
 
+        <DashboardSearch
+          key={session?.user.id ?? "local"}
+          shortcuts={shortcuts}
+          products={products}
+          inventoryLoading={inventoryLoading}
+          userId={session?.user.id}
+          canPage={canPage}
+          canField={canField}
+        />
+
         {primary.length > 0 && (
           <section aria-label="العمليات اليومية" className="space-y-4">
             <h2 className="text-lg font-bold">العمليات اليومية</h2>
@@ -378,31 +382,7 @@ function Dashboard() {
         )}
 
         <section aria-label="دليل العمليات" className="space-y-5 border-t pt-6">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <h2 className="text-lg font-bold">دليل العمليات</h2>
-            <div className="relative w-full sm:w-80">
-              <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                aria-label="البحث في العمليات"
-                placeholder="بحث عن عملية…"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                className="ps-10 pe-11"
-              />
-              {query && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label="مسح البحث"
-                  title="مسح البحث"
-                  className="absolute end-0 top-0"
-                  onClick={() => setQuery("")}
-                >
-                  <X />
-                </Button>
-              )}
-            </div>
-          </div>
+          <h2 className="text-lg font-bold">دليل العمليات</h2>
           <Tabs dir="rtl" value={activeGroup} onValueChange={setActiveGroup}>
             <TabsList className="h-auto w-full flex-wrap justify-start gap-1 bg-transparent p-0">
               <TabsTrigger value="all">الكل</TabsTrigger>
@@ -416,7 +396,7 @@ function Dashboard() {
           </Tabs>
           {filtered.length === 0 ? (
             <div className="border-y py-10 text-center text-muted-foreground">
-              {query ? "لا توجد عمليات مطابقة" : "لا توجد عمليات متاحة لهذا الحساب"}
+              لا توجد عمليات متاحة لهذا الحساب
             </div>
           ) : (
             <div className="space-y-6">
@@ -424,8 +404,8 @@ function Dashboard() {
                 const items = filtered.filter((item) => item.group === group.id);
                 return items.length ? (
                   <details
-                    key={`${group.id}:${activeGroup}:${Boolean(query.trim())}`}
-                    open={activeGroup !== "all" || Boolean(query.trim())}
+                    key={`${group.id}:${activeGroup}`}
+                    open={activeGroup !== "all"}
                     className="group rounded-lg border bg-card"
                   >
                     <summary className="flex cursor-pointer items-center gap-2 px-4 py-3 text-sm font-bold text-foreground">

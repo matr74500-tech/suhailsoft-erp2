@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { searchRecordId } from "@/lib/dashboard-search";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
@@ -23,6 +24,9 @@ import { Badge } from "@/components/ui/badge";
 
 import { uniqueChannelName } from "@/lib/realtime";
 export const Route = createFileRoute("/suppliers")({
+  validateSearch: (search: Record<string, unknown>): { supplierId?: string | undefined } => ({
+    supplierId: searchRecordId(search["supplierId"]),
+  }),
   head: () => ({
     meta: [
       { title: "إدارة الموردين | نظام المخزون الذكي" },
@@ -43,6 +47,8 @@ type Supplier = Tables<"suppliers">;
 type ProductSupplier = Tables<"product_suppliers">;
 
 function SuppliersPage() {
+  const { supplierId: supplierTarget } = Route.useSearch();
+  const [foundSupplier, setFoundSupplier] = useState<Supplier | null>(null);
   const { products } = useInventory();
   const { canAction, session } = useAuth();
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
@@ -111,6 +117,27 @@ function SuppliersPage() {
       void supabase.removeChannel(channel);
     };
   }, [session?.user.id]);
+
+  useEffect(() => {
+    if (!supplierTarget) return;
+    const abort = new AbortController();
+    void supabase
+      .from("suppliers")
+      .select("*")
+      .eq("id", supplierTarget)
+      .abortSignal(abort.signal)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!abort.signal.aborted) setFoundSupplier(data);
+      });
+    return () => abort.abort();
+  }, [supplierTarget, session?.user.id]);
+
+  const visibleSuppliers = supplierTarget
+    ? (suppliers.find((row) => row.id === supplierTarget) ??
+      (foundSupplier?.id === supplierTarget ? foundSupplier : null))
+    : null;
+  const listedSuppliers = supplierTarget ? (visibleSuppliers ? [visibleSuppliers] : []) : suppliers;
 
   async function saveSupplier(event: FormEvent) {
     event.preventDefault();
@@ -325,8 +352,18 @@ function SuppliersPage() {
               )}
             </div>
           </form>
-          <div className="divide-y border-t">
-            {suppliers.map((supplier) => (
+          <div id="supplier-directory" className="divide-y border-t scroll-mt-24">
+            {supplierTarget && (
+              <div className="flex items-center justify-between gap-2 py-2">
+                <p className="text-sm">المورد المحدد من نتائج البحث</p>
+                <Button asChild variant="outline" size="sm">
+                  <Link to="/suppliers" hash="supplier-directory">
+                    عرض كل الموردين
+                  </Link>
+                </Button>
+              </div>
+            )}
+            {listedSuppliers.map((supplier) => (
               <div key={supplier.id} className="flex items-center gap-2 py-3">
                 <div className="flex-1">
                   <div className="flex items-center gap-2">
@@ -373,7 +410,7 @@ function SuppliersPage() {
                 )}
               </div>
             ))}
-            {suppliers.length === 0 && (
+            {listedSuppliers.length === 0 && (
               <p className="py-5 text-center text-sm text-muted-foreground">
                 لا يوجد موردون مسجلون.
               </p>

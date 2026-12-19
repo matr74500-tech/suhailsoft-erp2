@@ -1389,6 +1389,7 @@ function SalesInvoiceScreen() {
                   إضافة كل الأصناف المتاحة
                 </Button>
               </div>
+              <p className="font-medium">البحث عن صنف</p>
               <ProductSearch
                 products={products
                   .filter(
@@ -1416,8 +1417,8 @@ function SalesInvoiceScreen() {
                 placeholder="ابحث باسم الصنف أو الكود أو الباركود"
                 maxResults={20}
               />
-              <div className="flex items-end gap-2">
-                <div className="grow space-y-1">
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="min-w-44 grow space-y-1">
                   <Label htmlFor="invoice-barcode">الباركود</Label>
                   <Input
                     id="invoice-barcode"
@@ -1686,7 +1687,12 @@ function SalesInvoiceScreen() {
               <div className="flex justify-between gap-3 text-sm">
                 <span className="text-muted-foreground">المدفوع</span>
                 <span dir="ltr" className="font-bold tabular-nums">
-                  {(splitMode ? splitTotal : collected ? totals.total : 0).toFixed(2)}
+                  {(splitMode
+                    ? splitTotal
+                    : collected
+                      ? (receivedAmountYer ?? totals.total)
+                      : 0
+                  ).toFixed(2)}
                 </span>
               </div>
               {!splitMode && collected && (

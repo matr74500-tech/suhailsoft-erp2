@@ -63,6 +63,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
+import { QuickServiceButton } from "@/components/services/ServiceOrderForm";
 import { BarcodeScanner } from "@/components/BarcodeScanner";
 import { useInventory, type Product } from "@/hooks/use-inventory";
 import { useAuth } from "@/lib/use-auth";
@@ -326,7 +327,7 @@ function POSScreen() {
     );
   }, [taxRate]);
 
-  const receivedAmount = enteredAmount ?? (paymentMethod === "cash" ? 0 : totals.total);
+  const receivedAmount = enteredAmount ?? totals.total;
   const change = receivedAmount - totals.total;
   const splitTotal = splitPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
   const splitRemaining = Math.round((totals.total - splitTotal) * 100) / 100;
@@ -765,6 +766,7 @@ function POSScreen() {
   );
 
   function handleKeyDown(e: KeyboardEvent) {
+    if (e.target instanceof Element && e.target.closest("[data-service-order-dialog]")) return;
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     switch (e.key) {
       case "F1":
@@ -869,7 +871,8 @@ function POSScreen() {
               {offlineMode ? "غير متصل" : "متصل"}
             </span>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
+            <QuickServiceButton source="pos" disabled={isPosting} />
             <Button
               variant="outline"
               size="sm"
@@ -1470,20 +1473,31 @@ function POSScreen() {
                     <div className="space-y-2">
                       {!splitMode && (
                         <>
-                          <Label>المبلغ المستلم</Label>
+                          <Label htmlFor="pos-received-amount">المبلغ المستلم</Label>
                           <div className="relative">
                             <Input
+                              id="pos-received-amount"
                               ref={receivedInputRef}
                               type="number"
                               step="0.1"
                               value={enteredAmount ?? ""}
+                              placeholder={totals.total.toFixed(2)}
+                              onKeyDown={(event) => {
+                                if (
+                                  event.key !== "Enter" ||
+                                  event.repeat ||
+                                  event.nativeEvent.isComposing
+                                )
+                                  return;
+                                event.preventDefault();
+                                void postSale(false);
+                              }}
                               onChange={(e) =>
                                 setReceivedAmount(
                                   e.target.value === "" ? null : e.target.valueAsNumber,
                                 )
                               }
                               className="text-2xl text-center font-bold"
-                              placeholder="0.00"
                             />
                             <Calculator
                               className="absolute right-2 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground"

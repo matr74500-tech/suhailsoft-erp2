@@ -49,6 +49,8 @@ export const Route = createFileRoute("/movements")({
 
 const KIND_LABELS: Record<string, string> = {
   sale: "بيع",
+  service_use: "استهلاك مادة لعمل",
+  service_restore: "إعادة مادة من عمل",
   purchase: "شراء",
   return: "مرتجع",
   adjustment: "تعديل مخزون",
@@ -273,7 +275,12 @@ function MovementsPage() {
                     if (!Number.isNaN(date.getTime())) formattedDate = date.toLocaleString("ar");
                   }
                   const quantitySign =
-                    m.kind === "sale" || m.kind === "return" || m.kind === "payment" ? "-" : "+";
+                    m.kind === "sale" ||
+                    m.kind === "return" ||
+                    m.kind === "payment" ||
+                    m.kind === "service_use"
+                      ? "-"
+                      : "+";
                   return (
                     <tr key={m.id} className="hover:bg-muted/30 transition-colors">
                       <td className="p-3 font-semibold">

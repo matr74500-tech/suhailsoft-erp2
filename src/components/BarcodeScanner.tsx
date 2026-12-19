@@ -26,7 +26,10 @@ export function BarcodeScanner({
     type Scanner = {
       start: (
         camera: { facingMode: string },
-        config: { fps: number; qrbox: { width: number; height: number } },
+        config: {
+          fps: number;
+          qrbox: (width: number, height: number) => { width: number; height: number };
+        },
         onDecode: (text: string) => void,
         onError: () => void,
       ) => Promise<unknown>;
@@ -60,7 +63,13 @@ export function BarcodeScanner({
         scanner = s;
         await s.start(
           { facingMode: "environment" },
-          { fps: 10, qrbox: { width: 260, height: 140 } },
+          {
+            fps: 10,
+            qrbox: (width, height) => ({
+              width: Math.min(260, Math.floor(width * 0.85)),
+              height: Math.min(140, Math.floor(height * 0.6)),
+            }),
+          },
           (text) => {
             if (cancelled) return;
             const code = text.trim();
@@ -99,11 +108,11 @@ export function BarcodeScanner({
       <Button
         type="button"
         variant="secondary"
-        size="icon"
+        className="shrink-0 whitespace-nowrap"
         onClick={() => setOpen(true)}
         aria-label="مسح الباركود"
       >
-        <ScanLine className="size-5" />
+        <ScanLine className="size-5" /> مسح بالكاميرا
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent

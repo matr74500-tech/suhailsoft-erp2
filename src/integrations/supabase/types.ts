@@ -8,6 +8,67 @@ export type Database = {
   };
   public: {
     Tables: {
+      service_types: {
+        Row: {
+          id: string;
+          name: string;
+          category: string | null;
+          default_price: number;
+          material_policy: string;
+          active: boolean;
+          updated_at: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      service_orders: {
+        Row: {
+          id: string;
+          number: number;
+          service_type_id: string | null;
+          service_name: string;
+          customer_id: string | null;
+          received_by: string;
+          performers: string[];
+          quantity: number;
+          revenue: number;
+          material_cost: number;
+          has_inventory: boolean;
+          labor_cost: number;
+          other_cost: number;
+          net_profit: number;
+          currency_code: string;
+          rate_to_yer: number;
+          payment_method: string;
+          wallet_id: string | null;
+          status: string;
+          service_date: string;
+          notes: string;
+          revision: number;
+          posting_id: string | null;
+          created_by: string;
+          updated_at: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
+      service_order_materials: {
+        Row: {
+          id: string;
+          order_id: string;
+          product_id: string | null;
+          warehouse_id: string | null;
+          description: string;
+          quantity: number;
+          unit_cost: number;
+          total_cost: number;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       accounts: {
         Row: {
           account_type: string;
@@ -4417,6 +4478,33 @@ export type Database = {
       };
     };
     Functions: {
+      save_service_type: {
+        Args: {
+          _id: string | null;
+          _name: string;
+          _category: string | null;
+          _default_price: number;
+          _material_policy: string;
+          _active: boolean;
+        };
+        Returns: string;
+      };
+      service_wallet_options: {
+        Args: Record<PropertyKey, never>;
+        Returns: { id: string; name: string }[];
+      };
+      save_service_order: {
+        Args: {
+          _id: string;
+          _operation_id: string;
+          _expected_revision: number;
+          _order: Json;
+          _materials: Json;
+        };
+        Returns: string;
+      };
+      list_service_orders: { Args: { _filters: Json; _page?: number }; Returns: Json };
+
       add_home_shortcut: {
         Args: {
           _icon: string;

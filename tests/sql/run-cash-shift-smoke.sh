@@ -120,3 +120,8 @@ if ((successes!=1)) || ! grep -q 'كمية المرتجع تتجاوز' "$scratc
 fi
 db -c "DO \$\$ BEGIN IF (SELECT sum(quantity) FROM public.stock) IS DISTINCT FROM 24 THEN RAISE EXCEPTION 'race balance'; END IF; END \$\$;"
 printf 'Cash shift, sale replay, return, stock, cash, and journal reconciliation passed.\n'
+
+# Supabase and Drizzle carry the same service release; do not let their SQL drift.
+cmp supabase/migrations/20261219160000_service_orders.sql drizzle/migrations/20261219160000_service_orders.sql
+db --file=drizzle/migrations/20261219160000_service_orders.sql
+db --file=tests/sql/service-orders.sql

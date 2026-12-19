@@ -82,6 +82,7 @@ import { Route as SalesQuickRouteImport } from './routes/sales/quick'
 import { Route as SalesQuotationsRouteImport } from './routes/sales/quotations'
 import { Route as SalesReportsRouteImport } from './routes/sales/reports'
 import { Route as SalesReturnsRouteImport } from './routes/sales/returns'
+import { Route as SalesServicesRouteImport } from './routes/sales/services'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -453,6 +454,11 @@ const SalesReturnsRoute = SalesReturnsRouteImport.update({
   path: '/returns',
   getParentRoute: () => SalesRoute,
 } as any)
+const SalesServicesRoute = SalesServicesRouteImport.update({
+  id: '/services',
+  path: '/services',
+  getParentRoute: () => SalesRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -528,6 +534,7 @@ export interface FileRoutesByFullPath {
   '/sales/quotations': typeof SalesQuotationsRoute
   '/sales/reports': typeof SalesReportsRoute
   '/sales/returns': typeof SalesReturnsRoute
+  '/sales/services': typeof SalesServicesRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -603,6 +610,7 @@ export interface FileRoutesByTo {
   '/sales/quotations': typeof SalesQuotationsRoute
   '/sales/reports': typeof SalesReportsRoute
   '/sales/returns': typeof SalesReturnsRoute
+  '/sales/services': typeof SalesServicesRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -679,6 +687,7 @@ export interface FileRoutesById {
   '/sales/quotations': typeof SalesQuotationsRoute
   '/sales/reports': typeof SalesReportsRoute
   '/sales/returns': typeof SalesReturnsRoute
+  '/sales/services': typeof SalesServicesRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -756,6 +765,7 @@ export interface FileRouteTypes {
     | '/sales/quotations'
     | '/sales/reports'
     | '/sales/returns'
+    | '/sales/services'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -831,6 +841,7 @@ export interface FileRouteTypes {
     | '/sales/quotations'
     | '/sales/reports'
     | '/sales/returns'
+    | '/sales/services'
   id:
     | '__root__'
     | '/'
@@ -906,6 +917,7 @@ export interface FileRouteTypes {
     | '/sales/quotations'
     | '/sales/reports'
     | '/sales/returns'
+    | '/sales/services'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1488,6 +1500,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SalesReturnsRouteImport
       parentRoute: typeof SalesRoute
     }
+    '/sales/services': {
+      id: '/sales/services'
+      path: '/services'
+      fullPath: '/sales/services'
+      preLoaderRoute: typeof SalesServicesRouteImport
+      parentRoute: typeof SalesRoute
+    }
   }
 }
 
@@ -1501,6 +1520,7 @@ interface SalesRouteChildren {
   SalesQuotationsRoute: typeof SalesQuotationsRoute
   SalesReportsRoute: typeof SalesReportsRoute
   SalesReturnsRoute: typeof SalesReturnsRoute
+  SalesServicesRoute: typeof SalesServicesRoute
 }
 
 const SalesRouteChildren: SalesRouteChildren = {
@@ -1513,6 +1533,7 @@ const SalesRouteChildren: SalesRouteChildren = {
   SalesQuotationsRoute: SalesQuotationsRoute,
   SalesReportsRoute: SalesReportsRoute,
   SalesReturnsRoute: SalesReturnsRoute,
+  SalesServicesRoute: SalesServicesRoute,
 }
 
 const SalesRouteWithChildren = SalesRoute._addFileChildren(SalesRouteChildren)

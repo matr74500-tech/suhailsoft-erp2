@@ -288,16 +288,18 @@ function CashPage() {
     let receipts = 0;
     let payments = 0;
     let refunds = 0;
+    let services = 0;
     for (const transaction of shiftTx) {
       const amount = Number(transaction.amount);
       if (transaction.source_type === "sale") sales += amount;
       else if (transaction.source_type === "return") refunds += amount;
+      else if (transaction.source_type === "service_order") services += amount;
       else if (transaction.source_type === "voucher") {
         if (amount >= 0) receipts += amount;
         else payments += amount;
       }
     }
-    return { sales, receipts, payments, refunds };
+    return { sales, receipts, payments, refunds, services };
   }, [shiftTx]);
 
   const shiftOpeningMap = useMemo(() => {
@@ -311,7 +313,8 @@ function CashPage() {
     if (typeFilter === "all") return true;
     if (typeFilter === "in") return Number(t.amount) > 0;
     if (typeFilter === "out") return Number(t.amount) < 0;
-    if (typeFilter === "voucher") return t.source_type !== "sale" && t.source_type !== "return";
+    if (typeFilter === "voucher")
+      return !["sale", "return", "service_order"].includes(t.source_type);
     return t.source_type === typeFilter;
   });
 
@@ -611,6 +614,9 @@ function CashPage() {
                   مبيعات: <b>{shiftBreakdown.sales.toFixed(2)}</b>
                 </span>
                 <span>
+                  صافي الأعمال: <b>{shiftBreakdown.services.toFixed(2)}</b>
+                </span>
+                <span>
                   مقبوضات: <b className="text-success">{shiftBreakdown.receipts.toFixed(2)}</b>
                 </span>
                 <span>
@@ -787,7 +793,7 @@ function CashPage() {
                 سجل حركة الصندوق
               </h2>
               <p className="text-sm text-muted-foreground">
-                المبالغ تشمل المبيعات والمرتجعات والسندات المرحّلة فقط.
+                المبالغ تشمل المبيعات والمرتجعات والسندات والأعمال النقدية المعتمدة.
               </p>
             </div>
             <div className="grid gap-3 sm:grid-cols-2 lg:max-w-xl">
@@ -812,6 +818,7 @@ function CashPage() {
                   <option value="sale">فواتير البيع</option>
                   <option value="return">مرتجعات البيع</option>
                   <option value="voucher">السندات النقدية</option>
+                  <option value="service_order">الأعمال والخدمات</option>
                   <option value="in">المقبوضات فقط</option>
                   <option value="out">المدفوعات فقط</option>
                 </select>
@@ -907,7 +914,9 @@ function CashPage() {
                             ? "فاتورة بيع"
                             : transaction.source_type === "return"
                               ? "مرتجع بيع"
-                              : "سند نقدي"}
+                              : transaction.source_type === "service_order"
+                                ? "عمل أو خدمة"
+                                : "سند نقدي"}
                         </span>
                       </td>
                       <td className="p-3">{transaction.payment_method}</td>

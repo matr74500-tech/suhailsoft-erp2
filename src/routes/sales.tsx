@@ -13,7 +13,8 @@ import { shelfLocation } from "@/lib/shelf-location";
 import { catalogMatcher } from "@/lib/catalog-search";
 import { availableProductsFirst } from "@/lib/sales-product-order";
 import { useState, useRef, useEffect, useCallback, useMemo, type FormEvent } from "react";
-import { createFileRoute, Outlet, useLocation } from "@tanstack/react-router";
+import { createFileRoute, Link, Outlet, useLocation } from "@tanstack/react-router";
+import { searchRecordId } from "@/lib/dashboard-search";
 import {
   Search,
   ShoppingCart,
@@ -30,6 +31,7 @@ import {
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { BarcodeScanner } from "@/components/BarcodeScanner";
+import { QuickServiceButton } from "@/components/services/ServiceOrderForm";
 import { useInventory, type Product } from "@/hooks/use-inventory";
 import { useAuth } from "@/lib/use-auth";
 import { useUiTheme } from "@/hooks/use-ui-theme";
@@ -78,8 +80,11 @@ import { cn } from "@/lib/utils";
 
 import { uniqueChannelName } from "@/lib/realtime";
 export const Route = createFileRoute("/sales")({
-  validateSearch: (search: Record<string, unknown>) => ({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { view: "pos" | "invoice"; invoiceId?: string | undefined } => ({
     view: search["view"] === "invoice" ? ("invoice" as const) : ("pos" as const),
+    invoiceId: searchRecordId(search["invoiceId"]),
   }),
   head: () => ({
     meta: [
@@ -107,7 +112,8 @@ const DEFAULT_PAYMENT_METHODS = ["نقدي YER", "سعودي SAR", "تحويلا
 
 function SalesRoute() {
   const { pathname } = useLocation();
-  return pathname === "/sales" ? <SalesPage /> : <Outlet />;
+  if (pathname !== "/sales") return <Outlet />;
+  return <SalesEntry />;
 }
 
 type CartItem = {
@@ -124,6 +130,60 @@ type CartItem = {
 };
 type Customer = Tables<"customers">;
 type SalesInvoice = Tables<"sales_invoices">;
+
+function SalesEntry() {
+  const { invoiceId } = Route.useSearch();
+  return invoiceId ? <SalesSearchInvoice key={invoiceId} invoiceId={invoiceId} /> : <SalesPage />;
+}
+
+function SalesSearchInvoice({ invoiceId }: { invoiceId: string }) {
+  const { session, canPage } = useAuth();
+  const salesAllowed = canPage("sales");
+  const [invoice, setInvoice] = useState<Pick<
+    SalesInvoice,
+    "number" | "display_number" | "customer_name" | "document_date" | "total_yer"
+  > | null>();
+  useEffect(() => {
+    if (!session?.user.id || !salesAllowed) return;
+    const abort = new AbortController();
+    void supabase
+      .from("sales_invoices")
+      .select("number,display_number,customer_name,document_date,total_yer")
+      .eq("id", invoiceId)
+      .abortSignal(abort.signal)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!abort.signal.aborted) setInvoice(data);
+      });
+    return () => abort.abort();
+  }, [invoiceId, session?.user.id, salesAllowed]);
+  return (
+    <AppShell title="فاتورة البيع">
+      <section dir="rtl" className="space-y-3 rounded-xl border bg-card p-4">
+        {invoice ? (
+          <>
+            <h2 className="text-xl font-bold">
+              فاتورة بيع #{invoice.display_number || invoice.number}
+            </h2>
+            <p>
+              {invoice.customer_name || "عميل نقدي"} · {invoice.document_date}
+            </p>
+            <p>الإجمالي: {Number(invoice.total_yer).toFixed(2)} ر.ي</p>
+          </>
+        ) : (
+          <p role="status">
+            {invoice === undefined ? "جارٍ تحميل الفاتورة…" : "لم تظهر الفاتورة المحددة"}
+          </p>
+        )}
+        <Button asChild variant="outline">
+          <Link to="/sales" search={{ view: "invoice" }}>
+            فتح شاشة المبيعات
+          </Link>
+        </Button>
+      </section>
+    </AppShell>
+  );
+}
 type SalesItemRow = Tables<"sales_items">;
 type SalesSettingsRow = {
   id: string;
@@ -692,11 +752,7 @@ function SalesScreen() {
     ],
   );
 
-  usePrefixedBarcode(
-    view !== "invoice" && !customerDialogOpen,
-    [salesSearchRef, receivedInputRef],
-    onScan,
-  );
+  usePrefixedBarcode(!customerDialogOpen && !busy, [salesSearchRef, receivedInputRef], onScan);
 
   function updateCartItem(index: number, patch: Partial<CartItem>) {
     setCart((items) => items.map((item, i) => (i === index ? { ...item, ...patch } : item)));
@@ -870,7 +926,10 @@ function SalesScreen() {
         _currency_code: currency,
         _rate_to_yer: Number(currentRateCalc),
         _payment_method: paymentMethod,
-        _affects_drawer: paymentMethod.includes("نقدي") || paymentMethod.startsWith("سعودي"),
+        _affects_drawer:
+          paymentMethod === "cash" ||
+          paymentMethod.includes("نقدي") ||
+          paymentMethod.startsWith("سعودي"),
         _paid_amount:
           paymentMethod === "آجل"
             ? 0
@@ -1092,7 +1151,22 @@ function SalesScreen() {
     return true;
   }
 
+  function postOnAmountEnter(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== "Enter" || event.repeat || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    void postCurrentSale();
+  }
+
   async function postCurrentSale() {
+    if (
+      busy ||
+      rateMissing ||
+      !cart.length ||
+      !canAction("sales.post") ||
+      savingRef.current ||
+      postingRef.current
+    )
+      return;
     if (unconfirmed.invoiceIds.length) {
       toast.error("تحقق من الفواتير التي لم تُؤكد قبل ترحيل بيع جديد");
       return;
@@ -1228,7 +1302,7 @@ function SalesScreen() {
         resetNewCustomer();
         return;
       }
-      const { data: savedCustomerId, error } = customerResult;
+      const { data: returnedCustomerId, error } = customerResult;
       if (error) {
         if (isTransientNetworkError(error)) {
           await enqueueRpc({ id: pending.operationId, name: "save_customer_offline", args });
@@ -1241,9 +1315,28 @@ function SalesScreen() {
         toast.error(`تعذر حفظ العميل: ${error.message}`);
         return;
       }
+      let savedCustomerId = returnedCustomerId;
       if (!savedCustomerId) {
-        toast.error("تمت العملية دون إرجاع معرف العميل؛ أعد تحميل القائمة عند الاتصال");
-        return;
+        const { data: byId } = await supabase
+          .from("customers")
+          .select("id")
+          .eq("id", pending.customerId)
+          .eq("active", true)
+          .maybeSingle();
+        savedCustomerId = byId?.id ?? null;
+        if (!savedCustomerId) {
+          const { data: byOperation } = await supabase
+            .from("customers")
+            .select("id")
+            .eq("operation_id", pending.operationId)
+            .eq("active", true)
+            .maybeSingle();
+          savedCustomerId = byOperation?.id ?? null;
+        }
+        if (!savedCustomerId) {
+          toast.error("تعذر التأكد من حفظ العميل؛ أعد المحاولة من النافذة نفسها");
+          return;
+        }
       }
       setCustomerId(savedCustomerId);
       setCustomers((items) => [
@@ -1445,6 +1538,7 @@ function SalesScreen() {
         </TabsList>
 
         <TabsContent value="pos" className="space-y-4">
+          <QuickServiceButton source="quick" disabled={busy} />
           <div className="grid lg:grid-cols-[1.5fr_1fr] gap-5">
             <div className="space-y-4">
               <div className="flex flex-wrap gap-2 items-center">
@@ -1819,6 +1913,8 @@ function SalesScreen() {
                       step="any"
                       value={receivedAmount}
                       onChange={(event) => setReceivedAmount(event.target.value)}
+                      placeholder={finalAmount.toFixed(2)}
+                      onKeyDown={postOnAmountEnter}
                     />
                     {receivedAmount !== "" && Number(receivedAmount) > finalAmount && (
                       <p className="text-sm text-success">
@@ -1943,6 +2039,21 @@ function SalesScreen() {
                 </Select>
               </div>
               <div className="space-y-1">
+                <Label htmlFor="detailed-payment-method">طريقة الدفع</Label>
+                <Select value={paymentMethod} onValueChange={setPaymentMethod}>
+                  <SelectTrigger id="detailed-payment-method">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {paymentMethods.map((method) => (
+                      <SelectItem key={method} value={method}>
+                        {method}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
                 <Label>عملة الفاتورة</Label>
                 <Select value={currency} onValueChange={setCurrency}>
                   <SelectTrigger>
@@ -1982,17 +2093,47 @@ function SalesScreen() {
               </div>
             </div>
 
-            <div className="flex gap-2">
-              <div className="relative flex-1">
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="min-w-44 grow space-y-1">
+                <Label htmlFor="detailed-item-search">البحث عن صنف أو مسح الباركود</Label>
                 <Input
+                  id="detailed-item-search"
+                  ref={salesSearchRef}
                   className="h-11 bg-card"
-                  placeholder="ابحث عن صنف لإضافته للفاتورة التفصيلية…"
+                  placeholder="اسم الصنف أو الكود أو الباركود"
                   value={q}
                   onChange={(e) => setQ(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter" || e.repeat || e.nativeEvent.isComposing) return;
+                    e.preventDefault();
+                    const product =
+                      findByCode(products, q) ??
+                      (searchResults.length === 1 ? searchResults[0] : undefined);
+                    if (product && addToCart(product, 1, defaultTier)) setQ("");
+                  }}
                 />
               </div>
               <BarcodeScanner onDetected={onScan} />
             </div>
+            {q.trim() && (
+              <div className="space-y-1" aria-label="نتائج بحث الأصناف">
+                {searchResults.map((product) => (
+                  <Button
+                    key={product.id}
+                    variant="outline"
+                    className="w-full justify-start"
+                    onClick={() => {
+                      if (addToCart(product, 1, defaultTier)) setQ("");
+                    }}
+                  >
+                    {product.name} · {product.code}
+                  </Button>
+                ))}
+                {!searchResults.length && (
+                  <p className="text-sm text-muted-foreground">لا توجد أصناف مطابقة</p>
+                )}
+              </div>
+            )}
 
             <div className="rounded-lg border overflow-x-auto">
               <table className="w-full text-sm">
@@ -2251,7 +2392,25 @@ function SalesScreen() {
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
+            {paymentMethod !== "آجل" && (
+              <div className="space-y-1">
+                <Label htmlFor="detailed-received">
+                  المبلغ المستلم ({currentCurrency?.code ?? currency})
+                </Label>
+                <Input
+                  id="detailed-received"
+                  ref={receivedInputRef}
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={receivedAmount}
+                  placeholder={finalAmount.toFixed(2)}
+                  onChange={(event) => setReceivedAmount(event.target.value)}
+                  onKeyDown={postOnAmountEnter}
+                />
+              </div>
+            )}
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <input
                   type="checkbox"

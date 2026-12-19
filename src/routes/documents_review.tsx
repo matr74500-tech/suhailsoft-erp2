@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { searchRecordId } from "@/lib/dashboard-search";
 import {
   FileSearch,
   Loader2,
@@ -73,6 +74,18 @@ import { cn } from "@/lib/utils";
 import { createDocumentsReviewPdf } from "@/lib/documents-review-pdf";
 
 export const Route = createFileRoute("/documents_review")({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { tab?: DocTab | undefined; documentId?: string | undefined } => {
+    const { tab } = search;
+    return {
+      tab:
+        tab === "sales" || tab === "returns" || tab === "receipts" || tab === "payments"
+          ? tab
+          : undefined,
+      documentId: searchRecordId(search["documentId"]),
+    };
+  },
   head: () => ({
     meta: [
       { title: "مراجعة الفواتير والسندات | نظام المخزون الذكي" },
@@ -161,8 +174,25 @@ const STATUS_BADGE: Record<string, "default" | "secondary" | "destructive" | "ou
 };
 
 function DocumentsReviewPage() {
+  const { documentId, tab } = Route.useSearch();
+  return (
+    <DocumentsReview
+      key={`${tab ?? ""}:${documentId ?? ""}`}
+      documentId={documentId}
+      initialTab={tab}
+    />
+  );
+}
+
+function DocumentsReview({
+  documentId,
+  initialTab,
+}: {
+  documentId?: string | undefined;
+  initialTab?: DocTab | undefined;
+}) {
   const { canAction } = useAuth();
-  const [tab, setTab] = useState<DocTab>("sales");
+  const [tab, setTab] = useState<DocTab>(initialTab ?? "sales");
   const [loading, setLoading] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [data, setData] = useState<Record<DocTab, DocumentRow[]>>({
@@ -221,6 +251,7 @@ function DocumentsReviewPage() {
                   .eq("kind", tabName === "receipts" ? "receipt" : "payment");
         let query = baseQuery.order(sortBy, { ascending: !sortDesc }).range(from, to);
 
+        if (documentId && tabName === initialTab) query = query.eq("id", documentId);
         if (statusFilter !== "all") query = query.eq("status", statusFilter);
         if (dateFrom) query = query.gte(dateMode === "doc" ? "created_at" : "created_at", dateFrom);
         if (dateTo) query = query.lte(dateMode === "doc" ? "created_at" : "created_at", dateTo);
@@ -239,8 +270,8 @@ function DocumentsReviewPage() {
         // Transform data to match expected shape with computed fields
         const transformedRows = (rows ?? []).map((row) => ({
           ...row,
-          display_number: row.number?.toString() ?? "",
-          document_date: row.created_at?.slice(0, 10) ?? "",
+          display_number: row.display_number ?? row.number?.toString() ?? "",
+          document_date: row.document_date ?? row.created_at?.slice(0, 10) ?? "",
           is_backdated: false,
           customer_name:
             (row as unknown as { customer_name?: string | null }).customer_name ??
@@ -256,7 +287,19 @@ function DocumentsReviewPage() {
         setLoading(false);
       }
     },
-    [page, pageSize, search, dateFrom, dateTo, dateMode, statusFilter, sortBy, sortDesc],
+    [
+      documentId,
+      initialTab,
+      page,
+      pageSize,
+      search,
+      dateFrom,
+      dateTo,
+      dateMode,
+      statusFilter,
+      sortBy,
+      sortDesc,
+    ],
   );
 
   useEffect(() => {
@@ -547,6 +590,17 @@ function DocumentsReviewPage() {
             </CardContent>
           </Card>
         </div>
+
+        {documentId && tab === initialTab && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-4 py-2">
+            <p className="text-sm">عرض المستند المحدد من البحث الشامل</p>
+            <Button asChild variant="outline" size="sm">
+              <Link to="/documents_review" search={{ tab }}>
+                عرض جميع المستندات
+              </Link>
+            </Button>
+          </div>
+        )}
 
         {/* Filters */}
         <Card className="p-4 shadow-card">

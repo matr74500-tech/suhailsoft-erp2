@@ -1,6 +1,7 @@
 import { FinancePageHeader, FinanceStat } from "@/components/FinanceWorkspace";
 import { useState, useEffect, useMemo, type FormEvent } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { searchRecordId } from "@/lib/dashboard-search";
 import {
   Users,
   UserPlus,
@@ -61,7 +62,15 @@ import {
 
 import { uniqueChannelName } from "@/lib/realtime";
 export const Route = createFileRoute("/customers")({
-  validateSearch: (search: Record<string, unknown>) => ({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): {
+    customerId?: string | undefined;
+    voucherId?: string | undefined;
+    voucher?: "receipt" | "payment" | undefined;
+  } => ({
+    customerId: searchRecordId(search["customerId"]),
+    voucherId: searchRecordId(search["voucherId"]),
     voucher:
       search["voucher"] === "receipt" || search["voucher"] === "payment"
         ? search["voucher"]
@@ -174,6 +183,23 @@ function isInactiveCustomer(customer: Customer, days: number | null): boolean {
 }
 
 function CustomersPage() {
+  const { customerId, voucherId } = Route.useSearch();
+  return (
+    <CustomerDirectory
+      key={`${customerId ?? ""}:${voucherId ?? ""}`}
+      customerTarget={customerId}
+      voucherTarget={voucherId}
+    />
+  );
+}
+
+function CustomerDirectory({
+  customerTarget,
+  voucherTarget,
+}: {
+  customerTarget?: string | undefined;
+  voucherTarget?: string | undefined;
+}) {
   const { canAction, session } = useAuth();
   const { settings, currencies, exchangeRates } = useInventory();
   const { voucher: voucherShortcut } = Route.useSearch();
@@ -184,6 +210,35 @@ function CustomersPage() {
   const [vouchers, setVouchers] = useState<Voucher[]>([]);
 
   const [q, setQ] = useState("");
+  const [foundCustomer, setFoundCustomer] = useState<Customer | null>(null);
+  const [foundVoucher, setFoundVoucher] = useState<Voucher | null>(null);
+  useEffect(() => {
+    const abort = new AbortController();
+    if (customerTarget) {
+      void supabase
+        .from("customers")
+        .select("*")
+        .eq("id", customerTarget)
+        .eq("active", true)
+        .abortSignal(abort.signal)
+        .maybeSingle()
+        .then(({ data }) => {
+          if (data && !abort.signal.aborted) setFoundCustomer(mapCustomer(data));
+        });
+    }
+    if (voucherTarget) {
+      void supabase
+        .from("vouchers")
+        .select("*")
+        .eq("id", voucherTarget)
+        .abortSignal(abort.signal)
+        .maybeSingle()
+        .then(({ data }) => {
+          if (data && !abort.signal.aborted) setFoundVoucher(mapVoucher(data));
+        });
+    }
+    return () => abort.abort();
+  }, [customerTarget, voucherTarget, session?.user.id]);
   const [inactiveOnly, setInactiveOnly] = useState(false);
   const [openAdd, setOpenAdd] = useState(false);
   const [openVoucher, setOpenVoucher] = useState(false);
@@ -695,18 +750,24 @@ function CustomersPage() {
     toast.success("تم ترحيل السند وتحديث رصيد العميل");
   }
 
+  const targetVoucher = vouchers.find((row) => row.id === voucherTarget) ?? foundVoucher;
+  const listedVouchers = voucherTarget ? (targetVoucher ? [targetVoucher] : []) : vouchers;
   const inactivityDays = settings?.inactive_customer_days ?? null;
   const filtered = useMemo(
     () =>
-      customers.filter(
+      (customerTarget && foundCustomer && !customers.some((row) => row.id === customerTarget)
+        ? [...customers, foundCustomer]
+        : customers
+      ).filter(
         (c) =>
+          (!customerTarget || c.id === customerTarget) &&
           (c.name.includes(q) ||
             c.phone.includes(q) ||
             c.address.includes(q) ||
             (c.code && c.code.includes(q))) &&
           (!inactiveOnly || isInactiveCustomer(c, inactivityDays)),
       ),
-    [customers, q, inactiveOnly, inactivityDays],
+    [customers, customerTarget, foundCustomer, q, inactiveOnly, inactivityDays],
   );
   const inactiveCustomers = customers.filter((customer) =>
     isInactiveCustomer(customer, inactivityDays),
@@ -772,7 +833,21 @@ function CustomersPage() {
           }
         />
 
-        <Tabs defaultValue="directory" dir="rtl" className="space-y-4">
+        {(customerTarget || voucherTarget) && (
+          <div className="flex items-center justify-between gap-2 rounded-md border px-4 py-2">
+            <p className="text-sm">
+              {voucherTarget ? "السند المحدد من نتائج البحث" : "العميل المحدد من نتائج البحث"}
+            </p>
+            <Button asChild variant="outline" size="sm">
+              <Link to="/customers">إزالة تصفية البحث</Link>
+            </Button>
+          </div>
+        )}
+        <Tabs
+          defaultValue={voucherTarget ? "vouchers" : "directory"}
+          dir="rtl"
+          className="space-y-4"
+        >
           <TabsList className="grid w-full grid-cols-1 sm:grid-cols-4 max-w-md">
             <TabsTrigger value="directory">دليل العملاء</TabsTrigger>
             <TabsTrigger value="crm">التحليل والمتابعة (CRM)</TabsTrigger>
@@ -994,7 +1069,7 @@ function CustomersPage() {
               </CardHeader>
               <CardContent>
                 <div className="rounded-lg border divide-y text-sm overflow-hidden">
-                  {vouchers.map((v) => {
+                  {listedVouchers.map((v) => {
                     const cust = customers.find((c) => c.id === v.customerId);
                     return (
                       <div
@@ -1041,7 +1116,7 @@ function CustomersPage() {
                       </div>
                     );
                   })}
-                  {vouchers.length === 0 && (
+                  {listedVouchers.length === 0 && (
                     <div className="p-8 text-center text-muted-foreground flex flex-col items-center gap-2">
                       <Receipt className="size-12 opacity-30" />
                       <p>لا توجد سندات مسجلة بعد</p>

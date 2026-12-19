@@ -1,6 +1,7 @@
 import { useAuth } from "@/lib/use-auth";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { searchRecordId } from "@/lib/dashboard-search";
 import {
   Loader2,
   Trash2,
@@ -53,6 +54,9 @@ import {
 } from "@/components/ui/card";
 
 export const Route = createFileRoute("/purchases")({
+  validateSearch: (search: Record<string, unknown>): { invoiceId?: string | undefined } => ({
+    invoiceId: searchRecordId(search["invoiceId"]),
+  }),
   head: () => ({
     meta: [
       { title: "فاتورة مشتريات | نظام المخزون الذكي" },
@@ -79,6 +83,7 @@ type Line = {
 };
 
 function PurchasesPage() {
+  const { invoiceId } = Route.useSearch();
   const { canAction, canField } = useAuth();
   const { products, warehouses } = useInventory();
   const [wh, setWh] = useState("");
@@ -92,16 +97,24 @@ function PurchasesPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const warehouse = wh || warehouses[0]?.id || "";
 
-  const loadHistory = () =>
-    supabase
-      .from("purchase_invoices")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .limit(10)
-      .then(({ data }) => setHistory(data ?? []));
+  const loadHistory = useCallback(
+    async (signal?: AbortSignal) => {
+      const request = supabase
+        .from("purchase_invoices")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(10);
+      if (invoiceId) request.eq("id", invoiceId);
+      const { data } = await (signal ? request.abortSignal(signal) : request);
+      if (!signal?.aborted) setHistory(data ?? []);
+    },
+    [invoiceId],
+  );
   useEffect(() => {
-    loadHistory();
-  }, []);
+    const abort = new AbortController();
+    void loadHistory(abort.signal);
+    return () => abort.abort();
+  }, [loadHistory]);
 
   const suggestions = q.trim()
     ? products
@@ -529,10 +542,19 @@ ${priceChanges.join("\n")}`);
         </div>
 
         {/* History */}
-        <div className="mt-6">
+        <div id="purchase-history" className="mt-6 scroll-mt-24">
           <div className="flex items-center justify-between mb-3">
-            <h2 className="font-bold text-sm">آخر الفواتير</h2>
-            <Button variant="outline" size="sm" onClick={loadHistory}>
+            <h2 className="font-bold text-sm">
+              {invoiceId ? "فاتورة المشتريات المحددة" : "آخر الفواتير"}
+            </h2>
+            {invoiceId && (
+              <Button asChild variant="outline" size="sm">
+                <Link to="/purchases" hash="purchase-history">
+                  عرض آخر الفواتير
+                </Link>
+              </Button>
+            )}
+            <Button variant="outline" size="sm" onClick={() => void loadHistory()}>
               <RotateCcw className="size-4 ml-2" />
             </Button>
           </div>
@@ -559,7 +581,9 @@ ${priceChanges.join("\n")}`);
             {!history.length && (
               <div className="p-6 text-center text-muted-foreground flex flex-col items-center gap-2">
                 <Receipt className="size-12 opacity-30" />
-                <p>لا توجد فواتير مشتريات بعد</p>
+                <p>
+                  {invoiceId ? "لم تظهر فاتورة المشتريات المحددة" : "لا توجد فواتير مشتريات بعد"}
+                </p>
               </div>
             )}
           </div>

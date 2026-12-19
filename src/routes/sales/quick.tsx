@@ -48,6 +48,7 @@ import {
 import { toast } from "sonner";
 import { SalesDocumentHeader, SalesTotals } from "@/components/SalesWorkspace";
 import { AppShell } from "@/components/AppShell";
+import { QuickServiceButton } from "@/components/services/ServiceOrderForm";
 import { useInventory, type Product } from "@/hooks/use-inventory";
 import { useAuth } from "@/lib/use-auth";
 import {
@@ -275,6 +276,7 @@ function QuickSaleScreen() {
   const postSaleEvent = useEffectEvent(postSale);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof Element && e.target.closest("[data-service-order-dialog]")) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === "Escape") {
         setShowCustomerDialog(false);
@@ -885,6 +887,7 @@ function QuickSaleScreen() {
                 </Select>
               </div>
               <div className="flex flex-wrap gap-2">
+                <QuickServiceButton source="quick" disabled={isPosting} />
                 <Button variant="outline" onClick={() => setShowCalculator(true)}>
                   <Calculator />
                   حاسبة المبلغ
@@ -927,7 +930,7 @@ function QuickSaleScreen() {
                 <div className="space-y-2">
                   <Label htmlFor="quick-barcode">الباركود</Label>
                   <div className="flex items-center gap-2">
-                    <div className="relative flex-1">
+                    <div className="relative min-w-0 flex-1">
                       <Barcode className="absolute start-3 top-1/2 size-5 -translate-y-1/2 text-primary" />
                       <Input
                         id="quick-barcode"
@@ -1531,6 +1534,14 @@ function QuickSaleScreen() {
               onChange={(e) => setSearchQuery(e.target.value)}
               onKeyDown={(e) => handleProductSearch(e)}
               autoFocus
+            />
+            <BarcodeScanner
+              onDetected={(code) => {
+                const added = addScannedProduct(code);
+                if (added) setShowProductDialog(false);
+                return added;
+              }}
+              focusAfterScan={() => receivedInputRef.current?.focus()}
             />
             <div className="max-h-96 overflow-y-auto grid gap-2 sm:grid-cols-2">
               {orderedProducts.slice(0, 50).map((p) => (
