@@ -28,6 +28,7 @@ import { Route as LabelsRouteImport } from './routes/labels'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as LoyaltyRouteImport } from './routes/loyalty'
 import { Route as MovementsRouteImport } from './routes/movements'
+import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as PricesRouteImport } from './routes/prices'
 import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as Purchase_ordersRouteImport } from './routes/purchase_orders'
@@ -182,6 +183,11 @@ const LoyaltyRoute = LoyaltyRouteImport.update({
 const MovementsRoute = MovementsRouteImport.update({
   id: '/movements',
   path: '/movements',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const NotificationsRoute = NotificationsRouteImport.update({
+  id: '/notifications',
+  path: '/notifications',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PricesRoute = PricesRouteImport.update({
@@ -512,6 +518,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/loyalty': typeof LoyaltyRoute
   '/movements': typeof MovementsRoute
+  '/notifications': typeof NotificationsRoute
   '/prices': typeof PricesRoute
   '/profile': typeof ProfileRoute
   '/purchase_orders': typeof Purchase_ordersRoute
@@ -593,6 +600,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/loyalty': typeof LoyaltyRoute
   '/movements': typeof MovementsRoute
+  '/notifications': typeof NotificationsRoute
   '/prices': typeof PricesRoute
   '/profile': typeof ProfileRoute
   '/purchase_orders': typeof Purchase_ordersRoute
@@ -675,6 +683,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/loyalty': typeof LoyaltyRoute
   '/movements': typeof MovementsRoute
+  '/notifications': typeof NotificationsRoute
   '/prices': typeof PricesRoute
   '/profile': typeof ProfileRoute
   '/purchase_orders': typeof Purchase_ordersRoute
@@ -758,6 +767,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/loyalty'
     | '/movements'
+    | '/notifications'
     | '/prices'
     | '/profile'
     | '/purchase_orders'
@@ -839,6 +849,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/loyalty'
     | '/movements'
+    | '/notifications'
     | '/prices'
     | '/profile'
     | '/purchase_orders'
@@ -920,6 +931,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/loyalty'
     | '/movements'
+    | '/notifications'
     | '/prices'
     | '/profile'
     | '/purchase_orders'
@@ -1002,6 +1014,7 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   LoyaltyRoute: typeof LoyaltyRoute
   MovementsRoute: typeof MovementsRoute
+  NotificationsRoute: typeof NotificationsRoute
   PricesRoute: typeof PricesRoute
   ProfileRoute: typeof ProfileRoute
   Purchase_ordersRoute: typeof Purchase_ordersRoute
@@ -1185,6 +1198,13 @@ declare module '@tanstack/react-router' {
       path: '/movements'
       fullPath: '/movements'
       preLoaderRoute: typeof MovementsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/notifications': {
+      id: '/notifications'
+      path: '/notifications'
+      fullPath: '/notifications'
+      preLoaderRoute: typeof NotificationsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/prices': {
@@ -1672,6 +1692,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   LoyaltyRoute: LoyaltyRoute,
   MovementsRoute: MovementsRoute,
+  NotificationsRoute: NotificationsRoute,
   PricesRoute: PricesRoute,
   ProfileRoute: ProfileRoute,
   Purchase_ordersRoute: Purchase_ordersRoute,

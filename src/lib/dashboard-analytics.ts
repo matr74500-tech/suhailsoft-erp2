@@ -83,9 +83,7 @@ async function getShopName(): Promise<string> {
 }
 
 /** جلب ملخص المبيعات لفترة زمنية */
-async function fetchSalesSummary(
-  period: DashboardPeriod,
-): Promise<SalesSummary> {
+async function fetchSalesSummary(period: DashboardPeriod): Promise<SalesSummary> {
   try {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
@@ -132,13 +130,9 @@ async function fetchSalesSummary(
     if (error) throw error;
 
     const postedInvoices = invoices ?? [];
-    const totalSales = postedInvoices.reduce(
-      (sum, inv) => sum + Number(inv.total_yer || 0),
-      0,
-    );
+    const totalSales = postedInvoices.reduce((sum, inv) => sum + Number(inv.total_yer || 0), 0);
     const totalInvoices = postedInvoices.length;
-    const avgInvoiceValue =
-      totalInvoices > 0 ? totalSales / totalInvoices : 0;
+    const avgInvoiceValue = totalInvoices > 0 ? totalSales / totalInvoices : 0;
 
     return {
       period,
@@ -211,8 +205,11 @@ async function fetchDailySalesChart(): Promise<DailySalesPoint[]> {
         (invDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24),
       );
       if (dayIndex >= 0 && dayIndex < 7) {
-        days[dayIndex].sales += Number(inv.total_yer || 0);
-        days[dayIndex].invoices += 1;
+        const day = days[dayIndex];
+        if (day) {
+          day.sales += Number(inv.total_yer || 0);
+          day.invoices += 1;
+        }
       }
     });
 
@@ -344,9 +341,7 @@ async function fetchTopCustomers(limit: number = 5): Promise<TopCustomer[]> {
 
     return result.sort((a, b) => b.total - a.total).slice(0, limit);
   } catch (error) {
-    toast.error(
-      `تعذر جلب أفضل العملاء: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    toast.error(`تعذر جلب أفضل العملاء: ${error instanceof Error ? error.message : String(error)}`);
     return [];
   }
 }
@@ -507,7 +502,11 @@ export function formatCount(value: number): string {
 export function getStatusTone(
   current: number,
   target: number | null,
-): "bg-success-soft text-success" | "bg-warning-soft text-warning-foreground" | "bg-info-soft text-info" | "bg-secondary text-primary" {
+):
+  | "bg-success-soft text-success"
+  | "bg-warning-soft text-warning-foreground"
+  | "bg-info-soft text-info"
+  | "bg-secondary text-primary" {
   if (target === null) return "bg-secondary text-primary";
   if (current >= target) return "bg-success-soft text-success";
   if (current >= target * 0.7) return "bg-warning-soft text-warning-foreground";

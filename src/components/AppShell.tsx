@@ -35,6 +35,8 @@ import { useAuth } from "@/lib/use-auth";
 import { ROLE_LABELS } from "@/lib/auth/auth-types";
 import { OfflineBanner } from "@/components/OfflineBanner";
 import { OfflineQueue } from "@/components/OfflineQueue";
+import { NotificationBell } from "@/components/notification-bell";
+import { NotificationDrawer } from "@/components/notification-drawer";
 
 interface AppShellProps {
   title?: string;
@@ -53,6 +55,7 @@ export function AppShellFn(props: AppShellProps) {
   const [wipeLocal, setWipeLocal] = useState(true);
   const [navOpen, setNavOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<string[]>(() => [
     sectionForPath(location.pathname),
   ]);
@@ -269,6 +272,7 @@ export function AppShellFn(props: AppShellProps) {
             </Button>
           )}
           <div className="flex items-center gap-2">
+            <NotificationBell />
             <Button
               variant="ghost"
               size="icon"
@@ -288,6 +292,7 @@ export function AppShellFn(props: AppShellProps) {
         {canPage("alerts") && <LowStockWatcher />}
         {searchOpen && <GlobalSearch open={searchOpen} onOpenChange={setSearchOpen} />}
         <CommandPalette />
+        <NotificationDrawer open={notificationsOpen} onOpenChange={setNotificationsOpen} />
         {shortcutsOpen && (
           <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
             <DialogContent className="max-w-2xl max-h-[80vh] overflow-auto">
