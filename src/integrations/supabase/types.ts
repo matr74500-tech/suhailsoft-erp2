@@ -69,6 +69,38 @@ export type Database = {
         Update: never;
         Relationships: [];
       };
+      service_order_operations: {
+        Row: {
+          id: string;
+          order_id: string;
+          actor_id: string;
+          request: Json;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          order_id: string;
+          actor_id: string;
+          request: Json;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          order_id?: string;
+          actor_id?: string;
+          request?: Json;
+          created_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "service_order_operations_order_id_fkey";
+            columns: ["order_id"];
+            isOneToOne: false;
+            referencedRelation: "service_orders";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       accounts: {
         Row: {
           account_type: string;

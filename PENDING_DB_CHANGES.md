@@ -4,6 +4,25 @@
 
 ## Apply via migration files after review
 
+## 📊 STATUS (مُحدّث)
+
+| العنصر | الحالة | التفاصيل |
+|--------|--------|----------|
+| `conversion_factor` في `sales_items` | ✅ مطبق | موجود في القاعدة الحية |
+| `sale_line_snapshots` table | ✅ مطبق | موجود مع سياسة RLS |
+| `sale_warehouse_preference` في `profiles` | ✅ مطبق | عمود jsonb موجود |
+| `general_ledger` RLS policy | ✅ مطبق | سياسة القراءة موجودة |
+| `auto_journal` function | ✅ مضاف | تم إنشاؤه من ترحيل 0031 |
+| `ensure_fiscal_period` function | ✅ مضاف | تم إنشاؤه من ترحيل 0031 |
+| `journal_unit_cost` function | ✅ مضاف | تم إنشاؤه من ترحيل 0031 |
+| جداول أوامر الخدمة (`service_types`, `service_orders`, `service_order_materials`, `service_order_operations`) | ✅ مطبقة | ترحيل 20261219160000 적용됨 |
+| دالة `post_return` مع تصحيح `conversion_factor` | ✅ مطبقة | تحتوي على `v_base_qty` و `v_factor` |
+| `types.ts` جدول `service_order_operations` | ✅ محدث | أُضيف التعريف |
+| `service-orders.ts` نوع `ServiceOrderOperation` | ✅ محدث | أُضيف النوع |
+| `supabase/config.toml` project_id | ✅ مصحح | `lewfrrzbhwhpsuuhtdow` |
+
+---
+
 ## SAFE_PARTS - can be applied now (idempotent, no guard dependencies)
 
 ### 1. conversion_factor column
