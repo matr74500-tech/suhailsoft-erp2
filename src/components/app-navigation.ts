@@ -50,6 +50,7 @@ export const APP_NAV: {
   subgroup?: string;
 }[] = [
   { to: "/", label: "الرئيسية", icon: LayoutDashboard, group: "الرئيسية" },
+  { to: "/dashboard", label: "لوحة التحكم المتقدمة", icon: BarChart, group: "الرئيسية" },
   { to: "/inventory", label: "الأصناف والمخزون", icon: Boxes, group: "المخزون" },
   {
     to: "/stocktake",
@@ -204,8 +205,15 @@ export const APP_NAV: {
     roles: ["storekeeper"],
     group: "الأدوات",
   },
+  {
+    to: "/assistant",
+    label: "المساعد التجاري المجاني",
+    icon: Target,
+    group: "الأدوات",
+  },
   { to: "/reports", label: "التقارير", icon: FileText, roles: ["storekeeper"], group: "التقارير" },
   { to: "/alerts", label: "تنبيهات المخزون", icon: Bell, group: "التقارير" },
+  { to: "/notifications", label: "مركز التنبيهات", icon: Bell, group: "التقارير" },
 
   {
     to: "/wallets",

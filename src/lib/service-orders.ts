@@ -3,6 +3,7 @@ import type { Tables } from "@/integrations/supabase/types";
 export type ServiceType = Tables<"service_types">;
 export type ServiceOrder = Tables<"service_orders">;
 export type ServiceMaterial = Tables<"service_order_materials">;
+export type ServiceOrderOperation = Tables<"service_order_operations">;
 
 export const SERVICE_STATUS = { pending: "قيد التنفيذ", completed: "معتمد", cancelled: "ملغى" };
 export const SERVICE_PAYMENTS = { cash: "نقدي", bank: "تحويل بنكي", wallet: "محفظة" };

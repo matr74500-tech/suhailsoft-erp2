@@ -186,6 +186,27 @@ const CURATED_SHORTCUTS: (Omit<DashboardShortcut, "group"> & { group: string })[
   { id: "catalog", label: "الكتالوج", to: "/catalog", icon: "FileText", group: "tools" },
   { id: "backup", label: "النسخ الاحتياطي", to: "/backup", icon: "Database", group: "tools" },
   { id: "settings", label: "الإعدادات", to: "/settings", icon: "Settings", group: "tools" },
+  {
+    id: "dashboard",
+    label: "لوحة التحكم المتقدمة",
+    to: "/dashboard",
+    icon: "BarChart",
+    group: "home",
+  },
+  {
+    id: "notifications",
+    label: "مركز التنبيهات",
+    to: "/notifications",
+    icon: "Bell",
+    group: "reports",
+  },
+  {
+    id: "assistant",
+    label: "المساعد التجاري",
+    to: "/assistant",
+    icon: "Target",
+    group: "settings",
+  },
 ];
 
 // Include every page from the navigation, retaining stable IDs and saved favorites.

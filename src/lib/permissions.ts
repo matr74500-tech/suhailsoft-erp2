@@ -28,6 +28,7 @@ export const PAGES = [
   ["system_timezone", "التوقيت الزمني"],
   ["settings", "الإعدادات"],
   ["backup", "النسخ الاحتياطي"],
+  ["notifications", "التنبيهات"],
   ["users", "المستخدمون"],
 ] as const;
 export const ACTIONS = [

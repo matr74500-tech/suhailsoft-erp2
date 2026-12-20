@@ -3,6 +3,7 @@ import type { Database } from "@/integrations/supabase/types";
 import { catalogPages } from "./catalog-pages";
 import { buildReorderRows } from "./reorder-analysis";
 import { loadVisibleProducts } from "./visible-products";
+import { applyBranchFilter, branchSupportEnabled } from "./branch-scope";
 
 const MAX_ROWS = 20_000;
 
@@ -50,16 +51,20 @@ export async function loadReorderInputs(
     permissions[0]!.data === true ||
     (permissions[1]!.data === true && permissions[2]!.data === true);
 
+  const branchEnabled = await branchSupportEnabled(client);
   const [products, stock, sales, pending] = await Promise.all([
     loadVisibleProducts(client),
     readAll(
       (from, to) =>
-        client
-          .from("stock")
-          .select("product_id, warehouse_id, quantity", { count: "exact" })
-          .order("product_id")
-          .order("warehouse_id")
-          .range(from, to),
+        applyBranchFilter(
+          client
+            .from("stock")
+            .select("product_id, warehouse_id, quantity", { count: "exact" })
+            .order("product_id")
+            .order("warehouse_id")
+            .range(from, to),
+          branchEnabled,
+        ),
       (row) => JSON.stringify([row.product_id, row.warehouse_id]),
     ),
     salesAvailable
@@ -79,12 +84,15 @@ export async function loadReorderInputs(
       : Promise.resolve([]),
     readAll(
       (from, to) =>
-        client
-          .from("reorder_requests")
-          .select("id, product_id, quantity", { count: "exact" })
-          .eq("status", "pending")
-          .order("id")
-          .range(from, to),
+        applyBranchFilter(
+          client
+            .from("reorder_requests")
+            .select("id, product_id, quantity", { count: "exact" })
+            .eq("status", "pending")
+            .order("id")
+            .range(from, to),
+          branchEnabled,
+        ),
       (row) => row.id,
     ),
   ]);

@@ -13,19 +13,24 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as Account_statementsRouteImport } from './routes/account_statements'
 import { Route as Activity_logRouteImport } from './routes/activity_log'
 import { Route as AlertsRouteImport } from './routes/alerts'
+import { Route as AssistantRouteImport } from './routes/assistant'
 import { Route as BackupRouteImport } from './routes/backup'
 import { Route as Barcode_labelsRouteImport } from './routes/barcode_labels'
+import { Route as BranchesRouteImport } from './routes/branches'
 import { Route as CashRouteImport } from './routes/cash'
 import { Route as CatalogRouteImport } from './routes/catalog'
 import { Route as CleanupRouteImport } from './routes/cleanup'
 import { Route as CustomersRouteImport } from './routes/customers'
+import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as Documents_reviewRouteImport } from './routes/documents_review'
 import { Route as ExpensesRouteImport } from './routes/expenses'
 import { Route as Home_shortcutsRouteImport } from './routes/home_shortcuts'
 import { Route as InventoryRouteImport } from './routes/inventory'
 import { Route as LabelsRouteImport } from './routes/labels'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as LoyaltyRouteImport } from './routes/loyalty'
 import { Route as MovementsRouteImport } from './routes/movements'
+import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as PricesRouteImport } from './routes/prices'
 import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as Purchase_ordersRouteImport } from './routes/purchase_orders'
@@ -42,6 +47,7 @@ import { Route as Settings_establishmentRouteImport } from './routes/settings_es
 import { Route as Settings_salesRouteImport } from './routes/settings_sales'
 import { Route as Share_settingsRouteImport } from './routes/share_settings'
 import { Route as StocktakeRouteImport } from './routes/stocktake'
+import { Route as SupplierReturnsRouteImport } from './routes/supplier-returns'
 import { Route as SuppliersRouteImport } from './routes/suppliers'
 import { Route as System_timezoneRouteImport } from './routes/system_timezone'
 import { Route as TransfersRouteImport } from './routes/transfers'
@@ -83,6 +89,8 @@ import { Route as SalesQuotationsRouteImport } from './routes/sales/quotations'
 import { Route as SalesReportsRouteImport } from './routes/sales/reports'
 import { Route as SalesReturnsRouteImport } from './routes/sales/returns'
 import { Route as SalesServicesRouteImport } from './routes/sales/services'
+import { Route as SettingsEmailSmsNotificationsRouteImport } from './routes/settings/email-sms-notifications'
+import { Route as SettingsWhatsappNotificationsRouteImport } from './routes/settings/whatsapp-notifications'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -104,6 +112,11 @@ const AlertsRoute = AlertsRouteImport.update({
   path: '/alerts',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AssistantRoute = AssistantRouteImport.update({
+  id: '/assistant',
+  path: '/assistant',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const BackupRoute = BackupRouteImport.update({
   id: '/backup',
   path: '/backup',
@@ -112,6 +125,11 @@ const BackupRoute = BackupRouteImport.update({
 const Barcode_labelsRoute = Barcode_labelsRouteImport.update({
   id: '/barcode_labels',
   path: '/barcode_labels',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BranchesRoute = BranchesRouteImport.update({
+  id: '/branches',
+  path: '/branches',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CashRoute = CashRouteImport.update({
@@ -132,6 +150,11 @@ const CleanupRoute = CleanupRouteImport.update({
 const CustomersRoute = CustomersRouteImport.update({
   id: '/customers',
   path: '/customers',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DashboardRoute = DashboardRouteImport.update({
+  id: '/dashboard',
+  path: '/dashboard',
   getParentRoute: () => rootRouteImport,
 } as any)
 const Documents_reviewRoute = Documents_reviewRouteImport.update({
@@ -164,9 +187,19 @@ const LoginRoute = LoginRouteImport.update({
   path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
+const LoyaltyRoute = LoyaltyRouteImport.update({
+  id: '/loyalty',
+  path: '/loyalty',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const MovementsRoute = MovementsRouteImport.update({
   id: '/movements',
   path: '/movements',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const NotificationsRoute = NotificationsRouteImport.update({
+  id: '/notifications',
+  path: '/notifications',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PricesRoute = PricesRouteImport.update({
@@ -247,6 +280,11 @@ const Share_settingsRoute = Share_settingsRouteImport.update({
 const StocktakeRoute = StocktakeRouteImport.update({
   id: '/stocktake',
   path: '/stocktake',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SupplierReturnsRoute = SupplierReturnsRouteImport.update({
+  id: '/supplier-returns',
+  path: '/supplier-returns',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SuppliersRoute = SuppliersRouteImport.update({
@@ -459,25 +497,42 @@ const SalesServicesRoute = SalesServicesRouteImport.update({
   path: '/services',
   getParentRoute: () => SalesRoute,
 } as any)
+const SettingsEmailSmsNotificationsRoute =
+  SettingsEmailSmsNotificationsRouteImport.update({
+    id: '/email-sms-notifications',
+    path: '/email-sms-notifications',
+    getParentRoute: () => SettingsRoute,
+  } as any)
+const SettingsWhatsappNotificationsRoute =
+  SettingsWhatsappNotificationsRouteImport.update({
+    id: '/whatsapp-notifications',
+    path: '/whatsapp-notifications',
+    getParentRoute: () => SettingsRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/account_statements': typeof Account_statementsRoute
   '/activity_log': typeof Activity_logRoute
   '/alerts': typeof AlertsRoute
+  '/assistant': typeof AssistantRoute
   '/backup': typeof BackupRoute
   '/barcode_labels': typeof Barcode_labelsRoute
+  '/branches': typeof BranchesRoute
   '/cash': typeof CashRoute
   '/catalog': typeof CatalogRoute
   '/cleanup': typeof CleanupRoute
   '/customers': typeof CustomersRoute
+  '/dashboard': typeof DashboardRoute
   '/documents_review': typeof Documents_reviewRoute
   '/expenses': typeof ExpensesRoute
   '/home_shortcuts': typeof Home_shortcutsRoute
   '/inventory': typeof InventoryRoute
   '/labels': typeof LabelsRoute
   '/login': typeof LoginRoute
+  '/loyalty': typeof LoyaltyRoute
   '/movements': typeof MovementsRoute
+  '/notifications': typeof NotificationsRoute
   '/prices': typeof PricesRoute
   '/profile': typeof ProfileRoute
   '/purchase_orders': typeof Purchase_ordersRoute
@@ -489,11 +544,12 @@ export interface FileRoutesByFullPath {
   '/sales_reps': typeof Sales_repsRoute
   '/sales_settings': typeof Sales_settingsRoute
   '/scanner_settings': typeof Scanner_settingsRoute
-  '/settings': typeof SettingsRoute
+  '/settings': typeof SettingsRouteWithChildren
   '/settings_establishment': typeof Settings_establishmentRoute
   '/settings_sales': typeof Settings_salesRoute
   '/share_settings': typeof Share_settingsRoute
   '/stocktake': typeof StocktakeRoute
+  '/supplier-returns': typeof SupplierReturnsRoute
   '/suppliers': typeof SuppliersRoute
   '/system_timezone': typeof System_timezoneRoute
   '/transfers': typeof TransfersRoute
@@ -535,25 +591,32 @@ export interface FileRoutesByFullPath {
   '/sales/reports': typeof SalesReportsRoute
   '/sales/returns': typeof SalesReturnsRoute
   '/sales/services': typeof SalesServicesRoute
+  '/settings/email-sms-notifications': typeof SettingsEmailSmsNotificationsRoute
+  '/settings/whatsapp-notifications': typeof SettingsWhatsappNotificationsRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/account_statements': typeof Account_statementsRoute
   '/activity_log': typeof Activity_logRoute
   '/alerts': typeof AlertsRoute
+  '/assistant': typeof AssistantRoute
   '/backup': typeof BackupRoute
   '/barcode_labels': typeof Barcode_labelsRoute
+  '/branches': typeof BranchesRoute
   '/cash': typeof CashRoute
   '/catalog': typeof CatalogRoute
   '/cleanup': typeof CleanupRoute
   '/customers': typeof CustomersRoute
+  '/dashboard': typeof DashboardRoute
   '/documents_review': typeof Documents_reviewRoute
   '/expenses': typeof ExpensesRoute
   '/home_shortcuts': typeof Home_shortcutsRoute
   '/inventory': typeof InventoryRoute
   '/labels': typeof LabelsRoute
   '/login': typeof LoginRoute
+  '/loyalty': typeof LoyaltyRoute
   '/movements': typeof MovementsRoute
+  '/notifications': typeof NotificationsRoute
   '/prices': typeof PricesRoute
   '/profile': typeof ProfileRoute
   '/purchase_orders': typeof Purchase_ordersRoute
@@ -565,11 +628,12 @@ export interface FileRoutesByTo {
   '/sales_reps': typeof Sales_repsRoute
   '/sales_settings': typeof Sales_settingsRoute
   '/scanner_settings': typeof Scanner_settingsRoute
-  '/settings': typeof SettingsRoute
+  '/settings': typeof SettingsRouteWithChildren
   '/settings_establishment': typeof Settings_establishmentRoute
   '/settings_sales': typeof Settings_salesRoute
   '/share_settings': typeof Share_settingsRoute
   '/stocktake': typeof StocktakeRoute
+  '/supplier-returns': typeof SupplierReturnsRoute
   '/suppliers': typeof SuppliersRoute
   '/system_timezone': typeof System_timezoneRoute
   '/transfers': typeof TransfersRoute
@@ -611,6 +675,8 @@ export interface FileRoutesByTo {
   '/sales/reports': typeof SalesReportsRoute
   '/sales/returns': typeof SalesReturnsRoute
   '/sales/services': typeof SalesServicesRoute
+  '/settings/email-sms-notifications': typeof SettingsEmailSmsNotificationsRoute
+  '/settings/whatsapp-notifications': typeof SettingsWhatsappNotificationsRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -618,19 +684,24 @@ export interface FileRoutesById {
   '/account_statements': typeof Account_statementsRoute
   '/activity_log': typeof Activity_logRoute
   '/alerts': typeof AlertsRoute
+  '/assistant': typeof AssistantRoute
   '/backup': typeof BackupRoute
   '/barcode_labels': typeof Barcode_labelsRoute
+  '/branches': typeof BranchesRoute
   '/cash': typeof CashRoute
   '/catalog': typeof CatalogRoute
   '/cleanup': typeof CleanupRoute
   '/customers': typeof CustomersRoute
+  '/dashboard': typeof DashboardRoute
   '/documents_review': typeof Documents_reviewRoute
   '/expenses': typeof ExpensesRoute
   '/home_shortcuts': typeof Home_shortcutsRoute
   '/inventory': typeof InventoryRoute
   '/labels': typeof LabelsRoute
   '/login': typeof LoginRoute
+  '/loyalty': typeof LoyaltyRoute
   '/movements': typeof MovementsRoute
+  '/notifications': typeof NotificationsRoute
   '/prices': typeof PricesRoute
   '/profile': typeof ProfileRoute
   '/purchase_orders': typeof Purchase_ordersRoute
@@ -642,11 +713,12 @@ export interface FileRoutesById {
   '/sales_reps': typeof Sales_repsRoute
   '/sales_settings': typeof Sales_settingsRoute
   '/scanner_settings': typeof Scanner_settingsRoute
-  '/settings': typeof SettingsRoute
+  '/settings': typeof SettingsRouteWithChildren
   '/settings_establishment': typeof Settings_establishmentRoute
   '/settings_sales': typeof Settings_salesRoute
   '/share_settings': typeof Share_settingsRoute
   '/stocktake': typeof StocktakeRoute
+  '/supplier-returns': typeof SupplierReturnsRoute
   '/suppliers': typeof SuppliersRoute
   '/system_timezone': typeof System_timezoneRoute
   '/transfers': typeof TransfersRoute
@@ -688,6 +760,8 @@ export interface FileRoutesById {
   '/sales/reports': typeof SalesReportsRoute
   '/sales/returns': typeof SalesReturnsRoute
   '/sales/services': typeof SalesServicesRoute
+  '/settings/email-sms-notifications': typeof SettingsEmailSmsNotificationsRoute
+  '/settings/whatsapp-notifications': typeof SettingsWhatsappNotificationsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -696,19 +770,24 @@ export interface FileRouteTypes {
     | '/account_statements'
     | '/activity_log'
     | '/alerts'
+    | '/assistant'
     | '/backup'
     | '/barcode_labels'
+    | '/branches'
     | '/cash'
     | '/catalog'
     | '/cleanup'
     | '/customers'
+    | '/dashboard'
     | '/documents_review'
     | '/expenses'
     | '/home_shortcuts'
     | '/inventory'
     | '/labels'
     | '/login'
+    | '/loyalty'
     | '/movements'
+    | '/notifications'
     | '/prices'
     | '/profile'
     | '/purchase_orders'
@@ -725,6 +804,7 @@ export interface FileRouteTypes {
     | '/settings_sales'
     | '/share_settings'
     | '/stocktake'
+    | '/supplier-returns'
     | '/suppliers'
     | '/system_timezone'
     | '/transfers'
@@ -766,25 +846,32 @@ export interface FileRouteTypes {
     | '/sales/reports'
     | '/sales/returns'
     | '/sales/services'
+    | '/settings/email-sms-notifications'
+    | '/settings/whatsapp-notifications'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/account_statements'
     | '/activity_log'
     | '/alerts'
+    | '/assistant'
     | '/backup'
     | '/barcode_labels'
+    | '/branches'
     | '/cash'
     | '/catalog'
     | '/cleanup'
     | '/customers'
+    | '/dashboard'
     | '/documents_review'
     | '/expenses'
     | '/home_shortcuts'
     | '/inventory'
     | '/labels'
     | '/login'
+    | '/loyalty'
     | '/movements'
+    | '/notifications'
     | '/prices'
     | '/profile'
     | '/purchase_orders'
@@ -801,6 +888,7 @@ export interface FileRouteTypes {
     | '/settings_sales'
     | '/share_settings'
     | '/stocktake'
+    | '/supplier-returns'
     | '/suppliers'
     | '/system_timezone'
     | '/transfers'
@@ -842,25 +930,32 @@ export interface FileRouteTypes {
     | '/sales/reports'
     | '/sales/returns'
     | '/sales/services'
+    | '/settings/email-sms-notifications'
+    | '/settings/whatsapp-notifications'
   id:
     | '__root__'
     | '/'
     | '/account_statements'
     | '/activity_log'
     | '/alerts'
+    | '/assistant'
     | '/backup'
     | '/barcode_labels'
+    | '/branches'
     | '/cash'
     | '/catalog'
     | '/cleanup'
     | '/customers'
+    | '/dashboard'
     | '/documents_review'
     | '/expenses'
     | '/home_shortcuts'
     | '/inventory'
     | '/labels'
     | '/login'
+    | '/loyalty'
     | '/movements'
+    | '/notifications'
     | '/prices'
     | '/profile'
     | '/purchase_orders'
@@ -877,6 +972,7 @@ export interface FileRouteTypes {
     | '/settings_sales'
     | '/share_settings'
     | '/stocktake'
+    | '/supplier-returns'
     | '/suppliers'
     | '/system_timezone'
     | '/transfers'
@@ -918,6 +1014,8 @@ export interface FileRouteTypes {
     | '/sales/reports'
     | '/sales/returns'
     | '/sales/services'
+    | '/settings/email-sms-notifications'
+    | '/settings/whatsapp-notifications'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -925,19 +1023,24 @@ export interface RootRouteChildren {
   Account_statementsRoute: typeof Account_statementsRoute
   Activity_logRoute: typeof Activity_logRoute
   AlertsRoute: typeof AlertsRoute
+  AssistantRoute: typeof AssistantRoute
   BackupRoute: typeof BackupRoute
   Barcode_labelsRoute: typeof Barcode_labelsRoute
+  BranchesRoute: typeof BranchesRoute
   CashRoute: typeof CashRoute
   CatalogRoute: typeof CatalogRoute
   CleanupRoute: typeof CleanupRoute
   CustomersRoute: typeof CustomersRoute
+  DashboardRoute: typeof DashboardRoute
   Documents_reviewRoute: typeof Documents_reviewRoute
   ExpensesRoute: typeof ExpensesRoute
   Home_shortcutsRoute: typeof Home_shortcutsRoute
   InventoryRoute: typeof InventoryRoute
   LabelsRoute: typeof LabelsRoute
   LoginRoute: typeof LoginRoute
+  LoyaltyRoute: typeof LoyaltyRoute
   MovementsRoute: typeof MovementsRoute
+  NotificationsRoute: typeof NotificationsRoute
   PricesRoute: typeof PricesRoute
   ProfileRoute: typeof ProfileRoute
   Purchase_ordersRoute: typeof Purchase_ordersRoute
@@ -949,11 +1052,12 @@ export interface RootRouteChildren {
   Sales_repsRoute: typeof Sales_repsRoute
   Sales_settingsRoute: typeof Sales_settingsRoute
   Scanner_settingsRoute: typeof Scanner_settingsRoute
-  SettingsRoute: typeof SettingsRoute
+  SettingsRoute: typeof SettingsRouteWithChildren
   Settings_establishmentRoute: typeof Settings_establishmentRoute
   Settings_salesRoute: typeof Settings_salesRoute
   Share_settingsRoute: typeof Share_settingsRoute
   StocktakeRoute: typeof StocktakeRoute
+  SupplierReturnsRoute: typeof SupplierReturnsRoute
   SuppliersRoute: typeof SuppliersRoute
   System_timezoneRoute: typeof System_timezoneRoute
   TransfersRoute: typeof TransfersRoute
@@ -1017,6 +1121,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AlertsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/assistant': {
+      id: '/assistant'
+      path: '/assistant'
+      fullPath: '/assistant'
+      preLoaderRoute: typeof AssistantRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/backup': {
       id: '/backup'
       path: '/backup'
@@ -1029,6 +1140,13 @@ declare module '@tanstack/react-router' {
       path: '/barcode_labels'
       fullPath: '/barcode_labels'
       preLoaderRoute: typeof Barcode_labelsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/branches': {
+      id: '/branches'
+      path: '/branches'
+      fullPath: '/branches'
+      preLoaderRoute: typeof BranchesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/cash': {
@@ -1057,6 +1175,13 @@ declare module '@tanstack/react-router' {
       path: '/customers'
       fullPath: '/customers'
       preLoaderRoute: typeof CustomersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/dashboard': {
+      id: '/dashboard'
+      path: '/dashboard'
+      fullPath: '/dashboard'
+      preLoaderRoute: typeof DashboardRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/documents_review': {
@@ -1101,11 +1226,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/loyalty': {
+      id: '/loyalty'
+      path: '/loyalty'
+      fullPath: '/loyalty'
+      preLoaderRoute: typeof LoyaltyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/movements': {
       id: '/movements'
       path: '/movements'
       fullPath: '/movements'
       preLoaderRoute: typeof MovementsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/notifications': {
+      id: '/notifications'
+      path: '/notifications'
+      fullPath: '/notifications'
+      preLoaderRoute: typeof NotificationsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/prices': {
@@ -1218,6 +1357,13 @@ declare module '@tanstack/react-router' {
       path: '/stocktake'
       fullPath: '/stocktake'
       preLoaderRoute: typeof StocktakeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/supplier-returns': {
+      id: '/supplier-returns'
+      path: '/supplier-returns'
+      fullPath: '/supplier-returns'
+      preLoaderRoute: typeof SupplierReturnsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/suppliers': {
@@ -1507,6 +1653,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SalesServicesRouteImport
       parentRoute: typeof SalesRoute
     }
+    '/settings/email-sms-notifications': {
+      id: '/settings/email-sms-notifications'
+      path: '/email-sms-notifications'
+      fullPath: '/settings/email-sms-notifications'
+      preLoaderRoute: typeof SettingsEmailSmsNotificationsRouteImport
+      parentRoute: typeof SettingsRoute
+    }
+    '/settings/whatsapp-notifications': {
+      id: '/settings/whatsapp-notifications'
+      path: '/whatsapp-notifications'
+      fullPath: '/settings/whatsapp-notifications'
+      preLoaderRoute: typeof SettingsWhatsappNotificationsRouteImport
+      parentRoute: typeof SettingsRoute
+    }
   }
 }
 
@@ -1538,24 +1698,43 @@ const SalesRouteChildren: SalesRouteChildren = {
 
 const SalesRouteWithChildren = SalesRoute._addFileChildren(SalesRouteChildren)
 
+interface SettingsRouteChildren {
+  SettingsEmailSmsNotificationsRoute: typeof SettingsEmailSmsNotificationsRoute
+  SettingsWhatsappNotificationsRoute: typeof SettingsWhatsappNotificationsRoute
+}
+
+const SettingsRouteChildren: SettingsRouteChildren = {
+  SettingsEmailSmsNotificationsRoute: SettingsEmailSmsNotificationsRoute,
+  SettingsWhatsappNotificationsRoute: SettingsWhatsappNotificationsRoute,
+}
+
+const SettingsRouteWithChildren = SettingsRoute._addFileChildren(
+  SettingsRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   Account_statementsRoute: Account_statementsRoute,
   Activity_logRoute: Activity_logRoute,
   AlertsRoute: AlertsRoute,
+  AssistantRoute: AssistantRoute,
   BackupRoute: BackupRoute,
   Barcode_labelsRoute: Barcode_labelsRoute,
+  BranchesRoute: BranchesRoute,
   CashRoute: CashRoute,
   CatalogRoute: CatalogRoute,
   CleanupRoute: CleanupRoute,
   CustomersRoute: CustomersRoute,
+  DashboardRoute: DashboardRoute,
   Documents_reviewRoute: Documents_reviewRoute,
   ExpensesRoute: ExpensesRoute,
   Home_shortcutsRoute: Home_shortcutsRoute,
   InventoryRoute: InventoryRoute,
   LabelsRoute: LabelsRoute,
   LoginRoute: LoginRoute,
+  LoyaltyRoute: LoyaltyRoute,
   MovementsRoute: MovementsRoute,
+  NotificationsRoute: NotificationsRoute,
   PricesRoute: PricesRoute,
   ProfileRoute: ProfileRoute,
   Purchase_ordersRoute: Purchase_ordersRoute,
@@ -1567,11 +1746,12 @@ const rootRouteChildren: RootRouteChildren = {
   Sales_repsRoute: Sales_repsRoute,
   Sales_settingsRoute: Sales_settingsRoute,
   Scanner_settingsRoute: Scanner_settingsRoute,
-  SettingsRoute: SettingsRoute,
+  SettingsRoute: SettingsRouteWithChildren,
   Settings_establishmentRoute: Settings_establishmentRoute,
   Settings_salesRoute: Settings_salesRoute,
   Share_settingsRoute: Share_settingsRoute,
   StocktakeRoute: StocktakeRoute,
+  SupplierReturnsRoute: SupplierReturnsRoute,
   SuppliersRoute: SuppliersRoute,
   System_timezoneRoute: System_timezoneRoute,
   TransfersRoute: TransfersRoute,

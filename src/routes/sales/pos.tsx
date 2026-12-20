@@ -74,6 +74,9 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
 import { getPrivateSnapshot, savePrivateSnapshot } from "@/lib/offline/inventory-cache";
+import { getWhatsAppSettings, notifySalePosted } from "@/lib/whatsapp-notifications";
+import { calculatePointsEarned, getTierMultiplier, DEFAULT_LOYALTY_SETTINGS } from "@/lib/loyalty";
+import { getEmailSMSSettings, notifySalePostedEmailSMS } from "@/lib/email-sms-notifications";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -639,6 +642,79 @@ function POSScreen() {
           toast.info("لم يتأكد ترحيل الفاتورة؛ حُفظ طلب المزامنة");
         } else {
           toast.success(`تم البيع - فاتورة #${invoiceNumber}`);
+          try {
+            const waSettings = await getWhatsAppSettings();
+            const shopName = settings?.business_name || settings?.shop_name || "متجري";
+            await notifySalePosted({
+              invoice: {
+                id: invoice.id,
+                number: invoice.number,
+                display_number: invoice.number,
+                total_yer: totals.total,
+                document_date: new Date().toISOString().slice(0, 10),
+                customer_name: draft.customerName,
+                customer_id: draft.customerId,
+              },
+              customer: selectedCustomer
+                ? {
+                    id: selectedCustomer.id,
+                    name: selectedCustomer.name,
+                    phone: selectedCustomer.phone,
+                  }
+                : null,
+              shopName,
+              settings: waSettings,
+              onOpenUrl: (url) => {
+                window.open(url, "_blank");
+              },
+            });
+          } catch {
+            // الإرسال عبر واتساب اختياري ولا يجب أن يفشل عملية البيع
+          }
+          // كسب نقاط الولاء للعميل بعد نجاح البيع
+          try {
+            if (selectedCustomer?.id && totals.total > 0) {
+              const pointsEarned = calculatePointsEarned(totals.total, DEFAULT_LOYALTY_SETTINGS, 1);
+              // في الإصدار المستقبلي، يتم حفظ النقاط في جدول customer_loyalty
+              // ويتم جلب مستوى العميل لحساب مضاعف النقاط
+            }
+          } catch {
+            // نقاط الولاء اختيارية ولا يجب أن تفشل عملية البيع
+          }
+          // إرسال إشعارات البريد الإلكتروني و SMS للعميل بعد نجاح البيع
+          try {
+            if (selectedCustomer?.id) {
+              const emailSMSSettings = await getEmailSMSSettings();
+              const shopName = settings?.business_name || settings?.shop_name || "متجري";
+              await notifySalePostedEmailSMS({
+                invoice: {
+                  id: invoice.id,
+                  number: invoice.number,
+                  display_number: invoice.number,
+                  total_yer: totals.total,
+                  document_date: new Date().toISOString().slice(0, 10),
+                  customer_name: draft.customerName,
+                  customer_id: draft.customerId,
+                },
+                customer: {
+                  id: selectedCustomer.id,
+                  name: selectedCustomer.name,
+                  email: (selectedCustomer as { email?: string | null }).email ?? null,
+                  phone: selectedCustomer.phone,
+                },
+                shopName,
+                settings: emailSMSSettings,
+                onOpenEmailUrl: (url) => {
+                  window.open(url, "_blank");
+                },
+                onOpenSmsUrl: (url) => {
+                  window.open(url, "_blank");
+                },
+              });
+            }
+          } catch {
+            // الإرسال عبر البريد الإلكتروني و SMS اختياري ولا يجب أن يفشل عملية البيع
+          }
           setLastInvoice({
             locations: cart.map((item) => ({
               full: invoiceLocation(

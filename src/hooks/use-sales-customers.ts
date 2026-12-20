@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { branchScoped } from "@/lib/branch-scope";
 import type { Tables } from "@/integrations/supabase/types";
 import { useAuth } from "@/lib/use-auth";
 import { getPrivateSnapshot, savePrivateSnapshot } from "@/lib/offline/inventory-cache";
@@ -34,12 +35,16 @@ export function useSalesCustomers() {
         if (offline) {
           customers = await getPrivateSnapshot<SalesCustomer[]>(id, CACHE_KEY);
         } else {
-          const { data, error } = await supabase
-            .from("customers")
-            .select("id,name,phone,code,balance_yer")
-            .eq("active", true)
-            .order("name")
-            .abortSignal(signal);
+          const { data, error } = await branchScoped(async (apply) =>
+            apply(
+              supabase
+                .from("customers")
+                .select("id,name,phone,code,balance_yer")
+                .eq("active", true)
+                .order("name")
+                .abortSignal(signal),
+            ),
+          );
           if (!active || signal.aborted) return;
           if (!error) {
             customers = data ?? [];
