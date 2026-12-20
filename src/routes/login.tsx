@@ -8,6 +8,7 @@ import { loginIdentifierToEmail } from "@/lib/arabic";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useTranslation } from "@/lib/i18n";
 
 export const Route = createFileRoute("/login")({
   head: () => ({
@@ -27,6 +28,7 @@ export const Route = createFileRoute("/login")({
 });
 
 function LoginPage() {
+  const { t } = useTranslation();
   const { session } = useAuth();
   const navigate = useNavigate();
   const [username, setUsername] = useState("");
@@ -45,7 +47,7 @@ function LoginPage() {
       ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identity)
       : /^[a-zA-Z0-9._-]{3,}$/.test(identity);
     if (!isValidIdentity) {
-      toast.error("أدخل اسم مستخدم صحيحًا أو بريدًا إلكترونيًا صحيحًا");
+      toast.error(t("loginInvalidIdentity"));
       return;
     }
     setBusy(true);
@@ -54,16 +56,16 @@ function LoginPage() {
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) {
         if (error.code === "invalid_credentials") {
-          toast.error("البريد الإلكتروني أو اسم المستخدم أو كلمة المرور غير صحيحة");
+          toast.error(t("loginInvalidCredentials"));
         } else {
-          toast.error(`تعذر تسجيل الدخول: ${error.message}`);
+          toast.error(t("loginFailed") + ": " + error.message);
         }
       }
     } catch (error) {
       toast.error(
         error instanceof Error
-          ? `تعذر الاتصال بخدمة تسجيل الدخول: ${error.message}`
-          : "تعذر الاتصال بخدمة تسجيل الدخول. تحقق من الإنترنت وحاول مجددًا.",
+          ? t("loginServiceError") + ": " + error.message
+          : t("loginServiceErrorGeneric"),
       );
     } finally {
       setBusy(false);
@@ -81,13 +83,11 @@ function LoginPage() {
       <div className="flex flex-1 items-center justify-center px-6 py-12">
         <form onSubmit={submit} className="w-full max-w-md space-y-6">
           <div className="space-y-3 border-b border-border pb-6">
-            <h1 className="text-3xl font-bold">تسجيل الدخول</h1>
-            <p className="text-muted-foreground mt-1">
-              أدخل اسم المستخدم وكلمة المرور. تُنشأ الحسابات من إدارة المستخدمين.
-            </p>
+            <h1 className="text-3xl font-bold">{t("login")}</h1>
+            <p className="text-muted-foreground mt-1">{t("loginDesc")}</p>
           </div>
           <div className="space-y-2">
-            <Label htmlFor="u">اسم المستخدم أو البريد الإلكتروني</Label>
+            <Label htmlFor="u">{t("usernameOrEmail")}</Label>
             <div className="relative">
               <User className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
               <Input
@@ -102,7 +102,7 @@ function LoginPage() {
             </div>
           </div>
           <div className="space-y-2">
-            <Label htmlFor="p">كلمة المرور</Label>
+            <Label htmlFor="p">{t("password")}</Label>
             <div className="relative">
               <Lock className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
               <Input
@@ -120,7 +120,7 @@ function LoginPage() {
           </div>
           <Button type="submit" className="w-full min-h-12" disabled={busy}>
             {busy ? <Loader2 className="size-4 animate-spin" /> : <LogIn className="size-4" />}
-            دخول
+            {t("loginButton")}
           </Button>
         </form>
       </div>

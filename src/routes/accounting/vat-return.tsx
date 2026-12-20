@@ -17,6 +17,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
+import { formatMoney } from "@/lib/money";
+import { useTranslation } from "@/lib/i18n";
 import {
   Select,
   SelectContent,
@@ -46,6 +48,7 @@ export const Route = createFileRoute("/accounting/vat-return")({
 });
 
 function VatReturnPage() {
+  const { t } = useTranslation();
   const [years, setYears] = useState<Tables<"fiscal_years">[]>([]);
   const [periods, setPeriods] = useState<Tables<"fiscal_periods">[]>([]);
   const [yearId, setYearId] = useState("");
@@ -128,17 +131,17 @@ function VatReturnPage() {
       ...data,
       status: "draft",
     });
-    alert("تم الحفظ كمسودة");
+    alert(t("saveDraftSuccess"));
   }
 
   return (
-    <AppShell>
+    <AppShell title={t("vatReturn")}>
       <div className="p-4 space-y-4">
-        <h1 className="text-xl font-bold">إقرار ضريبة القيمة المضافة</h1>
+        <h1 className="text-xl font-bold">{t("vatReturn")}</h1>
         <div className="flex gap-2">
           <Select value={yearId} onValueChange={setYearId}>
             <SelectTrigger className="w-48">
-              <SelectValue placeholder="السنة" />
+              <SelectValue placeholder={t("year")} />
             </SelectTrigger>
             <SelectContent>
               {years.map((y) => (
@@ -150,63 +153,63 @@ function VatReturnPage() {
           </Select>
           <Select value={periodId} onValueChange={setPeriodId}>
             <SelectTrigger className="w-48">
-              <SelectValue placeholder="الفترة" />
+              <SelectValue placeholder={t("period")} />
             </SelectTrigger>
             <SelectContent>
               {periods.map((p) => (
                 <SelectItem key={p.id} value={p.id}>
-                  فترة {p.period_number}
+                  {p.period_number}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
-          <Button onClick={calculate}>احسب</Button>
+          <Button onClick={calculate}>{t("calculate")}</Button>
           <Button onClick={save} disabled={!data}>
-            حفظ مسودة
+            {t("saveDraft")}
           </Button>
         </div>
         {data && (
           <div className="grid md:grid-cols-2 gap-4">
             <div className="border p-4">
-              <h3 className="font-bold mb-2">المبيعات</h3>
+              <h3 className="font-bold mb-2">{t("sales")}</h3>
               <div className="flex justify-between">
-                <span>خاضعة للضريبة</span>
-                <span>{data.sales_vatable}</span>
+                <span>{t("vatVatable")}</span>
+                <span>{formatMoney(data.sales_vatable)}</span>
               </div>
               <div className="flex justify-between">
-                <span>معفاة</span>
-                <span>{data.sales_exempt}</span>
+                <span>{t("vatExempt")}</span>
+                <span>{formatMoney(data.sales_exempt)}</span>
               </div>
               <div className="flex justify-between font-bold">
-                <span>ضريبة المخرجات (15%)</span>
-                <span>{data.output_tax}</span>
+                <span>{t("outputTax")}</span>
+                <span>{formatMoney(data.output_tax)}</span>
               </div>
             </div>
             <div className="border p-4">
-              <h3 className="font-bold mb-2">المشتريات</h3>
+              <h3 className="font-bold mb-2">{t("purchases")}</h3>
               <div className="flex justify-between">
-                <span>خاضعة للضريبة</span>
-                <span>{data.purchases_vatable}</span>
+                <span>{t("vatVatable")}</span>
+                <span>{formatMoney(data.purchases_vatable)}</span>
               </div>
               <div className="flex justify-between font-bold">
-                <span>ضريبة المدخلات (15%)</span>
-                <span>{data.input_tax}</span>
+                <span>{t("inputTax")}</span>
+                <span>{formatMoney(data.input_tax)}</span>
               </div>
             </div>
             <div className="border p-4 md:col-span-2 bg-yellow-50">
-              <h3 className="font-bold mb-2">الملخص</h3>
+              <h3 className="font-bold mb-2">{t("summary")}</h3>
               <div className="flex justify-between">
-                <span>إجمالي ضريبة المخرجات</span>
-                <span>{data.output_tax}</span>
+                <span>{t("totalOutputTax")}</span>
+                <span>{formatMoney(data.output_tax)}</span>
               </div>
               <div className="flex justify-between">
-                <span>إجمالي ضريبة المدخلات</span>
-                <span>{data.input_tax}</span>
+                <span>{t("totalInputTax")}</span>
+                <span>{formatMoney(data.input_tax)}</span>
               </div>
               <div className="flex justify-between font-bold text-lg">
-                <span>الصافي المستحق</span>
+                <span>{t("netTaxDue")}</span>
                 <span className={data.net_tax_due >= 0 ? "text-red-600" : "text-green-600"}>
-                  {data.net_tax_due}
+                  {formatMoney(data.net_tax_due)}
                 </span>
               </div>
             </div>

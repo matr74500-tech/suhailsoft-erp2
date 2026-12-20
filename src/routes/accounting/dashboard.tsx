@@ -3,6 +3,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatMoney } from "@/lib/money";
+import { useTranslation } from "@/lib/i18n";
 
 export const Route = createFileRoute("/accounting/dashboard")({
   head: () => ({
@@ -22,6 +24,7 @@ export const Route = createFileRoute("/accounting/dashboard")({
 });
 
 function AccountingDashboardPage() {
+  const { t } = useTranslation();
   const [kpis, setKpis] = useState({
     cash: 0,
     bank: 0,
@@ -87,102 +90,106 @@ function AccountingDashboardPage() {
   }, []);
 
   return (
-    <AppShell>
+    <AppShell title={t("accountingDashboard")}>
       <div className="p-4 space-y-4">
-        <h1 className="text-xl font-bold">لوحة تحكم المحاسبة</h1>
+        <h1 className="text-xl font-bold">{t("accountingDashboard")}</h1>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           <Card>
             <CardHeader className="text-muted-foreground">
-              <CardTitle>النقدية</CardTitle>
+              <CardTitle>{t("cashAccount")}</CardTitle>
             </CardHeader>
-            <CardContent className="text-2xl font-bold">{kpis.cash}</CardContent>
+            <CardContent className="text-2xl font-bold">{formatMoney(kpis.cash)}</CardContent>
           </Card>
           <Card>
             <CardHeader className="text-muted-foreground">
-              <CardTitle>البنك</CardTitle>
+              <CardTitle>{t("bankAccount")}</CardTitle>
             </CardHeader>
-            <CardContent className="text-2xl font-bold">{kpis.bank}</CardContent>
+            <CardContent className="text-2xl font-bold">{formatMoney(kpis.bank)}</CardContent>
           </Card>
           <Card>
             <CardHeader className="text-muted-foreground">
-              <CardTitle>ذمم مدينة</CardTitle>
+              <CardTitle>{t("accountsReceivable")}</CardTitle>
             </CardHeader>
-            <CardContent className="text-2xl font-bold text-blue-600">{kpis.ar}</CardContent>
+            <CardContent className="text-2xl font-bold text-blue-600">
+              {formatMoney(kpis.ar)}
+            </CardContent>
           </Card>
           <Card>
             <CardHeader className="text-muted-foreground">
-              <CardTitle>ذمم دائنة</CardTitle>
+              <CardTitle>{t("accountsPayable")}</CardTitle>
             </CardHeader>
-            <CardContent className="text-2xl font-bold text-red-600">{kpis.ap}</CardContent>
+            <CardContent className="text-2xl font-bold text-red-600">
+              {formatMoney(kpis.ap)}
+            </CardContent>
           </Card>
         </div>
         <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
           <Card className="border-green-500">
             <CardHeader className="text-green-600">
-              <CardTitle>الإيرادات</CardTitle>
+              <CardTitle>{t("revenue")}</CardTitle>
             </CardHeader>
-            <CardContent className="text-2xl font-bold">{kpis.revenue}</CardContent>
+            <CardContent className="text-2xl font-bold">{formatMoney(kpis.revenue)}</CardContent>
           </Card>
           <Card className="border-red-500">
             <CardHeader className="text-red-600">
-              <CardTitle>المصروفات</CardTitle>
+              <CardTitle>{t("expenses")}</CardTitle>
             </CardHeader>
-            <CardContent className="text-2xl font-bold">{kpis.expenses}</CardContent>
+            <CardContent className="text-2xl font-bold">{formatMoney(kpis.expenses)}</CardContent>
           </Card>
           <Card className="border-blue-500">
             <CardHeader className="text-blue-600">
-              <CardTitle>صافي الربح</CardTitle>
+              <CardTitle>{t("netProfit")}</CardTitle>
             </CardHeader>
-            <CardContent className="text-2xl font-bold">{kpis.net}</CardContent>
+            <CardContent className="text-2xl font-bold">{formatMoney(kpis.net)}</CardContent>
           </Card>
         </div>
         <div className="grid md:grid-cols-2 gap-4">
           <Card>
             <CardHeader>
-              <CardTitle>أعمار ذمم المدينة</CardTitle>
+              <CardTitle>{t("agingReceivable")}</CardTitle>
             </CardHeader>
             <CardContent>
               <div className="space-y-1 text-sm">
                 <div className="flex justify-between">
-                  <span>غير مستحق</span>
-                  <span>{kpis.arAging.b0}</span>
+                  <span>{t("notDue")}</span>
+                  <span>{formatMoney(kpis.arAging.b0)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>1-30 يوم</span>
-                  <span>{kpis.arAging.b1}</span>
+                  <span>{t("days1To30")}</span>
+                  <span>{formatMoney(kpis.arAging.b1)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>31-60 يوم</span>
-                  <span>{kpis.arAging.b2}</span>
+                  <span>{t("days31To60")}</span>
+                  <span>{formatMoney(kpis.arAging.b2)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>90+ يوم</span>
-                  <span>{kpis.arAging.b3}</span>
+                  <span>{t("days90Plus")}</span>
+                  <span>{formatMoney(kpis.arAging.b3)}</span>
                 </div>
               </div>
             </CardContent>
           </Card>
           <Card>
             <CardHeader>
-              <CardTitle>أعمار ذمم الدائنة</CardTitle>
+              <CardTitle>{t("agingPayable")}</CardTitle>
             </CardHeader>
             <CardContent>
               <div className="space-y-1 text-sm">
                 <div className="flex justify-between">
-                  <span>غير مستحق</span>
-                  <span>{kpis.apAging.b0}</span>
+                  <span>{t("notDue")}</span>
+                  <span>{formatMoney(kpis.apAging.b0)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>1-30 يوم</span>
-                  <span>{kpis.apAging.b1}</span>
+                  <span>{t("days1To30")}</span>
+                  <span>{formatMoney(kpis.apAging.b1)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>31-60 يوم</span>
-                  <span>{kpis.apAging.b2}</span>
+                  <span>{t("days31To60")}</span>
+                  <span>{formatMoney(kpis.apAging.b2)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>90+ يوم</span>
-                  <span>{kpis.apAging.b3}</span>
+                  <span>{t("days90Plus")}</span>
+                  <span>{formatMoney(kpis.apAging.b3)}</span>
                 </div>
               </div>
             </CardContent>

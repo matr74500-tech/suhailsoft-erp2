@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
+import { formatMoney } from "@/lib/money";
+import { useTranslation } from "@/lib/i18n";
 
 export const Route = createFileRoute("/accounting/vat-report")({
   head: () => ({
@@ -27,6 +29,7 @@ export const Route = createFileRoute("/accounting/vat-report")({
 });
 
 function VatReportPage() {
+  const { t } = useTranslation();
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [out, setOut] = useState(0);
@@ -37,23 +40,32 @@ function VatReportPage() {
     setInp((data ?? []).find((r) => r.code === "1400")?.total_debit ?? 0);
   }
   return (
-    <AppShell>
+    <AppShell title={t("vatReport")}>
       <div className="p-4 space-y-4">
-        <h1 className="text-xl font-bold">تقرير الإقرار الضريبي</h1>
+        <h1 className="text-xl font-bold">{t("vatReport")}</h1>
         <div className="flex gap-2">
           <div>
-            <Label>من</Label>
+            <Label>{t("fromDate")}</Label>
             <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
           </div>
           <div>
-            <Label>إلى</Label>
+            <Label>{t("toDate")}</Label>
             <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
           </div>
-          <Button onClick={load}>عرض</Button>
+          <Button onClick={load}>{t("view")}</Button>
         </div>
-        <div>ضريبة المخرجات: {out}</div>
-        <div>ضريبة المدخلات: {inp}</div>
-        <div>الصافي المستحق: {out - inp}</div>
+        <div className="flex justify-between">
+          <span>{t("outputTax")}</span>
+          <span>{formatMoney(out)}</span>
+        </div>
+        <div className="flex justify-between">
+          <span>{t("inputTax")}</span>
+          <span>{formatMoney(inp)}</span>
+        </div>
+        <div className="flex justify-between font-bold">
+          <span>{t("netTaxDue")}</span>
+          <span>{formatMoney(out - inp)}</span>
+        </div>
       </div>
     </AppShell>
   );

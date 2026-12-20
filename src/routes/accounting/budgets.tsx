@@ -9,6 +9,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
+import { formatMoney } from "@/lib/money";
+import { useTranslation } from "@/lib/i18n";
 import {
   Dialog,
   DialogContent,
@@ -39,6 +41,7 @@ export const Route = createFileRoute("/accounting/budgets")({
 });
 
 function BudgetsPage() {
+  const { t } = useTranslation();
   const [budgets, setBudgets] = useState<BudgetRow[]>([]);
   const [years, setYears] = useState<Tables<"fiscal_years">[]>([]);
   const [accounts, setAccounts] = useState<AccountOption[]>([]);
@@ -81,33 +84,33 @@ function BudgetsPage() {
   }
 
   return (
-    <AppShell>
+    <AppShell title={t("budgets")}>
       <div className="p-4 space-y-4">
         <div className="flex justify-between items-center">
-          <h1 className="text-xl font-bold">الموازنات</h1>
+          <h1 className="text-xl font-bold">{t("budgets")}</h1>
           <div className="flex gap-2 items-center">
             <select
               value={selectedYear}
               onChange={(e) => setSelectedYear(e.target.value)}
               className="border rounded p-2"
             >
-              <option value="">اختر سنة</option>
+              <option value="">{t("selectYear")}</option>
               {years.map((y) => (
                 <option key={y.id} value={y.id}>
                   {y.code} - {y.name}
                 </option>
               ))}
             </select>
-            <Button onClick={() => setOpen(true)}>إضافة موازنة</Button>
+            <Button onClick={() => setOpen(true)}>{t("addBudget")}</Button>
           </div>
         </div>
         <div className="max-w-full overflow-x-auto rounded-lg border border-border">
           <table className="w-full border">
             <thead>
               <tr>
-                <th>الحساب</th>
-                <th>الفترة</th>
-                <th>المبلغ</th>
+                <th>{t("account")}</th>
+                <th>{t("period")}</th>
+                <th>{t("amount")}</th>
               </tr>
             </thead>
             <tbody>
@@ -116,8 +119,8 @@ function BudgetsPage() {
                   <td>
                     {b.accounts?.code} {b.accounts?.name_ar}
                   </td>
-                  <td>{b.period_number ?? "سنوي"}</td>
-                  <td>{b.amount}</td>
+                  <td>{b.period_number ?? t("annually")}</td>
+                  <td>{formatMoney(b.amount)}</td>
                 </tr>
               ))}
             </tbody>
@@ -127,10 +130,10 @@ function BudgetsPage() {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>موازنة جديدة</DialogTitle>
+            <DialogTitle>{t("newBudget")}</DialogTitle>
           </DialogHeader>
           <div className="space-y-2">
-            <Label>الحساب</Label>
+            <Label>{t("account")}</Label>
             <Select
               value={form.account_id}
               onValueChange={(v) => setForm({ ...form, account_id: v })}
@@ -146,14 +149,14 @@ function BudgetsPage() {
                 ))}
               </SelectContent>
             </Select>
-            <Label>المبلغ</Label>
+            <Label>{t("amount")}</Label>
             <Input
               type="number"
               step="0.01"
               value={form.amount}
               onChange={(e) => setForm({ ...form, amount: +e.target.value })}
             />
-            <Label>الفترة (اختياري)</Label>
+            <Label>{t("periodNumber")}</Label>
             <Input
               type="number"
               min="1"
@@ -163,7 +166,7 @@ function BudgetsPage() {
             />
           </div>
           <DialogFooter>
-            <Button onClick={save}>حفظ</Button>
+            <Button onClick={save}>{t("save")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

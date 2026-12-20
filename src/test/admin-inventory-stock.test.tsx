@@ -1,6 +1,7 @@
 import { render, screen, within, cleanup, act } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { LanguageContext } from "@/lib/i18n";
 import { Route } from "@/routes/admin/inventory";
 
 const fixture = vi.hoisted(() => ({
@@ -48,6 +49,39 @@ vi.mock("@/integrations/supabase/client", () => ({
 }));
 
 const Page = Route.options.component!;
+
+const ar: Record<string, string> = {
+  inventoryManagement: "إدارة بيانات المخزون",
+  allLabel: "الكل",
+  missingLabel: "ناقصة",
+  zeroStockLabel: "صفر مخزون",
+  lowStockLabel: "مخزون منخفض",
+  exportCSV: "تصدير CSV",
+  searchPlaceholder: "بحث بالاسم، الكود، الباركود...",
+  category: "الفئة",
+  warehouse: "المستودع",
+  missingOnly: "ناقصة فقط",
+  product: "الصنف",
+  code: "الكود",
+  barcode: "الباركود",
+  price: "السعر",
+  cost: "التكلفة",
+  stock: "المخزون",
+  missing: "ناقصة",
+  actions: "إجراءات",
+  cancel: "إلغاء",
+  choose: "اختر",
+  save: "حفظ",
+  edit: "تعديل",
+  delete: "حذف",
+};
+const ctxValue = {
+  language: "ar" as const,
+  setLanguage: () => {},
+  dir: "rtl" as const,
+  toggleLanguage: () => {},
+  t: (k: string) => ar[k] ?? k,
+};
 beforeEach(() => {
   fixture.canSeeQuantity = true;
   fixture.canExport = true;
@@ -61,7 +95,11 @@ afterEach(() => {
 });
 
 it("shows real stock quantities and totals instead of product attributes", async () => {
-  render(<Page />);
+  render(
+    <LanguageContext.Provider value={ctxValue}>
+      <Page />
+    </LanguageContext.Provider>,
+  );
   const rice = await screen.findByRole("row", { name: /أرز/ }, { timeout: 5000 });
   expect(within(rice).getByText("3")).toBeInTheDocument();
   const sugar = screen.getByRole("row", { name: /سكر/ });
@@ -72,7 +110,11 @@ it("shows real stock quantities and totals instead of product attributes", async
 
 it("hides quantities and stock indicators without field permission", async () => {
   fixture.canSeeQuantity = false;
-  render(<Page />);
+  render(
+    <LanguageContext.Provider value={ctxValue}>
+      <Page />
+    </LanguageContext.Provider>,
+  );
   const rice = await screen.findByRole("row", { name: /أرز/ }, { timeout: 5000 });
   expect(within(rice).queryByText("3")).not.toBeInTheDocument();
   expect(screen.queryByText(/صفر مخزون:/)).not.toBeInTheDocument();
@@ -81,7 +123,11 @@ it("hides quantities and stock indicators without field permission", async () =>
 
 it("waits for stock data before showing quantities or allowing export", async () => {
   fixture.inventoryLoading = true;
-  render(<Page />);
+  render(
+    <LanguageContext.Provider value={ctxValue}>
+      <Page />
+    </LanguageContext.Provider>,
+  );
   expect(screen.getByRole("button", { name: /تصدير CSV/ })).toBeDisabled();
   expect(screen.queryByText("أرز")).not.toBeInTheDocument();
   expect(screen.queryByText(/صفر مخزون:/)).not.toBeInTheDocument();
@@ -93,7 +139,11 @@ it("waits for stock data before showing quantities or allowing export", async ()
 
 it("does not offer CSV export without export permission", async () => {
   fixture.canExport = false;
-  render(<Page />);
+  render(
+    <LanguageContext.Provider value={ctxValue}>
+      <Page />
+    </LanguageContext.Provider>,
+  );
   await screen.findByText("أرز");
   expect(screen.queryByRole("button", { name: /تصدير/ })).not.toBeInTheDocument();
 });

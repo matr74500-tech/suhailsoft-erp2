@@ -15,6 +15,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useTranslation } from "@/lib/i18n";
 
 export const Route = createFileRoute("/backup")({
   head: () => ({
@@ -50,6 +51,7 @@ function download(obj: unknown, name: string) {
 const fname = (d: string) => `suhailsoft-backup-${d.slice(0, 16).replace(/[:T]/g, "-")}.json`;
 
 function BackupPage() {
+  const { t } = useTranslation();
   const [rows, setRows] = useState<Row[]>([]);
   const [busy, setBusy] = useState("");
   const [file, setFile] = useState<BackupData | null>(null);
@@ -150,18 +152,16 @@ function BackupPage() {
   }
 
   return (
-    <AppShell title="النسخ الاحتياطي" roles={["admin"]}>
+    <AppShell title={t("backup")} roles={["admin"]}>
       <SettingsNav current="/backup" />
       <div className="mb-6 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-        النسخة تشمل جداول محددة فقط؛ لا تشمل القيود والحسابات المحاسبية أو مرتجعات البيع أو حسابات
-        الدخول أو ملفات الصور. لا تعتمد عليها وحدها لاستعادة النظام بالكامل.
+        {t("backupWarning")}
       </div>
       <div className="grid sm:grid-cols-2 gap-4 mb-6">
         <div className="rounded-xl bg-card shadow-card p-5 space-y-3">
-          <div className="font-bold">حفظ في السحابة (المنصة)</div>
+          <div className="font-bold">{t("cloudBackup")}</div>
           <p className="text-sm text-muted-foreground">
-            نسخة محفوظة على الخادم يمكن تنزيلها من أي جهاز. عدد الجداول المسموحة:{" "}
-            {allowedTables.size}.
+            {t("cloudBackupDesc")} {allowedTables.size}.
           </p>
           <Button onClick={() => run("cloud")} disabled={!!busy || !allowedTables.size}>
             {busy === "cloud" ? (
@@ -169,32 +169,28 @@ function BackupPage() {
             ) : (
               <CloudUpload className="size-4" />
             )}{" "}
-            نسخ إلى السحابة
+            {t("backupToCloud")}
           </Button>
         </div>
         <div className="rounded-xl bg-card shadow-card p-5 space-y-3">
-          <div className="font-bold">تنزيل إلى الجهاز</div>
-          <p className="text-sm text-muted-foreground">
-            ملف يُحفظ على جوالك أو حاسوبك، ويمكنك رفعه إلى Google Drive أو أي موقع.
-          </p>
+          <div className="font-bold">{t("downloadToDevice")}</div>
+          <p className="text-sm text-muted-foreground">{t("downloadToDeviceDesc")}</p>
           <Button variant="outline" onClick={() => run("device")} disabled={!!busy}>
             {busy === "device" ? (
               <Loader2 className="size-4 animate-spin" />
             ) : (
               <Download className="size-4" />
             )}{" "}
-            تنزيل نسخة
+            {t("downloadBackup")}
           </Button>
         </div>
       </div>
       <div className="rounded-xl bg-card shadow-card p-5 space-y-4 mb-6">
-        <div className="font-bold">استعادة من ملف (استيراد)</div>
+        <div className="font-bold">{t("restoreFromFile")}</div>
         <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm font-semibold text-destructive">
-          الاستعادة تضيف السجلات غير الموجودة فقط وقد تتوقف بعد استعادة جزء من البيانات.
+          {t("restoreWarning")}
         </div>
-        <p className="text-sm text-muted-foreground">
-          رفع ملف نسخ احتياطي (JSON) لاستعادة بيانات الجداول من هذا الجهاز.
-        </p>
+        <p className="text-sm text-muted-foreground">{t("restoreDesc")}</p>
         <div className="flex flex-wrap items-center gap-2">
           <input
             ref={fileInputRef}
@@ -204,44 +200,45 @@ function BackupPage() {
             onChange={handleFile}
           />
           <Button onClick={() => fileInputRef.current?.click()} disabled={!!restoring}>
-            اختيار ملف النسخ الاحتياطي
+            {t("selectBackupFile")}
           </Button>
           <span className="text-sm text-muted-foreground">
             {file
               ? file.created_at
                 ? `الملف: ${new Date(file.created_at).toLocaleString("ar")}`
-                : "لم يتم اختيار ملف"
-              : "لم يتم اختيار ملف"}
+                : t("noFileSelected")
+              : t("noFileSelected")}
           </span>
         </div>
         {file && preview && (
           <div className="space-y-2">
-            <div className="text-sm font-semibold">معاينة الاستعادة (عدد السجلات لكل جدول):</div>
+            <div className="text-sm font-semibold">{t("restorePreviewTitle")}</div>
             <div className="max-h-56 overflow-y-auto text-sm space-y-1">
               {preview.map((p) => (
                 <div key={p.name} className="flex justify-between">
                   <span dir="ltr">{p.name}</span>
                   <span>
-                    {p.count} سجل{p.count === 1 ? "" : "ات"}
+                    {p.count} {t("recordLabel")}
+                    {p.count === 1 ? "" : t("recordsLabel")}
                   </span>
                 </div>
               ))}
             </div>
             <div className="text-sm text-muted-foreground">
-              المجموع: {preview.reduce((a, p) => a + p.count, 0)} سجل
+              {t("totalLabel")} {preview.reduce((a, p) => a + p.count, 0)} {t("recordLabel")}
             </div>
           </div>
         )}
         {file && (
           <div className="space-y-2">
             <Label htmlFor="restore-confirm" className="text-sm font-medium text-destructive">
-              اكتب «استعادة» لتأكيد استعادة البيانات
+              {t("writeRestoreToConfirm")}
             </Label>
             <Input
               id="restore-confirm"
               value={restoreConfirm}
               onChange={(e) => setRestoreConfirm(e.target.value)}
-              placeholder="استعادة"
+              placeholder={t("restoreConfirmPlaceholder")}
               autoComplete="off"
             />
           </div>
@@ -251,11 +248,11 @@ function BackupPage() {
           disabled={!file || !!restoring || restoreConfirm !== "استعادة"}
         >
           {restoring ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}{" "}
-          ابدأ الاستعادة
+          {t("startRestore")}
         </Button>
       </div>
       <div className="rounded-xl bg-card shadow-card divide-y">
-        <div className="p-4 font-bold">النسخ المحفوظة في السحابة</div>
+        <div className="p-4 font-bold">{t("cloudBackups")}</div>
         {rows.map((r) => (
           <div key={r.id} className="flex items-center gap-3 p-3 text-sm">
             <span className="flex-1" dir="ltr">
@@ -271,7 +268,7 @@ function BackupPage() {
           </div>
         ))}
         {!rows.length && (
-          <div className="p-6 text-center text-muted-foreground">لا توجد نسخ بعد</div>
+          <div className="p-6 text-center text-muted-foreground">{t("noBackups")}</div>
         )}
       </div>
     </AppShell>

@@ -78,6 +78,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn, errorMessage } from "@/lib/utils";
 import { withImportTimeout } from "@/lib/inventory-import";
 import { formatNumber } from "@/lib/arabic";
+import { formatMoney } from "@/lib/money";
+import { useTranslation } from "@/lib/i18n";
 import { FIELDS } from "@/lib/permissions";
 import { catalogMatcher } from "@/lib/catalog-search";
 import {
@@ -131,6 +133,7 @@ const REQUIRED_FIELDS = [
 ] as const;
 
 function AdminInventoryPage() {
+  const { t } = useTranslation();
   const csvInput = useRef<HTMLInputElement>(null);
   const csvBusy = useRef(false);
   const [csvStatus, setCsvStatus] = useState("");
@@ -180,11 +183,11 @@ function AdminInventoryPage() {
       setWarehouses(whs.data ?? []);
       setProducts(catalog.data);
     } catch (error) {
-      toast.error("تعذّر تحميل المخزون: " + errorMessage(error));
+      toast.error(t("toastLoadError") + ": " + errorMessage(error));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void loadData();
@@ -241,14 +244,13 @@ function AdminInventoryPage() {
 
   function checkMissing(product: Product) {
     const missing: string[] = [];
-    // إظهار الحقول الناقصة كإشارة بصرية، لكن لا تحول دون الحفظ أو العرض
-    if (!product.code) missing.push("كود");
-    if (!product.barcode && !product.custom_barcode) missing.push("باركود");
-    if (!product.category_id) missing.push("فئة");
-    if (!product.warehouse_id) missing.push("مستودع");
-    if (!product.price || product.price <= 0) missing.push("سعر");
-    if (!product.cost || product.cost <= 0) missing.push("تكلفة");
-    if (!product.reorder_level) missing.push("حد طلب");
+    if (!product.code) missing.push(t("missingCode"));
+    if (!product.barcode && !product.custom_barcode) missing.push(t("missingBarcode"));
+    if (!product.category_id) missing.push(t("missingCategory"));
+    if (!product.warehouse_id) missing.push(t("missingWarehouse"));
+    if (!product.price || product.price <= 0) missing.push(t("missingPrice"));
+    if (!product.cost || product.cost <= 0) missing.push(t("missingCost"));
+    if (!product.reorder_level) missing.push(t("missingReorderLevel"));
     return missing;
   }
 
@@ -262,27 +264,27 @@ function AdminInventoryPage() {
   async function saveProduct() {
     if (!editingProduct) return;
     if (!editingProduct.name?.trim()) {
-      toast.error("الاسم مطلوب");
+      toast.error(t("toastNameRequired"));
       return;
     }
     if (!editingProduct.code?.trim()) {
-      toast.error("الكود مطلوب");
+      toast.error(t("toastCodeRequired"));
       return;
     }
     if (!editingProduct.unit?.trim()) {
-      toast.error("الوحدة مطلوبة");
+      toast.error(t("toastUnitRequired"));
       return;
     }
     if (!editingProduct.price || editingProduct.price <= 0) {
-      toast.error("سعر التجزئة مطلوب");
+      toast.error(t("toastPriceRequired"));
       return;
     }
     if (!editingProduct.category_id) {
-      toast.error("الفئة مطلوبة");
+      toast.error(t("toastCategoryRequired"));
       return;
     }
     if (!editingProduct.warehouse_id) {
-      toast.error("المستودع مطلوب");
+      toast.error(t("toastWarehouseRequired"));
       return;
     }
 
@@ -321,8 +323,8 @@ function AdminInventoryPage() {
         .update(payload, { count: "exact" })
         .eq("id", editingProduct.id);
       if (error) throw new Error(error.message);
-      if (count !== 1) throw new Error("لم يُحدّث الصنف؛ تحقق من الصلاحيات وحدّث القائمة.");
-      toast.success("تم تحديث الصنف");
+      if (count !== 1) throw new Error(t("toastProductNotUpdated"));
+      toast.success(t("toastProductUpdated"));
       closeEdit();
       loadData();
     } catch (e: unknown) {
@@ -333,15 +335,15 @@ function AdminInventoryPage() {
   }
 
   async function deleteProduct(id: string) {
-    if (!confirm("حذف الصنف؟ لا يمكن التراجع.")) return;
+    if (!confirm(t("toastDeleteConfirm"))) return;
     try {
       const { count, error } = await supabase
         .from("products")
         .delete({ count: "exact" })
         .eq("id", id);
       if (error) throw new Error(error.message);
-      if (count !== 1) throw new Error("لم يُحذف الصنف؛ تحقق من الصلاحيات وحدّث القائمة.");
-      toast.success("تم الحذف");
+      if (count !== 1) throw new Error(t("toastDeleteFailed"));
+      toast.success(t("toastDeleted"));
       loadData();
     } catch (e: unknown) {
       toast.error(errorMessage(e));
@@ -350,7 +352,7 @@ function AdminInventoryPage() {
 
   async function bulkUpdate() {
     if (selectedIds.size === 0) {
-      toast.error("اختر أصنافاً أولاً");
+      toast.error(t("toastSelectProductsFirst"));
       return;
     }
     try {
@@ -366,8 +368,8 @@ function AdminInventoryPage() {
         .update(changes, { count: "exact" })
         .in("id", Array.from(selectedIds));
       if (error) throw new Error(error.message);
-      if (count === selectedIds.size) toast.success(`تم تحديث ${count} صنف`);
-      else toast.error(`تم تحديث ${count ?? 0} من أصل ${selectedIds.size} صنف`);
+      if (count === selectedIds.size) toast.success(t("toastBulkUpdated"));
+      else toast.error(t("toastBulkPartial"));
       setSelectedIds(new Set());
       setBulkAction("none");
       loadData();
@@ -379,7 +381,7 @@ function AdminInventoryPage() {
   async function exportCSV() {
     if (!canAction("inventory.export") || (canSeeQuantity && inventoryLoading)) return;
     const { data } = await loadVisibleProducts().catch(() => {
-      toast.error("تعذّر تحميل جميع الأصناف للتصدير");
+      toast.error(t("toastExportFailed"));
       return { data: null };
     });
     if (!data) return;
@@ -428,7 +430,7 @@ function AdminInventoryPage() {
     link.download = `products_${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 0);
-    toast.success("تم تصدير CSV");
+    toast.success(t("toastExported"));
   }
 
   async function importCSV(file: File) {
@@ -439,14 +441,11 @@ function AdminInventoryPage() {
     setCsvError("");
     setCsvPreview(null);
     try {
-      if (file.size > 5 * 1024 * 1024) throw new Error("حجم الملف يتجاوز ٥ ميغابايت.");
-      const text = await withImportTimeout(
-        () => file.text(),
-        "تعذّرت قراءة ملف CSV في الوقت المحدد.",
-      );
+      if (file.size > 5 * 1024 * 1024) throw new Error(t("importFileTooLarge"));
+      const text = await withImportTimeout(() => file.text(), t("importReadTimeout"));
       const { data: visible } = await withImportTimeout(
         (signal) => loadVisibleProducts(supabase, signal),
-        "تعذّر تحميل قائمة الأصناف للمطابقة في الوقت المحدد.",
+        t("importLoadTimeout"),
       );
       const plan = prepareInventoryCsv(
         text,
@@ -457,10 +456,10 @@ function AdminInventoryPage() {
         canAction,
       );
       if (csvAuth.current.userId !== user.id || !csvAuth.current.canAction("inventory.import"))
-        throw new Error("تغير الحساب أو الصلاحيات. اختر الملف مجددًا.");
+        throw new Error(t("importAccountChanged"));
       setCsvPreview({ ...plan, text, ownerId: user.id });
     } catch (error) {
-      setCsvError(error instanceof Error ? error.message : "تعذّر قراءة ملف CSV.");
+      setCsvError(error instanceof Error ? error.message : t("importReadFailed"));
     } finally {
       csvBusy.current = false;
       setCsvImporting(false);
@@ -483,12 +482,12 @@ function AdminInventoryPage() {
           csvAuth.current.userId !== preview.ownerId ||
           !csvAuth.current.canAction("inventory.import")
         )
-          throw new Error("تغير الحساب أو الصلاحيات. اختر الملف مجددًا.");
+          throw new Error(t("importAccountChanged"));
       };
       checkAccount();
       const { data: current } = await withImportTimeout(
         (signal) => loadVisibleProducts(supabase, signal),
-        "تعذّر التحقق من الأصناف قبل الحفظ.",
+        t("importVerifyTimeout"),
       );
       checkAccount();
       assertCsvPreviewCurrent(preview.entries, current);
@@ -558,7 +557,7 @@ function AdminInventoryPage() {
   }
 
   return (
-    <AppShell title="إدارة بيانات المخزون">
+    <AppShell title={t("inventoryManagement")}>
       <div className="h-full flex flex-col">
         {csvPreview && (
           <Dialog
@@ -569,34 +568,38 @@ function AdminInventoryPage() {
           >
             <DialogContent className="sm:max-w-4xl" dir="rtl">
               <DialogHeader>
-                <DialogTitle>مراجعة استيراد CSV</DialogTitle>
+                <DialogTitle>{t("csvImportReview")}</DialogTitle>
                 <DialogDescription>
-                  جديد: {csvPreview.entries.filter((entry) => !entry.productId).length}
-                  {" · "}تحديث:{" "}
+                  {t("csvNew")}: {csvPreview.entries.filter((entry) => !entry.productId).length}
+                  {" · "}
+                  {t("csvUpdate")}:{" "}
                   {
                     csvPreview.entries.filter(
                       (entry) => entry.productId && entry.changedFields.length,
                     ).length
                   }
-                  {" · "}دون تغيير:{" "}
+                  {" · "}
+                  {t("csvUnchanged")}:{" "}
                   {
                     csvPreview.entries.filter(
                       (entry) => entry.productId && !entry.changedFields.length,
                     ).length
                   }
-                  . الخلايا الاختيارية الفارغة لا تمسح البيانات الحالية.
-                  {csvPreview.quantitiesIgnored && " الكميات في الملف لا تغيّر أرصدة المستودعات."}
+                  {". "}
+                  {t("csvEmptyNote")}
+                  {csvPreview.quantitiesIgnored && " "}
+                  {t("csvQuantitiesNote")}
                 </DialogDescription>
               </DialogHeader>
               <div className="max-h-[45vh] overflow-auto">
                 <table className="w-full text-start text-sm">
                   <thead>
                     <tr>
-                      <th>الصف</th>
-                      <th>الكود</th>
-                      <th>الصنف</th>
-                      <th>الإجراء</th>
-                      <th>الحقول المحفوظة</th>
+                      <th>{t("csvRow")}</th>
+                      <th>{t("csvCode")}</th>
+                      <th>{t("csvProduct")}</th>
+                      <th>{t("csvAction")}</th>
+                      <th>{t("csvFields")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -609,10 +612,10 @@ function AdminInventoryPage() {
                         <td>{entry.values.name}</td>
                         <td>
                           {!entry.productId
-                            ? "إضافة"
+                            ? t("csvAdd")
                             : entry.changedFields.length
-                              ? "تحديث"
-                              : "دون تغيير"}
+                              ? t("csvUpdate")
+                              : t("csvNoChange")}
                         </td>
                         <td>
                           {entry.changedFields
@@ -629,13 +632,13 @@ function AdminInventoryPage() {
               </div>
               <DialogFooter>
                 <Button variant="outline" onClick={() => setCsvPreview(null)}>
-                  إلغاء
+                  {t("cancel")}
                 </Button>
                 <Button
                   onClick={confirmCsvImport}
                   disabled={csvImporting || !canAction("inventory.import")}
                 >
-                  تأكيد الاستيراد
+                  {t("confirmImport")}
                 </Button>
               </DialogFooter>
             </DialogContent>
@@ -643,14 +646,16 @@ function AdminInventoryPage() {
         )}
         <header className="sticky top-0 z-10 bg-card border-b p-4 flex flex-wrap items-center gap-4">
           <div className="flex items-center gap-4">
-            <h1 className="font-bold text-2xl">إدارة بيانات المخزون</h1>
-            <Badge variant="secondary">الكل: {stats.total}</Badge>
+            <h1 className="font-bold text-2xl">{t("inventoryManagement")}</h1>
+            <Badge variant="secondary">
+              {t("allLabel")}: {stats.total}
+            </Badge>
             <Badge
               className={
                 stats.missing > 0 ? "bg-red-100 text-red-700" : "bg-green-100 text-green-700"
               }
             >
-              ناقصة: {stats.missing}
+              {t("missingLabel")}: {stats.missing}
             </Badge>
             {canSeeQuantity && !inventoryLoading && (
               <>
@@ -661,7 +666,7 @@ function AdminInventoryPage() {
                       : "bg-green-100 text-green-700"
                   }
                 >
-                  صفر مخزون: {stats.zeroStock}
+                  {t("zeroStockLabel")}: {stats.zeroStock}
                 </Badge>
                 <Badge
                   className={
@@ -670,7 +675,7 @@ function AdminInventoryPage() {
                       : "bg-green-100 text-green-700"
                   }
                 >
-                  مخزون منخفض: {stats.lowStock}
+                  {t("lowStockLabel")}: {stats.lowStock}
                 </Badge>
               </>
             )}
@@ -693,7 +698,7 @@ function AdminInventoryPage() {
                 onClick={exportCSV}
                 disabled={canSeeQuantity && inventoryLoading}
               >
-                <Download className="h-4 w-4 mr-1" /> تصدير CSV
+                <Download className="h-4 w-4 mr-1" /> {t("exportCSV")}
               </Button>
             )}
             {canAction("inventory.import") && (
@@ -711,11 +716,11 @@ function AdminInventoryPage() {
                   onClick={() => csvInput.current?.click()}
                 >
                   <Upload className="h-4 w-4 mr-1" />{" "}
-                  {csvImporting ? "جارٍ استيراد CSV…" : "استيراد CSV"}
+                  {csvImporting ? t("importingCSV") : t("importCSV")}
                 </Button>
                 <Button variant="outline" asChild>
                   <Link to="/inventory" search={{ q: undefined }}>
-                    استيراد Excel
+                    {t("importExcel")}
                   </Link>
                 </Button>
               </>
@@ -723,7 +728,7 @@ function AdminInventoryPage() {
             {canAction("inventory.create") && (
               <Button asChild>
                 <Link to="/inventory" search={{ q: undefined }}>
-                  <Plus className="h-4 w-4 mr-1" /> إضافة صنف من شاشة المخزون
+                  <Plus className="h-4 w-4 mr-1" /> {t("addProductFromInventory")}
                 </Link>
               </Button>
             )}
@@ -738,20 +743,20 @@ function AdminInventoryPage() {
                 <div className="relative flex-1 min-w-[250px] md:col-span-2">
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                   <Input
-                    placeholder="بحث بالاسم، الكود، الباركود..."
+                    placeholder={t("searchPlaceholder")}
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     className="pl-10"
                   />
                 </div>
                 <div>
-                  <Label>الفئة</Label>
+                  <Label>{t("category")}</Label>
                   <Select value={filterCategory} onValueChange={setFilterCategory}>
                     <SelectTrigger>
-                      <SelectValue placeholder="الكل" />
+                      <SelectValue placeholder={t("allLabel")} />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="all">الكل</SelectItem>
+                      <SelectItem value="all">{t("allLabel")}</SelectItem>
                       {categories.map((c) => (
                         <SelectItem key={c.id} value={c.id}>
                           {c.name}
@@ -761,13 +766,13 @@ function AdminInventoryPage() {
                   </Select>
                 </div>
                 <div>
-                  <Label>المستودع</Label>
+                  <Label>{t("warehouse")}</Label>
                   <Select value={filterWarehouse} onValueChange={setFilterWarehouse}>
                     <SelectTrigger>
-                      <SelectValue placeholder="الكل" />
+                      <SelectValue placeholder={t("allLabel")} />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="all">الكل</SelectItem>
+                      <SelectItem value="all">{t("allLabel")}</SelectItem>
                       {warehouses.map((w) => (
                         <SelectItem key={w.id} value={w.id}>
                           {w.name}
@@ -782,7 +787,7 @@ function AdminInventoryPage() {
                     onClick={() => setShowMissingOnly(!showMissingOnly)}
                     className="flex items-center gap-1"
                   >
-                    <AlertCircle className="h-4 w-4" /> ناقصة فقط
+                    <AlertCircle className="h-4 w-4" /> {t("missingOnly")}
                   </Button>
                 </div>
               </div>
@@ -794,23 +799,25 @@ function AdminInventoryPage() {
             <Card className="mb-4 border-yellow-500 bg-yellow-50">
               <CardContent className="p-3">
                 <div className="flex flex-wrap items-center gap-4">
-                  <span className="font-medium">محدد: {selectedIds.size} صنف</span>
+                  <span className="font-medium">
+                    {t("selectedItems")} {selectedIds.size}
+                  </span>
                   <Select
                     value={bulkAction}
                     onValueChange={(value) => setBulkAction(value as typeof bulkAction)}
                   >
                     <SelectTrigger>
-                      <SelectValue placeholder="إجراء" />
+                      <SelectValue placeholder={t("action")} />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="update_warehouse">تغيير المستودع</SelectItem>
-                      <SelectItem value="update_category">تغيير الفئة</SelectItem>
+                      <SelectItem value="update_warehouse">{t("changeWarehouse")}</SelectItem>
+                      <SelectItem value="update_category">{t("changeCategory")}</SelectItem>
                     </SelectContent>
                   </Select>
                   {bulkAction === "update_warehouse" && (
                     <Select value={bulkWarehouseId} onValueChange={setBulkWarehouseId}>
                       <SelectTrigger>
-                        <SelectValue placeholder="مستودع" />
+                        <SelectValue placeholder={t("warehouse")} />
                       </SelectTrigger>
                       <SelectContent>
                         {warehouses.map((w) => (
@@ -824,7 +831,7 @@ function AdminInventoryPage() {
                   {bulkAction === "update_category" && (
                     <Select value={bulkCategoryId} onValueChange={setBulkCategoryId}>
                       <SelectTrigger>
-                        <SelectValue placeholder="فئة" />
+                        <SelectValue placeholder={t("category")} />
                       </SelectTrigger>
                       <SelectContent>
                         {categories.map((c) => (
@@ -843,7 +850,7 @@ function AdminInventoryPage() {
                       (bulkAction === "update_category" && !bulkCategoryId)
                     }
                   >
-                    <Save className="h-4 w-4 mr-1" /> تطبيق
+                    <Save className="h-4 w-4 mr-1" /> {t("apply")}
                   </Button>
                   <Button
                     variant="ghost"
@@ -853,7 +860,7 @@ function AdminInventoryPage() {
                       setBulkAction("none");
                     }}
                   >
-                    <X className="h-4 w-4" /> إلغاء
+                    <X className="h-4 w-4" /> {t("cancel")}
                   </Button>
                 </div>
               </CardContent>
@@ -901,16 +908,16 @@ function AdminInventoryPage() {
                         />
                       </TableHead>
                       <TableHead className="w-10">#</TableHead>
-                      <TableHead>الصنف</TableHead>
-                      <TableHead className="w-32">الكود</TableHead>
-                      <TableHead className="w-32">الباركود</TableHead>
-                      <TableHead className="w-24">السعر</TableHead>
-                      <TableHead className="w-24">التكلفة</TableHead>
-                      <TableHead className="w-24">المخزون</TableHead>
-                      <TableHead className="w-28">الفئة</TableHead>
-                      <TableHead className="w-28">المستودع</TableHead>
-                      <TableHead className="w-36">ناقصة</TableHead>
-                      <TableHead className="w-48">إجراءات</TableHead>
+                      <TableHead>{t("product")}</TableHead>
+                      <TableHead className="w-32">{t("code")}</TableHead>
+                      <TableHead className="w-32">{t("barcode")}</TableHead>
+                      <TableHead className="w-24">{t("price")}</TableHead>
+                      <TableHead className="w-24">{t("cost")}</TableHead>
+                      <TableHead className="w-24">{t("stock")}</TableHead>
+                      <TableHead className="w-28">{t("category")}</TableHead>
+                      <TableHead className="w-28">{t("warehouse")}</TableHead>
+                      <TableHead className="w-36">{t("missing")}</TableHead>
+                      <TableHead className="w-48">{t("actions")}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -923,7 +930,7 @@ function AdminInventoryPage() {
                     ) : filteredProducts.length === 0 ? (
                       <TableRow>
                         <TableCell colSpan={12} className="text-center py-8 text-muted-foreground">
-                          لا توجد أصناف
+                          {t("noProducts")}
                         </TableCell>
                       </TableRow>
                     ) : (
@@ -1012,7 +1019,7 @@ function AdminInventoryPage() {
                                   variant="ghost"
                                   size="icon"
                                   onClick={() => openEdit(p)}
-                                  title="تعديل"
+                                  title={t("edit")}
                                 >
                                   <Edit className="h-4 w-4" />
                                 </Button>
@@ -1020,7 +1027,7 @@ function AdminInventoryPage() {
                                   variant="ghost"
                                   size="icon"
                                   onClick={() => deleteProduct(p.id)}
-                                  title="حذف"
+                                  title={t("delete")}
                                   className="text-red-600"
                                 >
                                   <Trash2 className="h-4 w-4" />
@@ -1035,7 +1042,9 @@ function AdminInventoryPage() {
                   <TableFooter>
                     <TableRow>
                       <TableCell colSpan={12} className="flex items-center justify-between">
-                        <div className="text-sm text-muted-foreground">إجمالي {totalCount} صنف</div>
+                        <div className="text-sm text-muted-foreground">
+                          {t("totalItemsLabel")} {totalCount}
+                        </div>
                         <div className="flex items-center gap-2">
                           <Button
                             variant="outline"
@@ -1046,7 +1055,7 @@ function AdminInventoryPage() {
                             <ChevronLeft className="h-4 w-4" />
                           </Button>
                           <span className="px-2">
-                            صفحة {currentPage} من {totalPages}
+                            {t("pageLabel")} {currentPage} {t("ofLabel")} {totalPages}
                           </span>
                           <Button
                             variant="outline"
@@ -1071,7 +1080,7 @@ function AdminInventoryPage() {
       <Dialog open={!!editingProduct} onOpenChange={(v) => !v && closeEdit()}>
         <DialogContent className="max-w-4xl max-h-[90vh]">
           <DialogHeader>
-            <DialogTitle>تعديل بيانات الصنف: {editingProduct?.name}</DialogTitle>
+            <DialogTitle>{t("editProductTitle")}</DialogTitle>
           </DialogHeader>
           <div className="p-4">
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 max-h-[65vh] overflow-y-auto">
@@ -1094,7 +1103,7 @@ function AdminInventoryPage() {
                       }
                     >
                       <SelectTrigger>
-                        <SelectValue placeholder="اختر" />
+                        <SelectValue placeholder={t("choose")} />
                       </SelectTrigger>
                       <SelectContent>
                         {categories.map((c) => (
@@ -1115,7 +1124,7 @@ function AdminInventoryPage() {
                       }
                     >
                       <SelectTrigger>
-                        <SelectValue placeholder="اختر" />
+                        <SelectValue placeholder={t("choose")} />
                       </SelectTrigger>
                       <SelectContent>
                         {warehouses.map((w) => (
@@ -1136,7 +1145,7 @@ function AdminInventoryPage() {
                       }
                       rows={3}
                       className="w-full border rounded p-2"
-                      placeholder="وصف..."
+                      placeholder={t("descriptionPlaceholder")}
                     />
                   )}
                   {!(["category_id", "warehouse_id", "description"] as string[]).includes(
@@ -1170,7 +1179,7 @@ function AdminInventoryPage() {
                           current ? { ...current, [field.key]: e.target.value } : current,
                         )
                       }
-                      placeholder={field.label}
+                      placeholder={t(`field.${field.key}`) || field.label}
                     />
                   )}
                 </div>
@@ -1179,18 +1188,18 @@ function AdminInventoryPage() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={closeEdit}>
-              إلغاء
+              {t("cancel")}
             </Button>
             <Button onClick={saveProduct} disabled={isSaving}>
               {isSaving ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin mr-1" />
-                  جاري الحفظ...
+                  {t("saving")}
                 </>
               ) : (
                 <>
                   <Save className="h-4 w-4 mr-1" />
-                  حفظ
+                  {t("save")}
                 </>
               )}
             </Button>

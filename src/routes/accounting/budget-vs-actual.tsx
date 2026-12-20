@@ -4,6 +4,8 @@ import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
+import { formatMoney } from "@/lib/money";
+import { useTranslation } from "@/lib/i18n";
 import {
   Select,
   SelectContent,
@@ -33,6 +35,7 @@ export const Route = createFileRoute("/accounting/budget-vs-actual")({
 });
 
 function BudgetVsActualPage() {
+  const { t } = useTranslation();
   const [years, setYears] = useState<Database["public"]["Tables"]["fiscal_years"]["Row"][]>([]);
   const [yearId, setYearId] = useState("");
   const [rows, setRows] = useState<Database["public"]["Views"]["v_budget_vs_actual"]["Row"][]>([]);
@@ -55,13 +58,13 @@ function BudgetVsActualPage() {
   }, [yearId]);
 
   return (
-    <AppShell>
+    <AppShell title={t("budgetVsActual")}>
       <div className="p-4 space-y-4">
-        <h1 className="text-xl font-bold">الموازنة مقابل الفعلي</h1>
+        <h1 className="text-xl font-bold">{t("budgetVsActual")}</h1>
         <div className="flex flex-wrap gap-2">
           <Select value={yearId} onValueChange={setYearId}>
             <SelectTrigger className="w-64">
-              <SelectValue placeholder="اختر السنة" />
+              <SelectValue placeholder={t("selectYear")} />
             </SelectTrigger>
             <SelectContent>
               {years.map((y) => (
@@ -76,11 +79,11 @@ function BudgetVsActualPage() {
           <table className="w-full border text-sm">
             <thead>
               <tr>
-                <th>الحساب</th>
-                <th>الفترة</th>
-                <th>الموازنة</th>
-                <th>الفعلي</th>
-                <th>الانحراف</th>
+                <th>{t("account")}</th>
+                <th>{t("period")}</th>
+                <th>{t("budget")}</th>
+                <th>{t("actual")}</th>
+                <th>{t("variance")}</th>
                 <th>%</th>
               </tr>
             </thead>
@@ -90,11 +93,11 @@ function BudgetVsActualPage() {
                   <td>
                     {r.code} {r.name_ar}
                   </td>
-                  <td>{r.period_number ?? "سنوي"}</td>
-                  <td>{r.budget_amount}</td>
-                  <td>{r.actual_amount}</td>
+                  <td>{r.period_number ?? t("annually")}</td>
+                  <td>{formatMoney(r.budget_amount ?? 0)}</td>
+                  <td>{formatMoney(r.actual_amount ?? 0)}</td>
                   <td className={(r.variance ?? 0) >= 0 ? "text-success" : "text-destructive"}>
-                    {r.variance ?? 0}
+                    {formatMoney(r.variance ?? 0)}
                   </td>
                   <td>
                     {(r.budget_amount ?? 0) !== 0

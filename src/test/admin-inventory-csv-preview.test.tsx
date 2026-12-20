@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { LanguageContext } from "@/lib/i18n";
 
 const fixture = vi.hoisted(() => ({
   product: {
@@ -39,6 +40,99 @@ vi.mock("@/lib/visible-products", () => ({
   loadVisibleProducts: async () => ({ data: [{ ...fixture.product }], error: null }),
   findVisibleProduct: async () => ({ ...fixture.product }),
 }));
+
+const ar: Record<string, string> = {
+  inventoryManagement: "إدارة بيانات المخزون",
+  csvImportReview: "مراجعة استيراد CSV",
+  csvNew: "جديد",
+  csvUpdate: "تحديث",
+  csvUnchanged: "دون تغيير",
+  csvEmptyNote: "الخلايا الاختيارية الفارغة لا تمسح البيانات الحالية.",
+  csvQuantitiesNote: "الكميات في الملف لا تغيّر أرصدة المستودعات.",
+  csvRow: "الصف",
+  csvCode: "الكود",
+  csvProduct: "الصنف",
+  csvAction: "الإجراء",
+  csvFields: "الحقول المحفوظة",
+  csvAdd: "إضافة",
+  csvNoChange: "دون تغيير",
+  cancel: "إلغاء",
+  confirmImport: "تأكيد الاستيراد",
+  allLabel: "الكل",
+  missingLabel: "ناقصة",
+  zeroStockLabel: "صفر مخزون",
+  lowStockLabel: "مخزون منخفض",
+  exportCSV: "تصدير CSV",
+  importingCSV: "جارٍ استيراد CSV…",
+  importCSV: "استيراد CSV",
+  importExcel: "استيراد Excel",
+  addProductFromInventory: "إضافة صنف من شاشة المخزون",
+  searchPlaceholder: "بحث بالاسم، الكود، الباركود...",
+  category: "الفئة",
+  warehouse: "المستودع",
+  missingOnly: "ناقصة فقط",
+  selectedItems: "محدد:",
+  action: "إجراء",
+  changeWarehouse: "تغيير المستودع",
+  changeCategory: "تغيير الفئة",
+  apply: "تطبيق",
+  product: "الصنف",
+  code: "الكود",
+  barcode: "الباركود",
+  price: "السعر",
+  cost: "التكلفة",
+  stock: "المخزون",
+  missing: "ناقصة",
+  actions: "إجراءات",
+  noProducts: "لا توجد أصناف",
+  edit: "تعديل",
+  delete: "حذف",
+  totalItemsLabel: "إجمالي",
+  pageLabel: "صفحة",
+  ofLabel: "من",
+  editProductTitle: "تعديل بيانات الصنف:",
+  choose: "اختر",
+  descriptionPlaceholder: "وصف...",
+  saving: "جاري الحفظ...",
+  save: "حفظ",
+  toastLoadError: "تعذّر تحميل المخزون",
+  toastNameRequired: "الاسم مطلوب",
+  toastCodeRequired: "الكود مطلوب",
+  toastUnitRequired: "الوحدة مطلوبة",
+  toastPriceRequired: "سعر التجزئة مطلوب",
+  toastCategoryRequired: "الفئة مطلوبة",
+  toastWarehouseRequired: "المستودع مطلوب",
+  toastProductNotUpdated: "لم يُحدّث الصنف؛ تحقق من الصلاحيات وحدّث القائمة.",
+  toastProductUpdated: "تم تحديث الصنف",
+  toastDeleted: "تم الحذف",
+  toastDeleteConfirm: "حذف الصنف؟ لا يمكن التراجع.",
+  toastDeleteFailed: "لم يُحذف الصنف؛ تحقق من الصلاحيات وحدّث القائمة.",
+  toastSelectProductsFirst: "اختر أصنافاً أولاً",
+  toastBulkUpdated: "تم تحديث الأصناف",
+  toastBulkPartial: "تم تحديث بعض الأصناف",
+  toastExportFailed: "تعذّر تحميل جميع الأصناف للتصدير",
+  toastExported: "تم تصدير CSV",
+  importFileTooLarge: "حجم الملف يتجاوز ٥ ميغابايت.",
+  importReadTimeout: "تعذّرت قراءة ملف CSV في الوقت المحدد.",
+  importLoadTimeout: "تعذّر تحميل قائمة الأصناف للمطابقة في الوقت المحدد.",
+  importAccountChanged: "تغير الحساب أو الصلاحيات. اختر الملف مجددًا.",
+  importReadFailed: "تعذّر قراءة ملف CSV.",
+  importVerifyTimeout: "تعذّر التحقق من الأصناف قبل الحفظ.",
+  missingCode: "كود",
+  missingBarcode: "باركود",
+  missingCategory: "فئة",
+  missingWarehouse: "مستودع",
+  missingPrice: "سعر",
+  missingCost: "تكلفة",
+  missingReorderLevel: "حد طلب",
+};
+const ctxValue = {
+  language: "ar" as const,
+  setLanguage: () => {},
+  dir: "rtl" as const,
+  toggleLanguage: () => {},
+  t: (k: string) => ar[k] ?? k,
+};
 vi.mock("sonner", () => ({ toast: { success: fixture.success, error: vi.fn(), info: vi.fn() } }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
@@ -61,7 +155,11 @@ const csv =
   'name,code,unit,price,category_id,warehouse_id,cost,stock\n"أرز, فاخر",0001,حبة,25,c1,w1,,12';
 async function upload(contents = csv) {
   const Page = Route.options.component!;
-  const view = render(<Page />);
+  const view = render(
+    <LanguageContext.Provider value={ctxValue}>
+      <Page />
+    </LanguageContext.Provider>,
+  );
   await screen.findByRole("row", { name: /أرز/ });
   const file = new File([contents], "products.csv", { type: "text/csv" });
   Object.defineProperty(file, "text", { value: async () => contents });

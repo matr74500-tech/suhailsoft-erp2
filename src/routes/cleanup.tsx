@@ -12,6 +12,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
+import { useTranslation } from "@/lib/i18n";
 
 export const Route = createFileRoute("/cleanup")({
   head: () => ({
@@ -66,6 +67,7 @@ const scopes = [
 ] as const;
 
 function CleanupPage() {
+  const { t } = useTranslation();
   const [scope, setScope] = useState("");
   const [warehouseId, setWarehouseId] = useState("");
   const [confirmText, setConfirmText] = useState("");
@@ -99,11 +101,11 @@ function CleanupPage() {
   async function cleanup() {
     if (!selectedScope) return;
     if (needsWarehouse && !warehouseId) {
-      toast.error("اختر المستودع أولاً");
+      toast.error(t("toastSelectWarehouse"));
       return;
     }
     if (isDestructive && confirmText !== "حذف") {
-      toast.error("للتأكيد اكتب «حذف» في الحقل المخصّص قبل التنفيذ");
+      toast.error(t("toastConfirmPurge"));
       return;
     }
     const target = needsWarehouse
@@ -111,7 +113,12 @@ function CleanupPage() {
       : selectedScope.label;
     if (
       !window.confirm(
-        `سيتم تنفيذ العملية التالية نهائيًا: ${selectedScope.label}${target ? ` — ${target}` : ""}.\nلا يمكن التراجع عن هذا الإجراء. هل تريد المتابعة؟`,
+        t("cleanupConfirm") +
+          " " +
+          selectedScope.label +
+          (target ? " — " + target : "") +
+          ".\n" +
+          t("cleanupConfirmUndo"),
       )
     ) {
       return;
@@ -124,27 +131,24 @@ function CleanupPage() {
         ...(needsWarehouse ? { _warehouse: warehouseId } : {}),
       });
       if (error) throw error;
-      toast.success("تم تنظيف البيانات بنجاح");
+      toast.success(t("toastCleanupSuccess"));
       if (scope === "warehouse_remove") {
         setWarehouses((items) => items.filter((warehouse) => warehouse.id !== warehouseId));
         setWarehouseId("");
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "تعذر تنظيف البيانات");
+      toast.error(error instanceof Error ? error.message : t("toastCleanupError"));
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <AppShell title="حذف وتنظيف البيانات">
+    <AppShell title={t("cleanup")}>
       <section className="mx-auto max-w-2xl space-y-5 rounded-xl bg-card p-5 shadow-card">
-        <p className="text-sm text-muted-foreground">
-          هذه العمليات نهائية ومخصصة للمدير. اختر نوع البيانات المطلوب تنظيفها، وستظهر رسالة تأكيد
-          قبل التنفيذ.
-        </p>
+        <p className="text-sm text-muted-foreground">{t("cleanupDesc")}</p>
         <div className="space-y-2">
-          <label className="text-sm font-medium">نوع التنظيف</label>
+          <label className="text-sm font-medium">{t("cleanupType")}</label>
           <Select
             value={scope}
             onValueChange={(value) => {
@@ -154,7 +158,7 @@ function CleanupPage() {
             }}
           >
             <SelectTrigger>
-              <SelectValue placeholder="اختر نوع البيانات" />
+              <SelectValue placeholder={t("chooseCleanupType")} />
             </SelectTrigger>
             <SelectContent>
               {scopes.map((item) => (
@@ -165,12 +169,16 @@ function CleanupPage() {
             </SelectContent>
           </Select>
           {selectedScope && (
-            <p className="text-sm text-muted-foreground">{selectedScope.description}</p>
+            <p className="text-sm text-muted-foreground">
+              {t(
+                `scope${selectedScope.value.charAt(0).toUpperCase() + selectedScope.value.slice(1)}`,
+              )}
+            </p>
           )}
         </div>
         {needsWarehouse && (
           <div className="space-y-2">
-            <label className="text-sm font-medium">المستودع</label>
+            <label className="text-sm font-medium">{t("warehouseLabel")}</label>
             <Select
               value={warehouseId}
               onValueChange={setWarehouseId}
@@ -178,7 +186,7 @@ function CleanupPage() {
             >
               <SelectTrigger>
                 <SelectValue
-                  placeholder={loadingWarehouses ? "جارٍ تحميل المستودعات…" : "اختر المستودع"}
+                  placeholder={loadingWarehouses ? t("loadingWarehouses") : t("chooseWarehouse")}
                 />
               </SelectTrigger>
               <SelectContent>
@@ -194,13 +202,13 @@ function CleanupPage() {
         {isDestructive && (
           <div className="space-y-2">
             <label htmlFor="cleanup-confirm" className="text-sm font-medium text-destructive">
-              اكتب «حذف» لتأكيد الحذف النهائي
+              {t("confirmPurge")}
             </label>
             <Input
               id="cleanup-confirm"
               value={confirmText}
               onChange={(e) => setConfirmText(e.target.value)}
-              placeholder="حذف"
+              placeholder={t("purgeConfirmPlaceholder")}
               autoComplete="off"
             />
           </div>
@@ -215,7 +223,7 @@ function CleanupPage() {
             (isDestructive && confirmText !== "حذف")
           }
         >
-          {busy ? "جارٍ التنفيذ…" : "تنفيذ التنظيف"}
+          {busy ? t("executing") : t("executeCleanup")}
         </Button>
       </section>
     </AppShell>

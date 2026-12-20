@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { Badge } from "@/components/ui/badge";
+import { useTranslation } from "@/lib/i18n";
 
 export const Route = createFileRoute("/accounting/period-locks")({
   head: () => ({
@@ -27,6 +28,7 @@ export const Route = createFileRoute("/accounting/period-locks")({
 });
 
 function PeriodLocksPage() {
+  const { t } = useTranslation();
   const [years, setYears] = useState<Tables<"fiscal_years">[]>([]);
   const [periods, setPeriods] = useState<Tables<"fiscal_periods">[]>([]);
   const [selectedYear, setSelectedYear] = useState("");
@@ -65,16 +67,16 @@ function PeriodLocksPage() {
   }
 
   return (
-    <AppShell>
+    <AppShell title={t("periodLocks")}>
       <div className="p-4 space-y-4">
-        <h1 className="text-xl font-bold">قفل الفترات المحاسبية</h1>
+        <h1 className="text-xl font-bold">{t("periodLocks")}</h1>
         <div className="flex flex-wrap gap-2">
           <select
             value={selectedYear}
             onChange={(e) => setSelectedYear(e.target.value)}
             className="border rounded p-2"
           >
-            <option value="">اختر سنة</option>
+            <option value="">{t("selectYear")}</option>
             {years.map((y) => (
               <option key={y.id} value={y.id}>
                 {y.code} - {y.name}
@@ -86,11 +88,11 @@ function PeriodLocksPage() {
           <table className="w-full border">
             <thead>
               <tr>
-                <th>الفترة</th>
-                <th>من</th>
-                <th>إلى</th>
-                <th>الحالة</th>
-                <th>إجراء</th>
+                <th>{t("period")}</th>
+                <th>{t("fromDate")}</th>
+                <th>{t("toDate")}</th>
+                <th>{t("status")}</th>
+                <th>{t("action")}</th>
               </tr>
             </thead>
             <tbody>
@@ -101,12 +103,12 @@ function PeriodLocksPage() {
                   <td>{p.end_date}</td>
                   <td>
                     <Badge variant={p.status === "open" ? "default" : "destructive"}>
-                      {p.status}
+                      {p.status === "open" ? t("openStatus") : t("closedStatus")}
                     </Badge>
                   </td>
                   <td>
                     <Button size="sm" variant="outline" onClick={() => toggle(p)}>
-                      {p.status === "open" ? "قفل" : "فتح"}
+                      {p.status === "open" ? t("lock") : t("unlock")}
                     </Button>
                   </td>
                 </tr>
