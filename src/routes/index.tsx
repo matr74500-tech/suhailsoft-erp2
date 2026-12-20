@@ -297,7 +297,23 @@ function Dashboard() {
   ];
 
   return (
-    <AppShell title="الرئيسية">
+    <AppShell
+      title="الرئيسية"
+      searchContent={(close) => (
+        <DashboardSearch
+          key={session?.user.id ?? "local"}
+          shortcuts={shortcuts}
+          products={products}
+          warehouses={warehouses}
+          qty={qty}
+          inventoryLoading={inventoryLoading}
+          userId={session?.user.id}
+          canPage={canPage}
+          canField={canField}
+          onNavigate={close}
+        />
+      )}
+    >
       <div className="space-y-6" dir="rtl">
         <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3 shadow-card sm:p-4">
           <div className="space-y-1">
@@ -318,16 +334,6 @@ function Dashboard() {
             {refreshing ? "جارٍ التحديث…" : "تحديث البيانات"}
           </Button>
         </header>
-
-        <DashboardSearch
-          key={session?.user.id ?? "local"}
-          shortcuts={shortcuts}
-          products={products}
-          inventoryLoading={inventoryLoading}
-          userId={session?.user.id}
-          canPage={canPage}
-          canField={canField}
-        />
 
         {primary.length > 0 && (
           <section aria-label="العمليات اليومية" className="space-y-4">

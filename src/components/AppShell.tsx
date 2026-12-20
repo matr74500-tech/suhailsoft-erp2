@@ -52,10 +52,11 @@ interface AppShellProps {
   requiredRoles?: Role[];
   roles?: string[];
   children: ReactNode;
+  searchContent?: (close: () => void) => ReactNode;
 }
 
 export function AppShellFn(props: AppShellProps) {
-  const { title, requiredRoles, children } = props;
+  const { title, requiredRoles, children, searchContent } = props;
   const { session, loading, username, roles: myRoles, canPage, can, signOut } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
@@ -306,16 +307,16 @@ export function AppShellFn(props: AppShellProps) {
             </h1>
           </div>
           <div className="col-span-full flex min-w-0 flex-wrap items-center gap-1.5 sm:flex-nowrap">
-            {canPage("inventory") && (
+            {(searchContent || canPage("inventory")) && (
               <Button
                 variant="secondary"
                 onClick={() => setSearchOpen(true)}
-                aria-label="بحث سريع عن صنف"
-                title="بحث سريع عن صنف"
+                aria-label={searchContent ? "البحث الشامل" : "بحث سريع عن صنف"}
+                title={searchContent ? "البحث الشامل" : "بحث سريع عن صنف"}
                 className="shrink-0 px-2.5"
               >
                 <Search />
-                <span>بحث</span>
+                <span>{searchContent ? "البحث الشامل" : "بحث"}</span>
               </Button>
             )}
             {!branchesLoading && branches.length > 0 && (
@@ -364,7 +365,19 @@ export function AppShellFn(props: AppShellProps) {
       <main className="app-workspace mx-auto w-full max-w-[1600px] p-4 md:p-6 print:p-0 print:max-w-none min-h-[calc(100dvh-4rem)]">
         <OfflineQueue />
         {canPage("alerts") && <LowStockWatcher />}
-        {searchOpen && <GlobalSearch open={searchOpen} onOpenChange={setSearchOpen} />}
+        {searchOpen &&
+          (searchContent ? (
+            <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
+              <DialogContent className="max-w-2xl" aria-describedby={undefined}>
+                <DialogHeader>
+                  <DialogTitle>البحث الشامل</DialogTitle>
+                </DialogHeader>
+                {searchContent(() => setSearchOpen(false))}
+              </DialogContent>
+            </Dialog>
+          ) : (
+            <GlobalSearch open={searchOpen} onOpenChange={setSearchOpen} />
+          ))}
         <CommandPalette />
         <NotificationDrawer open={notificationsOpen} onOpenChange={setNotificationsOpen} />
         {shortcutsOpen && (
