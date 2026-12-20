@@ -10,6 +10,7 @@
 
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables, Json } from "@/integrations/supabase/types";
+import { errorMessage } from "./utils";
 import { toast } from "sonner";
 
 /** أنواع التنبيهات المدعومة */
@@ -140,7 +141,7 @@ export async function saveNotificationSettings(
     if (error) throw error;
     return { success: true };
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
+    const msg = errorMessage(error);
     toast.error(`تعذر حفظ إعدادات التنبيهات: ${msg}`);
     return { success: false, error: msg };
   }
@@ -201,7 +202,7 @@ export async function fetchNotifications({
       };
     });
   } catch (error) {
-    toast.error(`تعذر جلب التنبيهات: ${error instanceof Error ? error.message : String(error)}`);
+    toast.error(`تعذر جلب التنبيهات: ${errorMessage(error)}`);
     return [];
   }
 }
@@ -265,7 +266,7 @@ export async function markNotificationAsRead(
 
     return { success: true };
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
+    const msg = errorMessage(error);
     return { success: false, error: msg };
   }
 }
@@ -286,7 +287,7 @@ export async function markAllNotificationsAsRead(): Promise<{
     if (error) throw error;
     return { success: true };
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
+    const msg = errorMessage(error);
     return { success: false, error: msg };
   }
 }
@@ -333,7 +334,7 @@ export async function createNotification({
     if (error) throw error;
     return { success: true, ...(data?.id ? { id: data.id } : {}) };
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
+    const msg = errorMessage(error);
     return { success: false, error: msg };
   }
 }

@@ -9,6 +9,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
 import { uniqueChannelName } from "@/lib/realtime";
+import { errorMessage } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -292,7 +293,7 @@ export function SupplierReturnsPage() {
         resetBuilder();
         return;
       }
-      toast.error(`تعذر اعتماد المرتجع: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`تعذر اعتماد المرتجع: ${errorMessage(error)}`);
     } finally {
       submittingRef.current = false;
       setBusy(false);

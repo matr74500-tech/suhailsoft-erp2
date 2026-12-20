@@ -18,6 +18,7 @@ import { branchScoped } from "@/lib/branch-scope";
 import type { Tables } from "@/integrations/supabase/types";
 import { formatNumber, formatCurrency } from "@/lib/arabic";
 import { buildWhatsAppUrl, type SharePayload } from "@/lib/share";
+import { errorMessage } from "./utils";
 import { toast } from "sonner";
 
 /** أنواع مهام المساعد */
@@ -183,9 +184,7 @@ export async function getOverdueCustomers(): Promise<OverdueCustomer[]> {
       };
     });
   } catch (error) {
-    toast.error(
-      `تعذر جلب العملاء المتأخرين: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    toast.error(`تعذر جلب العملاء المتأخرين: ${errorMessage(error)}`);
     return [];
   }
 }
@@ -259,9 +258,7 @@ export async function getLowStockItems(): Promise<LowStockItem[]> {
 
     return lowStock.sort((a, b) => b.shortage - a.shortage);
   } catch (error) {
-    toast.error(
-      `تعذر جلب الأصناف الناقصة: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    toast.error(`تعذر جلب الأصناف الناقصة: ${errorMessage(error)}`);
     return [];
   }
 }
@@ -349,9 +346,7 @@ export async function getStagnantItems(daysStagnant: number = 90): Promise<Stagn
 
     return stagnant.sort((a, b) => b.daysStagnant - a.daysStagnant);
   } catch (error) {
-    toast.error(
-      `تعذر جلب الأصناف الراكدة: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    toast.error(`تعذر جلب الأصناف الراكدة: ${errorMessage(error)}`);
     return [];
   }
 }
@@ -424,9 +419,7 @@ export async function getExpiringItems(daysUntilExpiry: number = 30): Promise<Ex
 
     return expiring.sort((a, b) => a.daysUntilExpiry - b.daysUntilExpiry);
   } catch (error) {
-    toast.error(
-      `تعذر جلب الأصناف القريبة من انتهاء الصلاحية: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    toast.error(`تعذر جلب الأصناف القريبة من انتهاء الصلاحية: ${errorMessage(error)}`);
     return [];
   }
 }
@@ -516,9 +509,7 @@ export async function getDailyReportSummary(date?: string): Promise<DailyReportS
       topProducts,
     };
   } catch (error) {
-    toast.error(
-      `تعذر جلب التقرير اليومي: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    toast.error(`تعذر جلب التقرير اليومي: ${errorMessage(error)}`);
     return {
       date: date || new Date().toISOString().slice(0, 10),
       totalSales: 0,
@@ -652,9 +643,7 @@ export async function getWeeklyReportSummary(): Promise<WeeklyReportSummary> {
       overdueCustomersCount: overdueCustomers.length,
     };
   } catch (error) {
-    toast.error(
-      `تعذر جلب التقرير الأسبوعي: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    toast.error(`تعذر جلب التقرير الأسبوعي: ${errorMessage(error)}`);
     return {
       weekStart: "",
       weekEnd: "",
@@ -826,9 +815,7 @@ export async function sendCustomerOfferWhatsApp({
     const url = buildWhatsAppUrl(message, phone);
     return { success: true, url };
   } catch (error) {
-    toast.error(
-      `تعذر إرسال عرض الواتساب: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    toast.error(`تعذر إرسال عرض الواتساب: ${errorMessage(error)}`);
     return { success: false };
   }
 }
@@ -857,9 +844,7 @@ export async function sendOverdueReminderWhatsApp({
     const url = buildWhatsAppUrl(message, phone);
     return { success: true, url };
   } catch (error) {
-    toast.error(
-      `تعذر إرسال تذكير الواتساب: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    toast.error(`تعذر إرسال تذكير الواتساب: ${errorMessage(error)}`);
     return { success: false };
   }
 }
@@ -881,9 +866,7 @@ export async function sendLowStockAlertWhatsApp({
     const url = buildWhatsAppUrl(message, phone);
     return { success: true, url };
   } catch (error) {
-    toast.error(
-      `تعذر إرسال تنبيه المخزون: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    toast.error(`تعذر إرسال تنبيه المخزون: ${errorMessage(error)}`);
     return { success: false };
   }
 }

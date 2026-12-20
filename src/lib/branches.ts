@@ -10,6 +10,7 @@
  */
 
 import { supabase } from "@/integrations/supabase/client";
+import { errorMessage } from "./utils";
 import { toast } from "sonner";
 
 /** مفتاح التخزين المحلي للفرع المختار */
@@ -83,7 +84,7 @@ export async function fetchBranches(): Promise<Branch[]> {
     if (error) throw error;
     return (data ?? []).sort((a, b) => a.name.localeCompare(b.name, "ar"));
   } catch (error) {
-    toast.error(`تعذر جلب الفروع: ${error instanceof Error ? error.message : String(error)}`);
+    toast.error(`تعذر جلب الفروع: ${errorMessage(error)}`);
     return [];
   }
 }
@@ -217,7 +218,7 @@ export async function createBranch({
     if (error) throw error;
     return { success: true, ...(data ? { branch: data } : {}) };
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
+    const msg = errorMessage(error);
     toast.error(`تعذر إنشاء الفرع: ${msg}`);
     return { success: false, error: msg };
   }
@@ -255,7 +256,7 @@ export async function updateBranch({
     if (error) throw error;
     return { success: true };
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
+    const msg = errorMessage(error);
     toast.error(`تعذر تحديث الفرع: ${msg}`);
     return { success: false, error: msg };
   }
@@ -281,7 +282,7 @@ export async function deleteBranch(id: string): Promise<{
     if (error) throw error;
     return { success: true };
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
+    const msg = errorMessage(error);
     toast.error(`تعذر تعطيل الفرع: ${msg}`);
     return { success: false, error: msg };
   }

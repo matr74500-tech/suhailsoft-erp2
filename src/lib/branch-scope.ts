@@ -11,6 +11,7 @@
  */
 
 import { supabase } from "@/integrations/supabase/client";
+import { errorMessage } from "./utils";
 import { getCurrentBranchId } from "./branches";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -23,7 +24,7 @@ let support: SupportState = "unknown";
 let warned = false;
 
 function isMissingBranchColumn(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = errorMessage(error);
   return (
     /branch_id/.test(message) &&
     /does not exist|could not find|invalid schema|cache relation not found/i.test(message)

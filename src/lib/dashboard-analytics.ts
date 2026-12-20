@@ -17,6 +17,7 @@ import {
   type LowStockItem,
 } from "@/lib/assistant";
 import { toast } from "sonner";
+import { errorMessage } from "./utils";
 
 /** أنواع الفترات الزمنية للتقارير */
 export type DashboardPeriod = "today" | "week" | "month";
@@ -147,9 +148,7 @@ async function fetchSalesSummary(period: DashboardPeriod): Promise<SalesSummary>
       dateRange: label,
     };
   } catch (error) {
-    toast.error(
-      `تعذر جلب ملخص المبيعات: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    toast.error(`تعذر جلب ملخص المبيعات: ${errorMessage(error)}`);
     return {
       period,
       totalSales: 0,
@@ -224,9 +223,7 @@ async function fetchDailySalesChart(): Promise<DailySalesPoint[]> {
 
     return days;
   } catch (error) {
-    toast.error(
-      `تعذر جلب بيانات الرسم البياني: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    toast.error(`تعذر جلب بيانات الرسم البياني: ${errorMessage(error)}`);
     return [];
   }
 }
@@ -303,9 +300,7 @@ async function fetchTopProducts(limit: number = 5): Promise<TopProduct[]> {
 
     return result.sort((a, b) => b.revenue - a.revenue).slice(0, limit);
   } catch (error) {
-    toast.error(
-      `تعذر جلب أفضل المنتجات: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    toast.error(`تعذر جلب أفضل المنتجات: ${errorMessage(error)}`);
     return [];
   }
 }
@@ -358,7 +353,7 @@ async function fetchTopCustomers(limit: number = 5): Promise<TopCustomer[]> {
 
     return result.sort((a, b) => b.total - a.total).slice(0, limit);
   } catch (error) {
-    toast.error(`تعذر جلب أفضل العملاء: ${error instanceof Error ? error.message : String(error)}`);
+    toast.error(`تعذر جلب أفضل العملاء: ${errorMessage(error)}`);
     return [];
   }
 }
@@ -477,9 +472,7 @@ export async function fetchDashboardKPIs(): Promise<DashboardKPIs> {
       topCustomers,
     };
   } catch (error) {
-    toast.error(
-      `تعذر جلب بيانات لوحة التحكم: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    toast.error(`تعذر جلب بيانات لوحة التحكم: ${errorMessage(error)}`);
     return {
       todaySales: {
         period: "today",
