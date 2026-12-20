@@ -60,7 +60,6 @@ function PurchaseOrdersPage() {
   const [draftId, setDraftId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [genBusy, setGenBusy] = useState(false);
-  const generatedRef = useRef(false);
 
   const loadAll = useCallback(async () => {
     const [supplierResult, orderResult, itemResult] = await Promise.all([
@@ -116,13 +115,6 @@ function PurchaseOrdersPage() {
     },
     [canAction, loadAll],
   );
-
-  // توليد تلقائي عند فتح الصفحة (مرة واحدة) — idempotent فلا يُكرّر الطلبات المفتوحة
-  useEffect(() => {
-    if (generatedRef.current || !canAction("purchase_orders.manage")) return;
-    generatedRef.current = true;
-    void runGeneration(true);
-  }, [canAction, runGeneration]);
 
   function addProduct() {
     const product = products.find((item) => item.id === productToAdd);

@@ -43,7 +43,6 @@ import { getPrivateSnapshot, savePrivateSnapshot } from "@/lib/offline/inventory
 import { isContactPickerSupported, pickPhoneContact } from "@/lib/contacts";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
-import { LoyaltyCard } from "@/components/loyalty-card";
 import {
   Dialog,
   DialogContent,
@@ -1545,19 +1544,9 @@ function CustomerDirectory({
                   <div className="text-2xl font-bold">{selectedCustomer.credit_limit} ر.ي</div>
                 </div>
               </div>
-              <LoyaltyCard
-                profile={{
-                  customerId: selectedCustomer.id,
-                  customerName: selectedCustomer.name,
-                  phone: selectedCustomer.phone,
-                  totalPoints: 0,
-                  availablePoints: 0,
-                  redeemedPoints: 0,
-                  tier: "bronze",
-                  totalSpent: selectedCustomer.balance,
-                  lastActivityAt: selectedCustomer.last_sale_at ?? null,
-                }}
-              />
+              <div className="rounded-xl border border-dashed p-4 text-center text-sm text-muted-foreground">
+                ميزة الولاء غير مفعّلة في هذه النسخة، ولن تُظهر نقاطًا وهمية للعميل.
+              </div>
               <div className="space-y-2">
                 <h4 className="font-semibold text-sm">سجل العمليات وكشف الحساب</h4>
                 <div className="rounded-lg border divide-y text-sm">

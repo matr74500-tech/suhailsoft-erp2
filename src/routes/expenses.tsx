@@ -104,7 +104,8 @@ function ExpensesPage() {
     }
 
     const { data, error } = await query;
-    if (!error) setExpenses(data ?? []);
+    if (error) toast.error(`تعذر تحميل المصروفات: ${error.message}`);
+    else setExpenses(data ?? []);
     setLoading(false);
   }, [filterType, filterDateFrom, filterDateTo]);
 

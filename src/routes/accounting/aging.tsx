@@ -29,7 +29,7 @@ export const Route = createFileRoute("/accounting/aging")({
 
 function AgingPage() {
   const [aging, setAging] = useState<
-    Map<string, { name: string; b0: number; b1: number; b2: number; b3: number }>
+    Map<string, { name: string; b0: number; b1: number; b2: number; b3: number; b4: number }>
   >(new Map());
   useEffect(() => {
     supabase
@@ -40,19 +40,20 @@ function AgingPage() {
         const now = Date.now();
         const map = new Map<
           string,
-          { name: string; b0: number; b1: number; b2: number; b3: number }
+          { name: string; b0: number; b1: number; b2: number; b3: number; b4: number }
         >();
         (data ?? []).forEach((inv) => {
           const key = inv.customer_id ?? "unknown";
           if (!map.has(key))
-            map.set(key, { name: inv.customers?.name ?? key, b0: 0, b1: 0, b2: 0, b3: 0 });
+            map.set(key, { name: inv.customers?.name ?? key, b0: 0, b1: 0, b2: 0, b3: 0, b4: 0 });
           const posted = inv.posted_at ?? "";
           const days = Math.floor((now - new Date(posted).getTime()) / 86400000);
           const amt = inv.total_yer || 0;
           if (days <= 0) map.get(key)!.b0 += amt;
           else if (days <= 30) map.get(key)!.b1 += amt;
           else if (days <= 60) map.get(key)!.b2 += amt;
-          else map.get(key)!.b3 += amt;
+          else if (days <= 90) map.get(key)!.b3 += amt;
+          else map.get(key)!.b4 += amt;
         });
         setAging(map);
       });
@@ -69,6 +70,7 @@ function AgingPage() {
                 <th>غير مستحق</th>
                 <th>1-30</th>
                 <th>31-60</th>
+                <th>61-90</th>
                 <th>90+</th>
               </tr>
             </thead>
@@ -80,6 +82,7 @@ function AgingPage() {
                   <td>{data.b1}</td>
                   <td>{data.b2}</td>
                   <td>{data.b3}</td>
+                  <td>{data.b4}</td>
                 </tr>
               ))}
             </tbody>

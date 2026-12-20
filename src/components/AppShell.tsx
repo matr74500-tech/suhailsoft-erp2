@@ -41,6 +41,7 @@ import { GlobalSearch } from "@/components/GlobalSearch";
 import { LowStockWatcher } from "@/components/LowStockWatcher";
 import { type Role } from "@/lib/auth";
 import { useAuth } from "@/lib/use-auth";
+import { useLanguageState } from "@/lib/i18n";
 import { ROLE_LABELS } from "@/lib/auth/auth-types";
 import { OfflineBanner } from "@/components/OfflineBanner";
 import { OfflineQueue } from "@/components/OfflineQueue";
@@ -56,6 +57,7 @@ interface AppShellProps {
 
 export function AppShellFn(props: AppShellProps) {
   const { title, requiredRoles, children } = props;
+  const { dir } = useLanguageState();
   const { session, loading, username, roles: myRoles, canPage, can, signOut } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
@@ -146,7 +148,7 @@ export function AppShellFn(props: AppShellProps) {
   })).filter((section) => section.items.length > 0);
 
   return (
-    <div dir="rtl" className="min-h-screen bg-background print:block">
+    <div dir={dir} className="min-h-screen bg-background print:block">
       <div
         className={`no-print fixed inset-0 z-50 bg-black/55 backdrop-blur-sm transition-opacity duration-300 print:hidden ${
           navOpen ? "opacity-100" : "pointer-events-none opacity-0"
@@ -402,7 +404,7 @@ export function AppShellFn(props: AppShellProps) {
       </main>
 
       <Dialog open={logoutOpen} onOpenChange={setLogoutOpen}>
-        <DialogContent dir="rtl" className="max-w-md">
+        <DialogContent dir={dir} className="max-w-md">
           <DialogHeader>
             <DialogTitle>تسجيل الخروج</DialogTitle>
           </DialogHeader>

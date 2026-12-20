@@ -99,7 +99,10 @@ function ActivityLogPage() {
     const term = search.trim().toLowerCase();
     return logs.filter((log) => {
       if (filterUser !== "all" && log.user_id !== filterUser) return false;
-      if (filterAction !== "all" && !log.action.toLowerCase().includes(filterAction.toLowerCase()))
+      if (
+        filterAction !== "all" &&
+        !(log.action ?? "").toLowerCase().includes(filterAction.toLowerCase())
+      )
         return false;
       if (filterDateFrom && log.created_at < filterDateFrom) return false;
       if (filterDateTo && log.created_at > filterDateTo) return false;

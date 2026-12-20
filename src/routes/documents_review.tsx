@@ -253,8 +253,9 @@ function DocumentsReview({
 
         if (documentId && tabName === initialTab) query = query.eq("id", documentId);
         if (statusFilter !== "all") query = query.eq("status", statusFilter);
-        if (dateFrom) query = query.gte(dateMode === "doc" ? "created_at" : "created_at", dateFrom);
-        if (dateTo) query = query.lte(dateMode === "doc" ? "created_at" : "created_at", dateTo);
+        if (dateFrom)
+          query = query.gte(dateMode === "doc" ? "document_date" : "created_at", dateFrom);
+        if (dateTo) query = query.lte(dateMode === "doc" ? "document_date" : "created_at", dateTo);
         if (search.trim()) {
           const q = search.trim();
           if (tabName === "sales" || tabName === "returns") {

@@ -92,27 +92,37 @@ function PurchasesPage() {
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<Tables<"purchase_invoices">[]>([]);
+  const [historyMore, setHistoryMore] = useState(false);
+  const [historyBusy, setHistoryBusy] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const postingRef = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const warehouse = wh || warehouses[0]?.id || "";
 
   const loadHistory = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, offset = 0) => {
+      if (offset > 0) setHistoryBusy(true);
       const request = supabase
         .from("purchase_invoices")
         .select("*")
         .order("created_at", { ascending: false })
-        .limit(10);
+        .range(offset, offset + 9);
       if (invoiceId) request.eq("id", invoiceId);
-      const { data } = await (signal ? request.abortSignal(signal) : request);
-      if (!signal?.aborted) setHistory(data ?? []);
+      const { data, error } = await (signal ? request.abortSignal(signal) : request);
+      if (signal?.aborted) return;
+      setHistoryBusy(false);
+      if (error) {
+        toast.error(`تعذر تحميل سجل المشتريات: ${error.message}`);
+        return;
+      }
+      setHistory((prev) => (offset === 0 ? (data ?? []) : [...prev, ...(data ?? [])]));
+      setHistoryMore((data?.length ?? 0) === 10);
     },
     [invoiceId],
   );
   useEffect(() => {
     const abort = new AbortController();
-    void loadHistory(abort.signal);
+    void loadHistory(abort.signal, 0);
     return () => abort.abort();
   }, [loadHistory]);
 
@@ -554,9 +564,24 @@ ${priceChanges.join("\n")}`);
                 </Link>
               </Button>
             )}
-            <Button variant="outline" size="sm" onClick={() => void loadHistory()}>
-              <RotateCcw className="size-4 ml-2" />
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void loadHistory(undefined, history.length)}
+                disabled={historyBusy || !historyMore || Boolean(invoiceId)}
+              >
+                {historyBusy ? (
+                  <Loader2 className="size-4 animate-spin" />
+                ) : (
+                  <RotateCcw className="size-4 ml-2" />
+                )}
+                {historyMore ? "عرض المزيد" : "لا مزيد"}
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => void loadHistory()}>
+                <RotateCcw className="size-4 ml-2" />
+              </Button>
+            </div>
           </div>
           <div className="rounded-xl bg-card shadow-card divide-y text-sm">
             {history.map((h) => (

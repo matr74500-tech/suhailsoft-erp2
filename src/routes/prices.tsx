@@ -117,8 +117,11 @@ function PricesPage() {
     );
     setSaving(false);
     const failed = results.filter((error): error is string => Boolean(error));
-    if (failed.length) toast.error(failed[0] ?? "خطأ");
-    else {
+    if (failed.length) {
+      const preview = failed.slice(0, 3).join(" — ");
+      const more = failed.length > 3 ? ` (و${failed.length - 3} أخرى)` : "";
+      toast.error(`فشل تحديث ${failed.length} من ${ids.length} صنف: ${preview}${more}`);
+    } else {
       toast.success(
         queued
           ? `تم تحديث الأسعار؛ وحُفظت ${queued} عملية على الجهاز للمزامنة عند عودة الاتصال`

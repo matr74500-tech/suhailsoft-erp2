@@ -17,6 +17,7 @@ import { AuthProvider } from "@/lib/auth";
 import { registerServiceWorker } from "@/lib/pwa-register";
 import { Toaster } from "@/components/ui/sonner";
 import { useUiTheme } from "@/hooks/use-ui-theme";
+import { I18nProvider } from "@/lib/i18n";
 
 function NotFoundComponent() {
   return (
@@ -117,23 +118,23 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const { setting } = useUiTheme();
   useEffect(() => {
     registerServiceWorker();
   }, []);
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <InventoryProvider>
-          <UiThemeApplier />
-          <Outlet />
-          <Toaster position="top-center" richColors />
-        </InventoryProvider>
+        <I18nProvider
+          initialLanguage={setting?.language === "en" ? "en" : "ar"}
+          initialDir={setting?.rtl_layout ? "rtl" : "ltr"}
+        >
+          <InventoryProvider>
+            <Outlet />
+            <Toaster position="top-center" richColors />
+          </InventoryProvider>
+        </I18nProvider>
       </AuthProvider>
     </QueryClientProvider>
   );
-}
-
-function UiThemeApplier() {
-  useUiTheme();
-  return null;
 }

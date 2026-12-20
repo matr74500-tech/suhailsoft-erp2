@@ -13,6 +13,8 @@ import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 
 export const Route = createFileRoute("/backup")({
   head: () => ({
@@ -53,6 +55,7 @@ function BackupPage() {
   const [file, setFile] = useState<BackupData | null>(null);
   const [preview, setPreview] = useState<Array<{ name: string; count: number }> | null>(null);
   const [restoring, setRestoring] = useState(false);
+  const [restoreConfirm, setRestoreConfirm] = useState("");
   const [allowedTables, setAllowedTables] = useState<Set<string>>(new Set());
   const fileInputRef = useRef<HTMLInputElement>(null);
   const load = () =>
@@ -120,10 +123,15 @@ function BackupPage() {
     }
     setFile(result);
     setPreview(previewRows(result));
+    setRestoreConfirm("");
   }
 
   async function runRestore() {
     if (!file) return;
+    if (restoreConfirm !== "استعادة") {
+      toast.error("اكتب «استعادة» في الحقل المخصّص قبل بدء الاستعادة");
+      return;
+    }
     setRestoring(true);
     try {
       const msg = await executeRestore(file, await fetchAllowedTables());
@@ -224,7 +232,24 @@ function BackupPage() {
             </div>
           </div>
         )}
-        <Button onClick={runRestore} disabled={!file || !!restoring}>
+        {file && (
+          <div className="space-y-2">
+            <Label htmlFor="restore-confirm" className="text-sm font-medium text-destructive">
+              اكتب «استعادة» لتأكيد استعادة البيانات
+            </Label>
+            <Input
+              id="restore-confirm"
+              value={restoreConfirm}
+              onChange={(e) => setRestoreConfirm(e.target.value)}
+              placeholder="استعادة"
+              autoComplete="off"
+            />
+          </div>
+        )}
+        <Button
+          onClick={runRestore}
+          disabled={!file || !!restoring || restoreConfirm !== "استعادة"}
+        >
           {restoring ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}{" "}
           ابدأ الاستعادة
         </Button>

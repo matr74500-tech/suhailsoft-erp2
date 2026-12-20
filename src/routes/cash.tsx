@@ -387,8 +387,24 @@ function CashPage() {
     }
     setShiftBusy(true);
     try {
+      // Re-verify the shift is still open before closing: it may have been
+      // closed by another user while this screen held a stale `openShift`.
+      const { data: fresh, error: verifyError } = await supabase
+        .from("cash_shifts")
+        .select("id")
+        .eq("id", openShift.id)
+        .eq("status", "open")
+        .maybeSingle();
+      if (verifyError) {
+        toast.error(`تعذر إقفال الوردية: ${verifyError.message}`);
+        return;
+      }
+      if (!fresh) {
+        toast.error("الوردية أُغلقت بالفعل بواسطة مستخدم آخر.");
+        return;
+      }
       const { error } = await supabase.rpc("close_cash_shift", {
-        _id: openShift.id,
+        _id: fresh.id,
         _counts: counts,
         _notes: shiftNotes.trim() || "",
       });

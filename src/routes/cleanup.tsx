@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -67,11 +68,14 @@ const scopes = [
 function CleanupPage() {
   const [scope, setScope] = useState("");
   const [warehouseId, setWarehouseId] = useState("");
+  const [confirmText, setConfirmText] = useState("");
   const [warehouses, setWarehouses] = useState<{ id: string; name: string }[]>([]);
   const [loadingWarehouses, setLoadingWarehouses] = useState(true);
   const [busy, setBusy] = useState(false);
   const selectedScope = scopes.find((item) => item.value === scope);
   const needsWarehouse = scope === "warehouse" || scope === "warehouse_remove";
+  // النطاقات القاتلة تتطلب كتابة كلمة تأكيد صريحة قبل التنفيذ.
+  const isDestructive = scope === "all" || scope === "warehouse_remove";
 
   useEffect(() => {
     let active = true;
@@ -96,6 +100,10 @@ function CleanupPage() {
     if (!selectedScope) return;
     if (needsWarehouse && !warehouseId) {
       toast.error("اختر المستودع أولاً");
+      return;
+    }
+    if (isDestructive && confirmText !== "حذف") {
+      toast.error("للتأكيد اكتب «حذف» في الحقل المخصّص قبل التنفيذ");
       return;
     }
     const target = needsWarehouse
@@ -142,6 +150,7 @@ function CleanupPage() {
             onValueChange={(value) => {
               setScope(value);
               setWarehouseId("");
+              setConfirmText("");
             }}
           >
             <SelectTrigger>
@@ -182,10 +191,29 @@ function CleanupPage() {
             </Select>
           </div>
         )}
+        {isDestructive && (
+          <div className="space-y-2">
+            <label htmlFor="cleanup-confirm" className="text-sm font-medium text-destructive">
+              اكتب «حذف» لتأكيد الحذف النهائي
+            </label>
+            <Input
+              id="cleanup-confirm"
+              value={confirmText}
+              onChange={(e) => setConfirmText(e.target.value)}
+              placeholder="حذف"
+              autoComplete="off"
+            />
+          </div>
+        )}
         <Button
           variant="destructive"
           onClick={cleanup}
-          disabled={busy || !selectedScope || (needsWarehouse && !warehouseId)}
+          disabled={
+            busy ||
+            !selectedScope ||
+            (needsWarehouse && !warehouseId) ||
+            (isDestructive && confirmText !== "حذف")
+          }
         >
           {busy ? "جارٍ التنفيذ…" : "تنفيذ التنظيف"}
         </Button>

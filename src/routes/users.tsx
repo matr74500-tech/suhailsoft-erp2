@@ -45,6 +45,7 @@ const ROLE_HINTS: Record<Role, string> = {
 function UsersPage() {
   const { session, can } = useAuth();
   const [rows, setRows] = useState<Row[]>([]);
+  const [loading, setLoading] = useState(true);
   const [addOpen, setAddOpen] = useState(false);
   const [pwFor, setPwFor] = useState<Row | null>(null);
   const [permissionsFor, setPermissionsFor] = useState<Row | null>(null);
@@ -53,16 +54,21 @@ function UsersPage() {
   const remove = useServerFn(deleteUser);
 
   const load = useCallback(async () => {
-    const [p, r] = await Promise.all([
-      supabase.from("profiles").select("id, username, full_name").order("created_at"),
-      supabase.from("user_roles").select("user_id, role"),
-    ]);
-    setRows(
-      (p.data ?? []).map((u) => ({
-        ...u,
-        roles: (r.data ?? []).filter((x) => x.user_id === u.id).map((x) => x.role as Role),
-      })),
-    );
+    setLoading(true);
+    try {
+      const [p, r] = await Promise.all([
+        supabase.from("profiles").select("id, username, full_name").order("created_at"),
+        supabase.from("user_roles").select("user_id, role"),
+      ]);
+      setRows(
+        (p.data ?? []).map((u) => ({
+          ...u,
+          roles: (r.data ?? []).filter((x) => x.user_id === u.id).map((x) => x.role as Role),
+        })),
+      );
+    } finally {
+      setLoading(false);
+    }
   }, []);
   const isAdmin = can("admin");
   useEffect(() => {
@@ -185,7 +191,10 @@ function UsersPage() {
             )}
           </div>
         ))}
-        {!rows.length && <Loader2 className="mx-auto my-6 size-6 animate-spin text-primary" />}
+        {loading && <Loader2 className="mx-auto my-6 size-6 animate-spin text-primary" />}
+        {!loading && rows.length === 0 && (
+          <p className="py-6 text-center text-sm text-muted-foreground">لا يوجد مستخدمون</p>
+        )}
       </div>
 
       {permissionsFor && (

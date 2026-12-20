@@ -3,15 +3,15 @@ import { z } from "zod";
 import type { ReorderAnalysisResult, ReorderInputRow } from "./reorder-analysis";
 
 const outputSchema = z.object({
-  summary: z.string(),
-  answer: z.string(),
+  summary: z.string().max(4000),
+  answer: z.string().max(8000),
   suggestions: z.array(
     z.object({
-      product: z.string(),
-      current_stock: z.number().nullable(),
-      suggested_qty: z.number(),
+      product: z.string().min(1).max(200),
+      current_stock: z.number().min(0).max(1_000_000).nullable(),
+      suggested_qty: z.number().min(0).max(1_000_000),
       priority: z.enum(["عاجل", "متوسط", "منخفض"]),
-      reason: z.string(),
+      reason: z.string().max(2000),
     }),
   ),
 });
@@ -55,20 +55,25 @@ export async function analyzeReorderData(input: {
             additionalProperties: false,
             required: ["summary", "answer", "suggestions"],
             properties: {
-              summary: { type: "string" },
-              answer: { type: "string" },
+              summary: { type: "string", maxLength: 4000 },
+              answer: { type: "string", maxLength: 8000 },
               suggestions: {
                 type: "array",
+                maxItems: 200,
                 items: {
                   type: "object",
                   additionalProperties: false,
                   required: ["product", "current_stock", "suggested_qty", "priority", "reason"],
                   properties: {
-                    product: { type: "string" },
-                    current_stock: { type: ["number", "null"] },
-                    suggested_qty: { type: "number" },
+                    product: { type: "string", minLength: 1, maxLength: 200 },
+                    current_stock: {
+                      type: ["number", "null"],
+                      minimum: 0,
+                      maximum: 1000000,
+                    },
+                    suggested_qty: { type: "number", minimum: 0, maximum: 1000000 },
                     priority: { type: "string", enum: ["عاجل", "متوسط", "منخفض"] },
-                    reason: { type: "string" },
+                    reason: { type: "string", maxLength: 2000 },
                   },
                 },
               },

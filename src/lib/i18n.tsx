@@ -18,12 +18,27 @@ export function useLanguage() {
   return useContext(LanguageContext);
 }
 
-export function I18nProvider({ children }: { children: ReactNode }) {
-  const [language, setLanguage] = useState<Language>("ar");
-  const [dir, setDir] = useState<"rtl" | "ltr">("rtl");
+export function I18nProvider({
+  children,
+  initialLanguage = "ar",
+  initialDir = "rtl",
+}: {
+  children: ReactNode;
+  initialLanguage?: Language;
+  initialDir?: "rtl" | "ltr";
+}) {
+  const [language, setLanguage] = useState<Language>(initialLanguage);
+  const [dir, setDir] = useState<"rtl" | "ltr">(initialDir);
+
+  // Keep the shell in sync when the user's saved theme setting arrives (it is
+  // loaded asynchronously after auth resolves).
+  useEffect(() => {
+    setLanguage(initialLanguage);
+    setDir(initialDir);
+  }, [initialLanguage, initialDir]);
 
   const toggleLanguage = () => {
-    setLanguage(language === "ar" ? "en" : "en");
+    setLanguage(language === "ar" ? "en" : "ar");
     setDir(dir === "rtl" ? "ltr" : "rtl");
   };
 
