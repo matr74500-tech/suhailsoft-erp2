@@ -14,6 +14,7 @@ import { errorMessage } from "@/lib/utils";
 import { useInventory } from "@/hooks/use-inventory";
 import type { Tables } from "@/integrations/supabase/types";
 import { enqueueRpc } from "@/lib/offline/rpc-queue";
+import { formatMoney } from "@/lib/money";
 
 import { uniqueChannelName } from "@/lib/realtime";
 type ElectronicWalletRow = { id: string; name: string; current_balance: number | string };
@@ -613,7 +614,7 @@ function CashPage() {
                                 : "text-destructive"
                           }
                         >
-                          {difference === null ? "—" : `${difference.toFixed(2)} ${currency.code}`}
+                          {difference === null ? "—" : `${formatMoney(difference, currency.code)}`}
                         </strong>
                       </div>
                     </div>
@@ -758,9 +759,7 @@ function CashPage() {
                   </div>
                   <div className="flex justify-between text-sm">
                     <span>الرصيد المتوقع</span>
-                    <strong>
-                      {expected.toFixed(2)} {currency.code}
-                    </strong>
+                    <strong>{formatMoney(expected, currency.code)}</strong>
                   </div>
                   <div className="flex justify-between text-sm">
                     <span>الفرق</span>
@@ -773,7 +772,7 @@ function CashPage() {
                             : "text-destructive"
                       }
                     >
-                      {difference === null ? "—" : `${difference.toFixed(2)} ${currency.code}`}
+                      {difference === null ? "—" : `${formatMoney(difference, currency.code)}`}
                     </strong>
                   </div>
                   {closing && (
@@ -941,7 +940,7 @@ function CashPage() {
                         dir="ltr"
                         className={`p-3 text-start font-bold tabular-nums ${Number(transaction.amount) > 0 ? "text-success" : "text-destructive"}`}
                       >
-                        {Number(transaction.amount).toFixed(2)} {transaction.currency_code}
+                        {formatMoney(Number(transaction.amount), transaction.currency_code)}
                       </td>
                     </tr>
                   ))}

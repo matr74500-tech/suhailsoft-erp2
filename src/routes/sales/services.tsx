@@ -16,7 +16,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/lib/use-auth";
-import { formatNumber } from "@/lib/arabic";
+import { formatMoney, formatNumber } from "@/lib/money";
 import { standardizeSearchDigits } from "@/lib/dashboard-search";
 import {
   SERVICE_MATERIAL_POLICY,
@@ -300,10 +300,10 @@ function ServiceLedger({
             disabled={loading}
             onClick={() =>
               printText("كشف الأعمال والخدمات · الصفحة " + (page + 1), [
-                `إجماليات النتائج المعتمدة: الإيراد ${formatNumber(data.revenue_yer)}، التكاليف ${formatNumber(data.cost_yer)}، الصافي ${formatNumber(data.net_yer)} ر.ي`,
+                `إجماليات النتائج المعتمدة: الإيراد ${formatMoney(data.revenue_yer)}، التكاليف ${formatMoney(data.cost_yer)}، الصافي ${formatMoney(data.net_yer)}`,
                 ...data.rows.map(
                   (r) =>
-                    `#${r.number} · ${r.service_date} · ${r.service_name} · ${r.received_by} · ${serviceLabel(SERVICE_STATUS, r.status)} · ${formatNumber(r.net_profit)} ${r.currency_code}`,
+                    `#${r.number} · ${r.service_date} · ${r.service_name} · ${r.received_by} · ${serviceLabel(SERVICE_STATUS, r.status)} · ${formatMoney(r.net_profit, r.currency_code)}`,
                 ),
               ])
             }
@@ -417,7 +417,7 @@ function ServiceLedger({
         ).map(([label, amount]) => (
           <div key={label} className="rounded-lg border bg-card p-3">
             <p className="text-sm text-muted-foreground">{label}</p>
-            <strong>{formatNumber(amount)} ر.ي</strong>
+            <strong>{formatMoney(amount)}</strong>
           </div>
         ))}
       </section>
@@ -468,7 +468,7 @@ function ServiceLedger({
                       row.service_date,
                       `المستلم: ${row.received_by}`,
                       `الكمية: ${row.quantity}`,
-                      `المبلغ: ${formatNumber(row.revenue)} ${row.currency_code}`,
+                      `المبلغ: ${formatMoney(row.revenue, row.currency_code)}`,
                       `الدفع: ${serviceLabel(SERVICE_PAYMENTS, row.payment_method)} · الحالة: ${serviceLabel(SERVICE_STATUS, row.status)}`,
                     ])
                   }

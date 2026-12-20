@@ -78,7 +78,7 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import { formatNumber as formatRequiredNumber } from "@/lib/arabic";
+import { formatNumber as formatRequiredNumber } from "@/lib/money";
 
 function formatNumber(value: number | null | undefined): string {
   return formatRequiredNumber(value ?? 0);

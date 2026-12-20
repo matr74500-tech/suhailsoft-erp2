@@ -24,6 +24,7 @@ import { findByCode, num, readSheet, str, toBaseQty } from "@/lib/inventory-util
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { sendOrQueueRpc } from "@/lib/offline/rpc-queue";
+import { formatMoney } from "@/lib/money";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -382,7 +383,7 @@ ${priceChanges.join("\n")}`);
           <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-3">
             <CardTitle className="text-sm font-medium">أصناف الفاتورة</CardTitle>
             <CardDescription className="text-xs text-muted-foreground">
-              {lines.length} صنف · الإجمالي {total.toFixed(2)} ر.ي
+              {lines.length} صنف · الإجمالي {formatMoney(total)}
             </CardDescription>
           </CardHeader>
           <CardContent className="p-0 overflow-x-auto">
@@ -511,7 +512,7 @@ ${priceChanges.join("\n")}`);
             <CardFooter className="border-t px-5 py-4">
               <div className="flex justify-between items-center">
                 <span className="text-lg font-bold">الإجمالي النهائي:</span>
-                <span className="text-2xl font-bold text-primary">{total.toFixed(2)} ر.ي</span>
+                <span className="text-2xl font-bold text-primary">{formatMoney(total)}</span>
               </div>
             </CardFooter>
           )}
@@ -596,7 +597,7 @@ ${priceChanges.join("\n")}`);
                   </div>
                 </div>
                 <div className="text-right font-mono text-sm font-semibold">
-                  {Number(h.total).toFixed(2)} ر.ي
+                  {formatMoney(Number(h.total))}
                 </div>
                 <span className="text-xs text-muted-foreground">
                   {new Date(h.created_at).toLocaleDateString("ar")}

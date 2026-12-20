@@ -5,6 +5,7 @@ import { Printer, Package } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useInventory } from "@/hooks/use-inventory";
 import { PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
+import { formatMoney } from "@/lib/money";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -146,7 +147,7 @@ function CatalogPage() {
               )}
               {canField(tier) && (
                 <div className="mt-1 text-lg font-bold text-primary">
-                  {Number(p[tier])} <span className="text-xs">ر.ي</span>
+                  {formatMoney(Number(p[tier]))}
                 </div>
               )}
             </div>

@@ -17,6 +17,7 @@ import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/use-auth";
 import { errorMessage } from "@/lib/utils";
+import { formatMoney } from "@/lib/money";
 import { useInventory } from "@/hooks/use-inventory";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
@@ -344,8 +345,7 @@ function SalesRepsPage() {
     }
   }
 
-  const fmtMoney = (val: number) =>
-    val.toLocaleString("ar", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " ريال";
+  const fmtMoney = (val: number) => formatMoney(val);
 
   const repMap = useMemo(() => new Map(reps.map((r) => [r.id, r.name])), [reps]);
 

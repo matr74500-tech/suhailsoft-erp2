@@ -40,6 +40,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
 import { getPrivateSnapshot, savePrivateSnapshot } from "@/lib/offline/inventory-cache";
+import { formatMoney } from "@/lib/money";
 import { isContactPickerSupported, pickPhoneContact } from "@/lib/contacts";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
@@ -920,7 +921,7 @@ function CustomerDirectory({
                         {inactive && <div className="font-semibold text-warning">عميل غير نشط</div>}
                         {c.customer_type === "credit" && (
                           <div>
-                            سقف المديونية: {c.credit_limit} ر.ي{" "}
+                            سقف المديونية: {formatMoney(c.credit_limit)}
                             {overLimit && (
                               <span className="text-destructive font-bold text-xs">
                                 (متجاوز الحد!)
@@ -960,7 +961,7 @@ function CustomerDirectory({
                             onClick={() =>
                               sendWhatsApp(
                                 c,
-                                `مرحباً بك يا ${c.name}، نود تذكيركم بأن رصيدكم الحالي هو ${c.balance} ر.ي. شكراً لتعاملكم معنا (مكتبة ومحلات الإخوة).`,
+                                `مرحباً بك يا ${c.name}، نود تذكيركم بأن رصيدكم الحالي هو ${formatMoney(c.balance)} ر.ي. شكراً لتعاملكم معنا (مكتبة ومحلات الإخوة).`,
                               )
                             }
                           >
@@ -1043,7 +1044,7 @@ function CustomerDirectory({
                       for (const c of overdueList) {
                         const message =
                           c.balance > 0
-                            ? `مرحباً ${c.name}، نود تذكيركم بالرصيد المستحق ${c.balance} ر.ي. يسعدنا تواصلكم.`
+                            ? `مرحباً ${c.name}، نود تذكيركم بالرصيد المستحق ${formatMoney(c.balance)} ر.ي. يسعدنا تواصلكم.`
                             : `مرحباً ${c.name}، نفتقد زيارتكم ونسعد بخدمتكم من جديد.`;
                         sendWhatsApp(c, message);
                       }
@@ -1155,7 +1156,9 @@ function CustomerDirectory({
                         </div>
                         <div className="flex items-center gap-3 text-left">
                           <div>
-                            <div className="font-bold text-foreground">{p.totalAmount} ر.ي</div>
+                            <div className="font-bold text-foreground">
+                              {formatMoney(p.totalAmount)}
+                            </div>
                             <div className="text-xs text-muted-foreground">
                               {p.status === "active"
                                 ? "نشطة"
@@ -1536,12 +1539,14 @@ function CustomerDirectory({
                 <div>
                   <div className="text-xs text-muted-foreground">الرصيد الحالي</div>
                   <div className="text-2xl font-bold text-primary">
-                    {selectedCustomer.balance} ر.ي
+                    {formatMoney(selectedCustomer.balance)}
                   </div>
                 </div>
                 <div>
                   <div className="text-xs text-muted-foreground">سقف المديونية</div>
-                  <div className="text-2xl font-bold">{selectedCustomer.credit_limit} ر.ي</div>
+                  <div className="text-2xl font-bold">
+                    {formatMoney(selectedCustomer.credit_limit)}
+                  </div>
                 </div>
               </div>
               <div className="rounded-xl border border-dashed p-4 text-center text-sm text-muted-foreground">
@@ -1552,7 +1557,7 @@ function CustomerDirectory({
                 <div className="rounded-lg border divide-y text-sm">
                   <div className="p-3 flex justify-between items-center text-muted-foreground">
                     <span>رصيد افتتاح الحساب</span>
-                    <span>0 ر.ي</span>
+                    <span>{formatMoney(0)}</span>
                   </div>
                   {vouchers
                     .filter((v) => v.customerId === selectedCustomer.id && v.status === "posted")
@@ -1583,7 +1588,7 @@ function CustomerDirectory({
                   onClick={() =>
                     sendWhatsApp(
                       selectedCustomer,
-                      `كشف حساب العميل ${selectedCustomer.name}: الرصيد الحالي هو ${selectedCustomer.balance} ر.ي. (مكتبة ومحلات الإخوة).`,
+                      `كشف حساب العميل ${selectedCustomer.name}: الرصيد الحالي هو ${formatMoney(selectedCustomer.balance)} ر.ي. (مكتبة ومحلات الإخوة).`,
                     )
                   }
                 >

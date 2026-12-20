@@ -33,6 +33,7 @@ import { AppShell } from "@/components/AppShell";
 import { BarcodeScanner } from "@/components/BarcodeScanner";
 import { QuickServiceButton } from "@/components/services/ServiceOrderForm";
 import { useInventory, type Product } from "@/hooks/use-inventory";
+import { todayISO, useDefaultTodayDate, useSystemTimezone } from "@/lib/dates";
 import { useAuth } from "@/lib/use-auth";
 import { useUiTheme } from "@/hooks/use-ui-theme";
 import { unitsForProduct, unitFactor } from "@/lib/product-units";
@@ -214,6 +215,7 @@ function SalesScreen() {
   const unconfirmed = useUnconfirmedSales(session?.user.id);
   const isCurrentSaleOwner = useActiveSaleOwner(session?.user.id);
   const { setting: uiSetting } = useUiTheme();
+  const tz = useSystemTimezone();
   const { products, warehouses, qty, reload, currencies, exchangeRates, settings, shelfStock } =
     useInventory();
   useEffect(() => {
@@ -271,9 +273,7 @@ function SalesScreen() {
   const [tax, setTax] = useState("0");
   const [busy, setBusy] = useState(false);
   const [draftId, setDraftId] = useState<string | null>(null);
-  const [documentDate, setDocumentDate] = useState<string>(() =>
-    new Date().toISOString().slice(0, 10),
-  );
+  const [documentDate, setDocumentDate] = useDefaultTodayDate();
   const [isBackdated, setIsBackdated] = useState(false);
   const [backdateReason, setBackdateReason] = useState("");
   const savingRef = useRef(false);
@@ -952,7 +952,7 @@ function SalesScreen() {
           note: item.note || null,
         })),
         _document_date: documentDate || null,
-        _is_backdated: isBackdated || documentDate !== new Date().toISOString().slice(0, 10),
+        _is_backdated: isBackdated || documentDate !== todayISO(tz),
         _backdate_reason: backdateReason.trim() || null,
         _manual_number: null,
       };
@@ -1418,11 +1418,7 @@ function SalesScreen() {
       is_backdated?: boolean | null;
       backdate_reason?: string | null;
     };
-    setDocumentDate(
-      invExt.document_date ??
-        invoice.created_at?.slice(0, 10) ??
-        new Date().toISOString().slice(0, 10),
-    );
+    setDocumentDate(invExt.document_date ?? invoice.created_at?.slice(0, 10) ?? todayISO(tz));
     setIsBackdated(Boolean(invExt.is_backdated));
     setBackdateReason(invExt.backdate_reason ?? "");
     toast.success(`تم تحميل مسودة الفاتورة #${invoice.number}`);
@@ -2069,11 +2065,11 @@ function SalesScreen() {
                 <Input
                   type="date"
                   value={documentDate}
-                  max={new Date().toISOString().slice(0, 10)}
+                  max={todayISO(tz)}
                   onChange={(e) => {
                     const v = e.target.value;
                     setDocumentDate(v);
-                    const today = new Date().toISOString().slice(0, 10);
+                    const today = todayISO(tz);
                     if (v && v < today) setIsBackdated(true);
                     else if (v === today) setIsBackdated(false);
                   }}

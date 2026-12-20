@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
+import { todayISO, useSystemTimezone } from "@/lib/dates";
 
 export const Route = createFileRoute("/accounting/fx-revaluation")({
   head: () => ({
@@ -40,6 +41,7 @@ function FxRevaluationPage() {
   const [currencies, setCurrencies] = useState<Tables<"currencies">[]>([]);
   const [rates, setRates] = useState<Record<string, string>>({});
   const [results, setResults] = useState<FxRevaluationResult[]>([]);
+  const tz = useSystemTimezone();
 
   useEffect(() => {
     supabase
@@ -100,7 +102,7 @@ function FxRevaluationPage() {
       .insert({
         fiscal_year_id: fy.id,
         fiscal_period_id: fp.id,
-        entry_date: new Date().toISOString().slice(0, 10),
+        entry_date: todayISO(tz),
         entry_type: "fx_revaluation",
         description: "إعادة تقييم العملات",
         status: "posted",

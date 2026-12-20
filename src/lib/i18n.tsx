@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from "react";
+import { configureAppLocale } from "./money";
 
 export type Language = "ar" | "en";
 
@@ -43,6 +44,7 @@ export function I18nProvider({
   };
 
   useEffect(() => {
+    configureAppLocale(language);
     document.documentElement.lang = language;
     document.documentElement.dir = dir;
   }, [language, dir]);

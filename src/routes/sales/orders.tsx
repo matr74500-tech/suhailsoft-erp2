@@ -51,6 +51,8 @@ import {
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { useInventory, type Product } from "@/hooks/use-inventory";
+import { todayISO, useDefaultTodayDate, useSystemTimezone } from "@/lib/dates";
+import { formatMoney } from "@/lib/money";
 import { useAuth } from "@/lib/use-auth";
 import { findByCode, PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
 import { supabase } from "@/integrations/supabase/client";
@@ -168,6 +170,7 @@ function SalesOrdersPage() {
   const { canAction, session } = useAuth();
   const user = session?.user;
   const { products: inventoryProducts, qty } = useInventory();
+  const tz = useSystemTimezone();
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [reps, setReps] = useState<SalesRep[]>([]);
@@ -177,7 +180,7 @@ function SalesOrdersPage() {
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [selectedRep, setSelectedRep] = useState<string>("");
   const [selectedWarehouse, setSelectedWarehouse] = useState<string>("");
-  const [orderDate, setOrderDate] = useState(new Date().toISOString().slice(0, 10));
+  const [orderDate, setOrderDate] = useDefaultTodayDate();
   const [deliveryDate, setDeliveryDate] = useState("");
   const [notes, setNotes] = useState("");
   const [terms, setTerms] = useState("");
@@ -492,7 +495,7 @@ function SalesOrdersPage() {
     setCart([]);
     setSelectedCustomer(null);
     setSelectedRep("");
-    setOrderDate(new Date().toISOString().slice(0, 10));
+    setOrderDate(todayISO(tz));
     setDeliveryDate("");
     setNotes("");
     setTerms("");
@@ -811,7 +814,7 @@ function SalesOrdersPage() {
                   <Separator />
                   <div className="flex justify-between text-xl font-bold text-primary">
                     <span>الإجمالي</span>
-                    <span>{totals.total.toFixed(2)} ر.ي</span>
+                    <span>{formatMoney(totals.total)}</span>
                   </div>
                 </CardContent>
               </Card>

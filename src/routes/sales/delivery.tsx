@@ -52,6 +52,8 @@ import {
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { useInventory, type Product } from "@/hooks/use-inventory";
+import { todayISO, useDefaultTodayDate, useSystemTimezone } from "@/lib/dates";
+import { formatMoney } from "@/lib/money";
 import { useAuth } from "@/lib/use-auth";
 import { findByCode, PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
 import { supabase } from "@/integrations/supabase/client";
@@ -178,6 +180,7 @@ function DeliveryNotesPage() {
   const { canAction, session } = useAuth();
   const user = session?.user;
   const { products: inventoryProducts, qty } = useInventory();
+  const tz = useSystemTimezone();
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [reps, setReps] = useState<SalesRep[]>([]);
@@ -189,7 +192,7 @@ function DeliveryNotesPage() {
   const [selectedRep, setSelectedRep] = useState<string>("");
   const [selectedWarehouse, setSelectedWarehouse] = useState<string>("");
   const [selectedInvoice, setSelectedInvoice] = useState<SalesInvoice | null>(null);
-  const [deliveryDate, setDeliveryDate] = useState(new Date().toISOString().slice(0, 10));
+  const [deliveryDate, setDeliveryDate] = useDefaultTodayDate();
   const [driverName, setDriverName] = useState("");
   const [vehicleNo, setVehicleNo] = useState("");
   const [deliveryAddress, setDeliveryAddress] = useState("");
@@ -511,7 +514,7 @@ function DeliveryNotesPage() {
     setSelectedCustomer(null);
     setSelectedRep("");
     setSelectedInvoice(null);
-    setDeliveryDate(new Date().toISOString().slice(0, 10));
+    setDeliveryDate(todayISO(tz));
     setDriverName("");
     setVehicleNo("");
     setDeliveryAddress("");
@@ -818,7 +821,7 @@ function DeliveryNotesPage() {
                   <Separator />
                   <div className="flex justify-between text-xl font-bold text-success">
                     <span>للإيداع</span>
-                    <span>{totals.subtotal.toFixed(2)} ر.ي</span>
+                    <span>{formatMoney(totals.subtotal)}</span>
                   </div>
                 </CardContent>
               </Card>

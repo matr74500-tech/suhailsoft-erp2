@@ -12,6 +12,8 @@ import { invoiceLocation } from "@/lib/invoice-location";
 import { catalogMatcher } from "@/lib/catalog-search";
 import { useHeldCarts } from "@/hooks/use-held-carts";
 import { availableProductsFirst } from "@/lib/sales-product-order";
+import { todayISO, useSystemTimezone } from "@/lib/dates";
+import { formatMoney } from "@/lib/money";
 
 import { useSalesCustomers, type SalesCustomer as Customer } from "@/hooks/use-sales-customers";
 import {
@@ -192,6 +194,7 @@ function POSScreen() {
   const isCurrentSaleOwner = useActiveSaleOwner(session?.user.id);
   const user = session?.user;
   const { setting: theme } = useUiTheme();
+  const tz = useSystemTimezone();
   const [productPage, setProductPage] = useState(1);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [selectedCategory, setSelectedCategory] = useState("all");
@@ -651,7 +654,7 @@ function POSScreen() {
                 number: invoice.number,
                 display_number: invoice.number,
                 total_yer: totals.total,
-                document_date: new Date().toISOString().slice(0, 10),
+                document_date: todayISO(tz),
                 customer_name: draft.customerName,
                 customer_id: draft.customerId,
               },
@@ -692,7 +695,7 @@ function POSScreen() {
                   number: invoice.number,
                   display_number: invoice.number,
                   total_yer: totals.total,
-                  document_date: new Date().toISOString().slice(0, 10),
+                  document_date: todayISO(tz),
                   customer_name: draft.customerName,
                   customer_id: draft.customerId,
                 },
@@ -1099,7 +1102,7 @@ function POSScreen() {
                         </div>
                         <div className="text-xs text-muted-foreground">{product.code}</div>
                         <div className="text-xs font-bold text-primary">
-                          {Number(product.price).toFixed(2)} ر.ي
+                          {formatMoney(Number(product.price))}
                         </div>
                         <div
                           className={cn("text-xs", available ? "text-success" : "text-destructive")}
@@ -1294,7 +1297,7 @@ function POSScreen() {
                         <div className="flex-1 text-start">
                           <div className="text-xs font-medium">
                             {h.cart.length} أصناف -{" "}
-                            {h.cart.reduce((s, i) => s + i.price * i.qty, 0).toFixed(2)} ر.ي
+                            {formatMoney(h.cart.reduce((s, i) => s + i.price * i.qty, 0))}
                           </div>
                           <div className="text-xs text-muted-foreground">
                             {customerLookup.customers.find((c) => c.id === h.customer?.id)?.name ||
@@ -1347,7 +1350,7 @@ function POSScreen() {
                   <Separator />
                   <div className="flex justify-between text-xl font-bold">
                     <span>الإجمالي</span>
-                    <span>{totals.total.toFixed(2)} ر.ي</span>
+                    <span>{formatMoney(totals.total)}</span>
                   </div>
 
                   {/* Customer */}
@@ -1591,7 +1594,7 @@ function POSScreen() {
                                 ? "الزيادة النقدية كدخل إضافي"
                                 : "الزيادة كدخل إضافي"
                               : "المبلغ الناقص"}
-                            : {Math.abs(change).toFixed(2)} ر.ي
+                            : {formatMoney(Math.abs(change))}
                           </div>
                         </>
                       )}
@@ -1748,7 +1751,7 @@ function CustomerSelector({
               <div className="flex-1 text-start">
                 <div className="font-medium">{c.name}</div>
                 <div className="text-xs text-muted-foreground">
-                  {c.phone || "بدون هاتف"} • رصيد: {c.balance_yer?.toFixed(2) || "0"} ر.ي
+                  {c.phone || "بدون هاتف"} • رصيد: {formatMoney(c.balance_yer ?? 0)}
                 </div>
               </div>
             </Button>

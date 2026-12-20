@@ -49,8 +49,10 @@ import { toast } from "sonner";
 import { SalesDocumentHeader, SalesTotals } from "@/components/SalesWorkspace";
 import { AppShell } from "@/components/AppShell";
 import { QuickServiceButton } from "@/components/services/ServiceOrderForm";
-import { useInventory, type Product } from "@/hooks/use-inventory";
+import { todayISO, formatSystemDate, useSystemTimezone } from "@/lib/dates";
+import { formatMoney, formatNumber } from "@/lib/money";
 import { useAuth } from "@/lib/use-auth";
+import { useInventory, type Product } from "@/hooks/use-inventory";
 import {
   findByCode,
   getMinimumSalePrice,
@@ -106,7 +108,6 @@ import {
 } from "@/components/ui/table";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { formatCurrency, formatNumber } from "@/lib/arabic";
 
 export const Route = createFileRoute("/sales/quick")({
   head: () => ({
@@ -170,6 +171,7 @@ function QuickSaleScreen() {
   const unconfirmed = useUnconfirmedSales(session?.user.id);
   const isCurrentSaleOwner = useActiveSaleOwner(session?.user.id);
   const { products, qty, settings, warehouses, exchangeRates, shelfStock, reload } = useInventory();
+  const tz = useSystemTimezone();
   const { customers, offline, missingOffline, upsertCustomer } = useSalesCustomers();
   const [cart, setCart] = useState<CartItem[]>([]);
   useEffect(() => {
@@ -575,11 +577,11 @@ function QuickSaleScreen() {
           `العميل: ${selectedCustomer?.name || "نقدي"}`,
           ...cart.map(
             (item) =>
-              `${item.product.name} × ${item.qty} = ${(item.price * item.qty - item.lineDiscountYER).toFixed(2)} ر.ي`,
+              `${item.product.name} × ${item.qty} = ${formatMoney(item.price * item.qty - item.lineDiscountYER)}`,
           ),
-          `الخصم: ${totals.invoiceDiscount.toFixed(2)} ر.ي`,
-          `الضريبة: ${totals.tax.toFixed(2)} ر.ي`,
-          `الإجمالي: ${totals.total.toFixed(2)} ر.ي`,
+          `الخصم: ${formatMoney(totals.invoiceDiscount)}`,
+          `الضريبة: ${formatMoney(totals.tax)}`,
+          `الإجمالي: ${formatMoney(totals.total)}`,
         ].join("\n");
         setLastInvoice({
           number: String(invoiceNumber),
@@ -633,7 +635,7 @@ function QuickSaleScreen() {
               number: invoice.number,
               display_number: invoice.number,
               total_yer: totals.total,
-              document_date: new Date().toISOString().slice(0, 10),
+              document_date: todayISO(tz),
               customer_name: draft.customerName,
               customer_id: draft.customerId,
             },
@@ -673,7 +675,7 @@ function QuickSaleScreen() {
                 number: invoice.number,
                 display_number: invoice.number,
                 total_yer: totals.total,
-                document_date: new Date().toISOString().slice(0, 10),
+                document_date: todayISO(tz),
                 customer_name: draft.customerName,
                 customer_id: draft.customerId,
               },
@@ -1048,7 +1050,7 @@ function QuickSaleScreen() {
                       </div>
                     </div>
                     <span className="font-bold tabular-nums text-primary">
-                      {p.price.toFixed(2)} ر.ي
+                      {formatMoney(p.price)}
                     </span>
                     <Plus className="size-4" />
                   </Button>
@@ -1353,7 +1355,7 @@ function QuickSaleScreen() {
                         className="w-24 text-center font-bold tabular-nums"
                       />
                       <span className="text-xs text-muted-foreground">
-                        الضريبة: {totals.tax.toFixed(2)} ر.ي (على المجموع بعد الخصم)
+                        الضريبة: {formatMoney(totals.tax)} (على المجموع بعد الخصم)
                       </span>
                     </div>
                   </div>
@@ -1559,7 +1561,7 @@ function QuickSaleScreen() {
                     <div className="flex-1 text-right">
                       <div className="font-medium">{c.name}</div>
                       <div className="text-xs text-muted-foreground">
-                        رصيد: {formatNumber(c.balance_yer || 0)} ر.ي
+                        رصيد: {formatMoney(c.balance_yer || 0)}
                       </div>
                     </div>
                   </Button>
@@ -1717,10 +1719,10 @@ function QuickSaleScreen() {
                     <div className="font-medium">#{h.id.slice(0, 8)}</div>
                     <div className="text-sm text-muted-foreground">
                       {customers.find((c) => c.id === h.customer?.id)?.name || "نقدي"} •{" "}
-                      {formatNumber(h.total)} ر.ي
+                      {formatMoney(h.total)}
                     </div>
                     <div className="text-xs text-muted-foreground">
-                      {new Date(h.createdAt).toLocaleString("ar-SA")}
+                      {formatSystemDate(h.createdAt, tz, "datetime")}
                     </div>
                   </div>
                   <div className="flex gap-1">

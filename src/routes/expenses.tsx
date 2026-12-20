@@ -10,6 +10,7 @@ import { errorMessage } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
+import { formatMoney } from "@/lib/money";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -235,9 +236,6 @@ function ExpensesPage() {
     }
   }
 
-  const fmtMoney = (val: number, code: string) =>
-    val.toLocaleString("ar", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " " + code;
-
   const fmtDate = (val: string | null) => {
     if (!val) return "—";
     try {
@@ -270,7 +268,7 @@ function ExpensesPage() {
             <h2 className="font-bold text-lg">ملخص المصروفات</h2>
             <p className="text-sm text-muted-foreground">
               إجمالي المصروفات المعروضة:{" "}
-              <span className="font-medium">{fmtMoney(totalExpenses, "YER")}</span>
+              <span className="font-medium">{formatMoney(totalExpenses, "YER")}</span>
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -348,7 +346,7 @@ function ExpensesPage() {
           <div className="border-b p-4">
             <h2 className="font-bold">سجل المصروفات</h2>
             <p className="text-sm text-muted-foreground">
-              {filteredExpenses.length} مصروف · {fmtMoney(totalExpenses, "YER")} إجمالي
+              {filteredExpenses.length} مصروف · {formatMoney(totalExpenses, "YER")} إجمالي
             </p>
           </div>
           {loading ? (
@@ -377,7 +375,7 @@ function ExpensesPage() {
                     <span
                       className={`font-medium ${Number(exp.amount) >= 0 ? "text-destructive" : ""}`}
                     >
-                      -{fmtMoney(Math.abs(Number(exp.amount)), exp.currency_code)}
+                      -{formatMoney(Math.abs(Number(exp.amount)), exp.currency_code)}
                     </span>
                     {exp.cash_transaction_id && (
                       <span className="text-xs text-muted-foreground">مرتبط بالصندوق</span>

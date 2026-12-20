@@ -14,6 +14,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
+import { todayISO, useSystemTimezone } from "@/lib/dates";
 
 export const Route = createFileRoute("/wallets")({
   head: () => ({
@@ -62,6 +63,7 @@ function WalletsPage() {
   const [movements, setMovements] = useState<Movement[]>([]);
   const [movementsLoading, setMovementsLoading] = useState(false);
   const [actuals, setActuals] = useState<Record<string, number>>({});
+  const tz = useSystemTimezone();
 
   async function loadWallets() {
     setLoading(true);
@@ -169,7 +171,7 @@ function WalletsPage() {
       {
         p_wallet_id: walletId,
         p_actual: actual,
-        p_business_date: new Date().toISOString().slice(0, 10),
+        p_business_date: todayISO(tz),
       } as never,
     );
     setSaving(false);

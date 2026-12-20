@@ -47,6 +47,8 @@ import {
 } from "@/components/ui/table";
 import { useAuth } from "@/lib/use-auth";
 import { useInventory } from "@/hooks/use-inventory";
+import { formatSystemDate, toDateOnly, useSystemTimezone } from "@/lib/dates";
+import { formatNumber } from "@/lib/money";
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
 import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
@@ -131,26 +133,12 @@ function safeStr(v: unknown): string {
   return String(v ?? "").trim();
 }
 
-function formatNum(n: number): string {
-  return Number.isFinite(n) ? n.toLocaleString("en-US", { maximumFractionDigits: 2 }) : "0";
-}
-
-function formatDate(iso?: string | null): string {
-  if (!iso) return "-";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "-";
-  return d.toLocaleString("ar-YE", { dateStyle: "short", timeStyle: "short" });
-}
-
-function toDateOnly(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toISOString().slice(0, 10);
-}
-
 function AccountStatementsPage() {
   const { canAction } = useAuth();
+  const tz = useSystemTimezone();
   const { settings, currencies } = useInventory();
+
+  const formatDate = (iso?: string | null) => formatSystemDate(iso ?? null, tz, "datetime");
 
   const [tab, setTab] = useState<"customers" | "suppliers">("customers");
   const [loading, setLoading] = useState(true);
@@ -472,8 +460,8 @@ function AccountStatementsPage() {
     let filtered = rows;
     if (typeFilter !== "all") filtered = filtered.filter((r) => r.type === typeFilter);
     if (currencyFilter !== "ALL") filtered = filtered.filter((r) => r.currency === currencyFilter);
-    if (dateFrom) filtered = filtered.filter((r) => toDateOnly(r.at) >= dateFrom);
-    if (dateTo) filtered = filtered.filter((r) => toDateOnly(r.at) <= dateTo);
+    if (dateFrom) filtered = filtered.filter((r) => toDateOnly(r.at, tz) >= dateFrom);
+    if (dateTo) filtered = filtered.filter((r) => toDateOnly(r.at, tz) <= dateTo);
     filtered.sort((a, b) => {
       const da = new Date(a.at).getTime();
       const db = new Date(b.at).getTime();
@@ -537,8 +525,8 @@ function AccountStatementsPage() {
     let filtered = rows;
     if (typeFilter !== "all") filtered = filtered.filter((r) => r.type === typeFilter);
     if (currencyFilter !== "ALL") filtered = filtered.filter((r) => r.currency === currencyFilter);
-    if (dateFrom) filtered = filtered.filter((r) => toDateOnly(r.at) >= dateFrom);
-    if (dateTo) filtered = filtered.filter((r) => toDateOnly(r.at) <= dateTo);
+    if (dateFrom) filtered = filtered.filter((r) => toDateOnly(r.at, tz) >= dateFrom);
+    if (dateTo) filtered = filtered.filter((r) => toDateOnly(r.at, tz) <= dateTo);
     filtered.sort((a, b) => {
       const da = new Date(a.at).getTime();
       const db = new Date(b.at).getTime();
@@ -985,16 +973,16 @@ function AccountStatementsPage() {
       const lines = [
         `كشف حساب: ${selectedCustomer.name}`,
         `الهاتف: ${selectedCustomer.phone || "-"}`,
-        `الرصيد الحالي: ${formatNum(selectedCustomer.balance)} ر.ي`,
+        `الرصيد الحالي: ${formatNumber(selectedCustomer.balance)} ر.ي`,
         "---",
         ...customerRunning
           .slice(0, 30)
           .map(
             (r) =>
-              `${formatDate(r.at)} | ${r.docNo} | ${r.description} | مدين ${formatNum(r.debit)} | دائن ${formatNum(r.credit)} | رصيد ${formatNum(r.running)}`,
+              `${formatDate(r.at)} | ${r.docNo} | ${r.description} | مدين ${formatNumber(r.debit)} | دائن ${formatNumber(r.credit)} | رصيد ${formatNumber(r.running)}`,
           ),
         "---",
-        `إجمالي مدين: ${formatNum(customerTotals.debit)} | إجمالي دائن: ${formatNum(customerTotals.credit)} | الرصيد الختامي: ${formatNum(customerTotals.final)}`,
+        `إجمالي مدين: ${formatNumber(customerTotals.debit)} | إجمالي دائن: ${formatNumber(customerTotals.credit)} | الرصيد الختامي: ${formatNumber(customerTotals.final)}`,
       ];
       return lines.join("\n");
     }
@@ -1007,10 +995,10 @@ function AccountStatementsPage() {
           .slice(0, 30)
           .map(
             (r) =>
-              `${formatDate(r.at)} | ${r.docNo} | ${r.description} | مدين ${formatNum(r.debit)} | دائن ${formatNum(r.credit)} | رصيد ${formatNum(r.running)}`,
+              `${formatDate(r.at)} | ${r.docNo} | ${r.description} | مدين ${formatNumber(r.debit)} | دائن ${formatNumber(r.credit)} | رصيد ${formatNumber(r.running)}`,
           ),
         "---",
-        `إجمالي مدين: ${formatNum(supplierTotals.debit)} | إجمالي دائن: ${formatNum(supplierTotals.credit)} | الرصيد الختامي: ${formatNum(supplierTotals.final)}`,
+        `إجمالي مدين: ${formatNumber(supplierTotals.debit)} | إجمالي دائن: ${formatNumber(supplierTotals.credit)} | الرصيد الختامي: ${formatNumber(supplierTotals.final)}`,
       ];
       return lines.join("\n");
     }
@@ -1062,7 +1050,7 @@ function AccountStatementsPage() {
                   <CardTitle className="text-sm text-muted-foreground">إجمالي المستحقات</CardTitle>
                 </CardHeader>
                 <CardContent className="text-2xl font-bold">
-                  {formatNum(customerSummary.totalReceivable)} ر.ي
+                  {formatNumber(customerSummary.totalReceivable)} ر.ي
                 </CardContent>
               </Card>
               <Card>
@@ -1070,7 +1058,7 @@ function AccountStatementsPage() {
                   <CardTitle className="text-sm text-muted-foreground">إجمالي الدائن</CardTitle>
                 </CardHeader>
                 <CardContent className="text-2xl font-bold">
-                  {formatNum(customerSummary.totalCredit)} ر.ي
+                  {formatNumber(customerSummary.totalCredit)} ر.ي
                 </CardContent>
               </Card>
               <Card>
@@ -1078,7 +1066,7 @@ function AccountStatementsPage() {
                   <CardTitle className="text-sm text-muted-foreground">الصافي</CardTitle>
                 </CardHeader>
                 <CardContent className="text-2xl font-bold">
-                  {formatNum(customerSummary.net)} ر.ي
+                  {formatNumber(customerSummary.net)} ر.ي
                 </CardContent>
               </Card>
               <Card>
@@ -1149,7 +1137,7 @@ function AccountStatementsPage() {
                           )}
                         </div>
                         <div className="text-xs text-muted-foreground mt-1">{c.phone || "-"}</div>
-                        <div className="text-sm mt-1">الرصيد: {formatNum(c.balance)} ر.ي</div>
+                        <div className="text-sm mt-1">الرصيد: {formatNumber(c.balance)} ر.ي</div>
                       </button>
                     ))
                   )}
@@ -1205,11 +1193,11 @@ function AccountStatementsPage() {
                       </div>
                       <div>
                         <span className="text-muted-foreground">حد الائتمان: </span>
-                        {formatNum(selectedCustomer.creditLimit)} ر.ي
+                        {formatNumber(selectedCustomer.creditLimit)} ر.ي
                       </div>
                       <div>
                         <span className="text-muted-foreground">الرصيد الحالي: </span>
-                        <strong>{formatNum(selectedCustomer.balance)} ر.ي</strong>
+                        <strong>{formatNumber(selectedCustomer.balance)} ر.ي</strong>
                       </div>
                     </>
                   ) : (
@@ -1369,13 +1357,13 @@ function AccountStatementsPage() {
                             <TableCell className="font-mono text-xs">{r.docNo}</TableCell>
                             <TableCell>{r.description}</TableCell>
                             <TableCell className="text-left">
-                              {r.debit ? formatNum(r.debit) : "-"}
+                              {r.debit ? formatNumber(r.debit) : "-"}
                             </TableCell>
                             <TableCell className="text-left">
-                              {r.credit ? formatNum(r.credit) : "-"}
+                              {r.credit ? formatNumber(r.credit) : "-"}
                             </TableCell>
                             <TableCell className="text-left font-medium">
-                              {formatNum(r.running)}
+                              {formatNumber(r.running)}
                             </TableCell>
                           </TableRow>
                         ))}
@@ -1384,13 +1372,13 @@ function AccountStatementsPage() {
                   </div>
                   <div className="mt-4 grid gap-2 sm:grid-cols-3 text-sm">
                     <div className="rounded-lg bg-muted p-3">
-                      إجمالي المدين: <strong>{formatNum(customerTotals.debit)}</strong>
+                      إجمالي المدين: <strong>{formatNumber(customerTotals.debit)}</strong>
                     </div>
                     <div className="rounded-lg bg-muted p-3">
-                      إجمالي الدائن: <strong>{formatNum(customerTotals.credit)}</strong>
+                      إجمالي الدائن: <strong>{formatNumber(customerTotals.credit)}</strong>
                     </div>
                     <div className="rounded-lg bg-primary/10 p-3">
-                      الرصيد الختامي: <strong>{formatNum(customerTotals.final)}</strong>
+                      الرصيد الختامي: <strong>{formatNumber(customerTotals.final)}</strong>
                     </div>
                   </div>
                 </CardContent>
@@ -1413,7 +1401,7 @@ function AccountStatementsPage() {
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="text-2xl font-bold">
-                  {formatNum(supplierTotals.debit)} ر.ي
+                  {formatNumber(supplierTotals.debit)} ر.ي
                 </CardContent>
               </Card>
               <Card>
@@ -1423,7 +1411,7 @@ function AccountStatementsPage() {
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="text-2xl font-bold">
-                  {formatNum(supplierTotals.credit)} ر.ي
+                  {formatNumber(supplierTotals.credit)} ر.ي
                 </CardContent>
               </Card>
             </div>
@@ -1672,13 +1660,13 @@ function AccountStatementsPage() {
                             <TableCell className="font-mono text-xs">{r.docNo}</TableCell>
                             <TableCell>{r.description}</TableCell>
                             <TableCell className="text-left">
-                              {r.debit ? formatNum(r.debit) : "-"}
+                              {r.debit ? formatNumber(r.debit) : "-"}
                             </TableCell>
                             <TableCell className="text-left">
-                              {r.credit ? formatNum(r.credit) : "-"}
+                              {r.credit ? formatNumber(r.credit) : "-"}
                             </TableCell>
                             <TableCell className="text-left font-medium">
-                              {formatNum(r.running)}
+                              {formatNumber(r.running)}
                             </TableCell>
                           </TableRow>
                         ))}
@@ -1687,13 +1675,13 @@ function AccountStatementsPage() {
                   </div>
                   <div className="mt-4 grid gap-2 sm:grid-cols-3 text-sm">
                     <div className="rounded-lg bg-muted p-3">
-                      إجمالي المدين: <strong>{formatNum(supplierTotals.debit)}</strong>
+                      إجمالي المدين: <strong>{formatNumber(supplierTotals.debit)}</strong>
                     </div>
                     <div className="rounded-lg bg-muted p-3">
-                      إجمالي الدائن: <strong>{formatNum(supplierTotals.credit)}</strong>
+                      إجمالي الدائن: <strong>{formatNumber(supplierTotals.credit)}</strong>
                     </div>
                     <div className="rounded-lg bg-primary/10 p-3">
-                      الرصيد الختامي: <strong>{formatNum(supplierTotals.final)}</strong>
+                      الرصيد الختامي: <strong>{formatNumber(supplierTotals.final)}</strong>
                     </div>
                   </div>
                 </CardContent>

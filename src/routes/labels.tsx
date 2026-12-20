@@ -7,6 +7,7 @@ import { BarcodeSvg } from "@/components/BarcodeSvg";
 import { BarcodeScanner } from "@/components/BarcodeScanner";
 import { useInventory } from "@/hooks/use-inventory";
 import { matchesSearch } from "@/lib/arabic";
+import { formatMoney } from "@/lib/money";
 import { PRICE_TIERS, findByCode, type PriceKey } from "@/lib/inventory-utils";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -84,7 +85,7 @@ function LabelsPage() {
           ? p.name
           : o === "price"
             ? canField(tier)
-              ? `${Number(p[tier])} ر.ي`
+              ? `${formatMoney(Number(p[tier]))}`
               : ""
             : o === "code"
               ? (p.code ?? "")

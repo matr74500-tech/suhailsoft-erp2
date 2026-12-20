@@ -20,6 +20,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
 import { getPrivateSnapshot, savePrivateSnapshot } from "@/lib/offline/inventory-cache";
+import { formatMoney } from "@/lib/money";
 import { Badge } from "@/components/ui/badge";
 
 import { uniqueChannelName } from "@/lib/realtime";
@@ -505,7 +506,8 @@ function SuppliersPage() {
                     "مورد"}
                 </span>
                 <span>
-                  {mapping.last_cost} ر.ي {mapping.is_primary ? "· أساسي" : ""}
+                  {mapping.last_cost ? formatMoney(mapping.last_cost) : ""}
+                  {mapping.is_primary ? " · أساسي" : ""}
                 </span>
               </div>
             ))}

@@ -18,6 +18,7 @@ import { registerServiceWorker } from "@/lib/pwa-register";
 import { Toaster } from "@/components/ui/sonner";
 import { useUiTheme } from "@/hooks/use-ui-theme";
 import { I18nProvider } from "@/lib/i18n";
+import { SystemTimezoneBootstrap } from "@/lib/dates";
 
 function NotFoundComponent() {
   return (
@@ -130,6 +131,7 @@ function RootComponent() {
           initialDir={setting?.rtl_layout ? "rtl" : "ltr"}
         >
           <InventoryProvider>
+            <SystemTimezoneBootstrap />
             <Outlet />
             <Toaster position="top-center" richColors />
           </InventoryProvider>

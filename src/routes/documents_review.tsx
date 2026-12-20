@@ -38,6 +38,7 @@ import { useAuth } from "@/lib/use-auth";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { enqueueRpc } from "@/lib/offline/rpc-queue";
+import { formatMoney } from "@/lib/money";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -391,7 +392,7 @@ function DocumentsReview({
         let val = r[c];
         if (c === "created_at" || c === "document_date")
           val = typeof val === "string" ? val.slice(0, 10) : "";
-        if (c === "total_yer" || c === "amount") val = Number(val || 0).toLocaleString("ar-YE");
+        if (c === "total_yer" || c === "amount") val = formatMoney(Number(val || 0));
         if (c === "status") {
           const status = typeof val === "string" ? val : "";
           return STATUS_BADGE[status] || status;
@@ -466,9 +467,7 @@ function DocumentsReview({
         );
       case "total_yer":
       case "amount":
-        return (
-          <span className="font-mono tabular-nums">{Number(val || 0).toLocaleString("ar-YE")}</span>
-        );
+        return <span className="font-mono tabular-nums">{formatMoney(Number(val || 0))}</span>;
       case "created_at":
       case "document_date":
         return typeof val === "string" && val ? val.slice(0, 10) : "—";
@@ -570,9 +569,7 @@ function DocumentsReview({
             <CardHeader className="pb-2">
               <CardTitle className="text-sm font-medium text-muted-foreground">الإجمالي</CardTitle>
             </CardHeader>
-            <CardContent className="text-2xl font-bold">
-              {summary.total.toLocaleString("ar-YE")}
-            </CardContent>
+            <CardContent className="text-2xl font-bold">{formatMoney(summary.total)}</CardContent>
           </Card>
           <Card>
             <CardHeader className="pb-2">
@@ -1000,9 +997,7 @@ function Cell({ row, colKey }: { row: DocumentRow; colKey: string }) {
     }
     case "total_yer":
     case "amount":
-      return (
-        <span className="font-mono tabular-nums">{Number(val || 0).toLocaleString("ar-YE")}</span>
-      );
+      return <span className="font-mono tabular-nums">{formatMoney(Number(val || 0))}</span>;
     case "created_at":
     case "document_date":
       return typeof val === "string" && val ? val.slice(0, 10) : "—";

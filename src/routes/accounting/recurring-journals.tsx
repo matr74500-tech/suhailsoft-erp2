@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
+import { todayISO, useSystemTimezone } from "@/lib/dates";
 import type { Tables } from "@/integrations/supabase/types";
 import {
   Dialog,
@@ -45,11 +46,13 @@ function RecurringJournalsPage() {
   const [accounts, setAccounts] = useState<AccountOption[]>([]);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Tables<"recurring_journals"> | null>(null);
+  const tz = useSystemTimezone();
+  const today = todayISO(tz);
   const [form, setForm] = useState({
     name: "",
     description: "",
     frequency: "monthly",
-    next_run_date: new Date().toISOString().slice(0, 10),
+    next_run_date: today,
     end_date: "",
     entry_type: "manual",
     currency_code: "YER",
@@ -181,7 +184,7 @@ function RecurringJournalsPage() {
                 name: "",
                 description: "",
                 frequency: "monthly",
-                next_run_date: new Date().toISOString().slice(0, 10),
+                next_run_date: today,
                 end_date: "",
                 entry_type: "manual",
                 currency_code: "YER",

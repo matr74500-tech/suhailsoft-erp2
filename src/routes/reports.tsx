@@ -9,6 +9,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/use-auth";
 import { useInventory } from "@/hooks/use-inventory";
 import { writeSheet } from "@/lib/inventory-utils";
+import { formatMoney } from "@/lib/money";
 import type { Tables } from "@/integrations/supabase/types";
 
 import { uniqueChannelName } from "@/lib/realtime";
@@ -255,7 +256,7 @@ function ReportsPage() {
                     </div>
                   </div>
                   <strong>
-                    {Number(invoice.total_yer).toFixed(2)} ر.ي · مدفوع{" "}
+                    {formatMoney(Number(invoice.total_yer))} · مدفوع{" "}
                     {Number(invoice.paid_amount).toFixed(2)} {invoice.currency_code}
                   </strong>
                 </div>

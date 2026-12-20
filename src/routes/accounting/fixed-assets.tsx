@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { toast } from "sonner";
+import { todayISO, useSystemTimezone } from "@/lib/dates";
 import {
   Dialog,
   DialogContent,
@@ -44,13 +45,15 @@ export const Route = createFileRoute("/accounting/fixed-assets")({
 function FixedAssetsPage() {
   const [assets, setAssets] = useState<Tables<"fixed_assets">[]>([]);
   const [open, setOpen] = useState(false);
+  const tz = useSystemTimezone();
+  const today = todayISO(tz);
   const [form, setForm] = useState({
     code: "",
     name: "",
     account_id: "",
     cost: 0,
     useful_life_months: 60,
-    purchased_at: new Date().toISOString().slice(0, 10),
+    purchased_at: today,
   });
   const [accounts, setAccounts] = useState<AccountOption[]>([]);
 

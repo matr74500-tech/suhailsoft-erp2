@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { toast } from "sonner";
+import { useDefaultTodayDate } from "@/lib/dates";
 
 export const Route = createFileRoute("/accounting/journal-entry")({
   head: () => ({
@@ -36,7 +37,7 @@ export const Route = createFileRoute("/accounting/journal-entry")({
 type Line = { account_id: string; debit: number; credit: number; description: string };
 
 function JournalEntryPage() {
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useDefaultTodayDate();
   const [description, setDescription] = useState("");
   const [lines, setLines] = useState<Line[]>([
     { account_id: "", debit: 0, credit: 0, description: "" },

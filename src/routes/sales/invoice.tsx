@@ -49,6 +49,8 @@ import { SalesDocumentHeader, SalesTotals } from "@/components/SalesWorkspace";
 import { AppShell } from "@/components/AppShell";
 import { ProductSearch } from "@/components/ProductSearch";
 import { useInventory, type Product } from "@/hooks/use-inventory";
+import { todayISO, useDefaultTodayDate, useSystemTimezone } from "@/lib/dates";
+import { formatMoney } from "@/lib/money";
 import { useAuth } from "@/lib/use-auth";
 import {
   findByCode,
@@ -210,7 +212,8 @@ function SalesInvoiceScreen() {
     qty,
     cart,
   );
-  const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10));
+  const tz = useSystemTimezone();
+  const [invoiceDate, setInvoiceDate] = useDefaultTodayDate();
   const [dueDate, setDueDate] = useState("");
   const [paymentTerms, setPaymentTerms] = useState("cash");
   const [walletOptions, setWalletOptions] = useState<{ id: string; name: string }[]>([]);
@@ -953,7 +956,7 @@ function SalesInvoiceScreen() {
     setReceivedAmountYer(null);
     setSelectedCustomer(null);
     setSelectedRep("");
-    setInvoiceDate(new Date().toISOString().slice(0, 10));
+    setInvoiceDate(todayISO(tz));
     setDueDate("");
     setPaymentTerms("cash");
     setCurrency("YER");
@@ -1106,7 +1109,7 @@ function SalesInvoiceScreen() {
                         {customers.map((c) => (
                           <SelectItem key={c.id} value={c.id}>
                             {c.name} — {offline ? "آخر رصيد محفوظ" : "الرصيد"}:{" "}
-                            {c.balance_yer?.toFixed(2) || "0"} ر.ي
+                            {c.balance_yer ? formatMoney(c.balance_yer) : "0"}
                           </SelectItem>
                         ))}
                       </SelectContent>
@@ -1658,7 +1661,7 @@ function SalesInvoiceScreen() {
                   className="w-24 text-center font-bold tabular-nums"
                 />
                 <span className="text-muted-foreground text-sm">
-                  الضريبة المحسوبة: {totals.tax.toFixed(2)} ر.ي
+                  الضريبة المحسوبة: {formatMoney(totals.tax)}
                 </span>
               </div>
               <p className="text-xs text-muted-foreground">

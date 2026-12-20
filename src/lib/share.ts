@@ -224,8 +224,10 @@ export function downloadBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
+import { formatNumber as formatAppNumber } from "./money";
+
 export function formatNumber(n: number): string {
-  return Number.isFinite(n) ? n.toLocaleString("en-US", { maximumFractionDigits: 2 }) : "0";
+  return Number.isFinite(n) ? formatAppNumber(n) : "0";
 }
 
 export async function shareStatementAsFile(

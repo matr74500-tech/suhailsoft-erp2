@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
+import { todayISO, useSystemTimezone } from "@/lib/dates";
 import type { Tables } from "@/integrations/supabase/types";
 import {
   Dialog,
@@ -33,11 +34,13 @@ function ExchangeRatesPage() {
   const [currencies, setCurrencies] = useState<{ code: string; name_ar: string }[]>([]);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Tables<"exchange_rates"> | null>(null);
+  const tz = useSystemTimezone();
+  const today = todayISO(tz);
   const [form, setForm] = useState({
     from_currency: "",
     to_currency: "YER",
     rate: 1,
-    rate_date: new Date().toISOString().slice(0, 10),
+    rate_date: today,
     source: "",
   });
 

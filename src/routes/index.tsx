@@ -41,6 +41,7 @@ import { useInventory } from "@/hooks/use-inventory";
 import { useAuth } from "@/lib/use-auth";
 import { useHomeShortcuts } from "@/hooks/use-home-shortcuts";
 import { cn } from "@/lib/utils";
+import { formatMoney } from "@/lib/money";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DashboardSearch } from "@/components/DashboardSearch";
@@ -140,8 +141,7 @@ type RecentInvoice = Pick<
   Tables<"sales_invoices">,
   "id" | "number" | "customer_name" | "total_yer" | "status" | "created_at"
 >;
-const money = (value: number) =>
-  value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const money = (value: number) => formatMoney(value);
 
 function Shortcut({ item, prominent = false }: { item: DashboardShortcut; prominent?: boolean }) {
   const Icon = ICONS[item.icon] ?? FileText;

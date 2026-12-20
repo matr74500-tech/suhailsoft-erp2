@@ -47,6 +47,8 @@ import {
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { useInventory, type Product } from "@/hooks/use-inventory";
+import { todayISO, useDefaultTodayDate, useSystemTimezone } from "@/lib/dates";
+import { formatMoney } from "@/lib/money";
 import { useAuth } from "@/lib/use-auth";
 import { findByCode, PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
 import { supabase } from "@/integrations/supabase/client";
@@ -138,6 +140,7 @@ function SalesQuotationsPage() {
   const { canAction, canField, session } = useAuth();
   const user = session?.user;
   const { products: inventoryProducts, qty } = useInventory();
+  const tz = useSystemTimezone();
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [reps, setReps] = useState<SalesRep[]>([]);
@@ -147,7 +150,7 @@ function SalesQuotationsPage() {
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [selectedRep, setSelectedRep] = useState<string>("");
   const [selectedWarehouse, setSelectedWarehouse] = useState<string>("");
-  const [quotationDate, setQuotationDate] = useState(new Date().toISOString().slice(0, 10));
+  const [quotationDate, setQuotationDate] = useDefaultTodayDate();
   const [validUntil, setValidUntil] = useState(
     new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
   );
@@ -469,7 +472,7 @@ function SalesQuotationsPage() {
     setCart([]);
     setSelectedCustomer(null);
     setSelectedRep("");
-    setQuotationDate(new Date().toISOString().slice(0, 10));
+    setQuotationDate(todayISO(tz));
     setValidUntil(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10));
     setNotes("");
     setTerms("");
@@ -792,7 +795,7 @@ function SalesQuotationsPage() {
                   <Separator />
                   <div className="flex justify-between text-xl font-bold text-info">
                     <span>الإجمالي</span>
-                    <span>{totals.total.toFixed(2)} ر.ي</span>
+                    <span>{formatMoney(totals.total)}</span>
                   </div>
                 </CardContent>
               </Card>
