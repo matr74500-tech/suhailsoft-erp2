@@ -1,3 +1,4 @@
+import { requestErrorMessage } from "@/lib/request-error";
 import { useEffect, useState, type FormEvent } from "react";
 import { Barcode, ImagePlus, Loader2, Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
@@ -705,9 +706,7 @@ function ProductForm({
             );
           }
         } else {
-          toast.error(
-            `تم حفظ الصنف لكن تعذر رفع الصورة: ${imageError instanceof Error ? imageError.message : String(imageError)}`,
-          );
+          toast.error(`تم حفظ الصنف لكن تعذر رفع الصورة: ${requestErrorMessage(imageError)}`);
         }
       }
     }

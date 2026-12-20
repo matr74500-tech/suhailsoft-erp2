@@ -1,3 +1,4 @@
+import { requestErrorMessage } from "@/lib/request-error";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Search, RotateCcw, Loader2, Truck, RefreshCw } from "lucide-react";
@@ -292,7 +293,7 @@ export function SupplierReturnsPage() {
         resetBuilder();
         return;
       }
-      toast.error(`تعذر اعتماد المرتجع: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`تعذر اعتماد المرتجع: ${requestErrorMessage(error)}`);
     } finally {
       submittingRef.current = false;
       setBusy(false);

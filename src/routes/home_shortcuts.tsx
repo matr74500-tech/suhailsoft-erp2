@@ -1,3 +1,4 @@
+import { requestErrorMessage } from "@/lib/request-error";
 import { availableDashboardShortcuts } from "@/lib/dashboard-shortcuts";
 import { SECTIONS } from "@/lib/app-sections";
 import { useCallback, useEffect, useState } from "react";
@@ -149,7 +150,7 @@ function HomeShortcutsPage() {
       setEditing(false);
       void loadData();
     } catch (error) {
-      toast.error(`تعذر الحفظ: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`تعذر الحفظ: ${requestErrorMessage(error)}`);
     } finally {
       setBusy(false);
     }
@@ -166,7 +167,7 @@ function HomeShortcutsPage() {
       toast.success("تم حذف الاختصار");
       void loadData();
     } catch (error) {
-      toast.error(`تعذر الحذف: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`تعذر الحذف: ${requestErrorMessage(error)}`);
     } finally {
       setBusy(false);
     }

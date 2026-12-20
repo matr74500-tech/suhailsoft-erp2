@@ -1,3 +1,4 @@
+import { requestErrorMessage } from "@/lib/request-error";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -457,9 +458,7 @@ export function ReturnsPage() {
         resetBuilder();
         return;
       }
-      toast.error(
-        `تعذر الاتصال لاعتماد المرتجع: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      toast.error(`تعذر الاتصال لاعتماد المرتجع: ${requestErrorMessage(error)}`);
     } finally {
       submittingRef.current = false;
       if (mountedRef.current) setBusy(false);

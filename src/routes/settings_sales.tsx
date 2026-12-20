@@ -1,3 +1,4 @@
+import { requestErrorMessage } from "@/lib/request-error";
 import { SettingsNav } from "@/components/SettingsNav";
 import { createFileRoute } from "@tanstack/react-router";
 import { Save, Loader2 } from "lucide-react";
@@ -163,7 +164,7 @@ function SettingsSalesPage() {
       toast.success("تم حفظ إعدادات البيع الافتراضية");
       void load();
     } catch (err) {
-      toast.error(`تعذر حفظ الإعدادات: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`تعذر حفظ الإعدادات: ${requestErrorMessage(err)}`);
     } finally {
       setBusy(false);
     }

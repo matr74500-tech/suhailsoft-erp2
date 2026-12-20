@@ -1,3 +1,4 @@
+import { requestErrorMessage } from "@/lib/request-error";
 /**
  * notifications.ts
  * مكتبة نظام التنبيهات الموحد (Unified Notification Center).
@@ -140,7 +141,7 @@ export async function saveNotificationSettings(
     if (error) throw error;
     return { success: true };
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
+    const msg = requestErrorMessage(error);
     toast.error(`تعذر حفظ إعدادات التنبيهات: ${msg}`);
     return { success: false, error: msg };
   }
@@ -201,7 +202,7 @@ export async function fetchNotifications({
       };
     });
   } catch (error) {
-    toast.error(`تعذر جلب التنبيهات: ${error instanceof Error ? error.message : String(error)}`);
+    toast.error(`تعذر جلب التنبيهات: ${requestErrorMessage(error)}`);
     return [];
   }
 }
@@ -265,7 +266,7 @@ export async function markNotificationAsRead(
 
     return { success: true };
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
+    const msg = requestErrorMessage(error);
     return { success: false, error: msg };
   }
 }
@@ -286,7 +287,7 @@ export async function markAllNotificationsAsRead(): Promise<{
     if (error) throw error;
     return { success: true };
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
+    const msg = requestErrorMessage(error);
     return { success: false, error: msg };
   }
 }
@@ -333,7 +334,7 @@ export async function createNotification({
     if (error) throw error;
     return { success: true, ...(data?.id ? { id: data.id } : {}) };
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
+    const msg = requestErrorMessage(error);
     return { success: false, error: msg };
   }
 }

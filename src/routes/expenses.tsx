@@ -1,3 +1,4 @@
+import { requestErrorMessage } from "@/lib/request-error";
 import { FinancePageHeader } from "@/components/FinanceWorkspace";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
@@ -207,9 +208,7 @@ function ExpensesPage() {
         });
         toast.success("انقطع الاتصال؛ حُفظ المصروف للمزامنة");
       } else {
-        toast.error(
-          `تعذر تسجيل المصروف: ${error instanceof Error ? error.message : String(error)}`,
-        );
+        toast.error(`تعذر تسجيل المصروف: ${requestErrorMessage(error)}`);
       }
     } finally {
       setBusy(false);

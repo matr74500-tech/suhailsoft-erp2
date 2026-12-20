@@ -1,3 +1,4 @@
+import { requestErrorMessage } from "@/lib/request-error";
 import { CashAnalysisPanel } from "@/components/CashAnalysisPanel";
 import { FinancePageHeader } from "@/components/FinanceWorkspace";
 import { useEffect, useMemo, useState } from "react";
@@ -355,9 +356,7 @@ function CashPage() {
       toast.success("تم فتح الوردية");
       setShiftOpening({});
     } catch (error) {
-      toast.error(
-        `تعذر الاتصال لفتح الوردية: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      toast.error(`تعذر الاتصال لفتح الوردية: ${requestErrorMessage(error)}`);
     } finally {
       setShiftBusy(false);
     }
@@ -401,9 +400,7 @@ function CashPage() {
       setShiftCounted({});
       setShiftNotes("");
     } catch (error) {
-      toast.error(
-        `تعذر الاتصال لإقفال الوردية: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      toast.error(`تعذر الاتصال لإقفال الوردية: ${requestErrorMessage(error)}`);
     } finally {
       setShiftBusy(false);
     }
@@ -475,9 +472,7 @@ function CashPage() {
       }
       toast.success("تم حفظ الإقفال اليومي ومزامنته");
     } catch (error) {
-      toast.error(
-        `تعذر الاتصال لإقفال الصندوق: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      toast.error(`تعذر الاتصال لإقفال الصندوق: ${requestErrorMessage(error)}`);
     } finally {
       setBusy(false);
     }

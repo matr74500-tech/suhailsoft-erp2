@@ -1,3 +1,4 @@
+import { requestErrorMessage } from "@/lib/request-error";
 import { useSaleWarehouse } from "@/hooks/use-sale-warehouse";
 import { useActiveSaleOwner } from "@/hooks/use-active-sale-owner";
 import { useUnconfirmedSales } from "@/hooks/use-unconfirmed-sales";
@@ -1054,9 +1055,7 @@ function SalesScreen() {
           toast.error("المسودة السابقة لم تعد قابلة للتعديل. أنشئ مسودة جديدة وحاول مرة أخرى.");
           return null;
         }
-        toast.error(
-          `تعذر الاتصال لحفظ المسودة: ${error instanceof Error ? error.message : String(error)}`,
-        );
+        toast.error(`تعذر الاتصال لحفظ المسودة: ${requestErrorMessage(error)}`);
         return null;
       }
     } finally {
@@ -1099,7 +1098,7 @@ function SalesScreen() {
       toast.error(
         error instanceof SalePostingOutcomeUnknownError
           ? error.message
-          : `تعذر ترحيل الفاتورة؛ بقيت مسودة: ${error instanceof Error ? error.message : String(error)}`,
+          : `تعذر ترحيل الفاتورة؛ بقيت مسودة: ${requestErrorMessage(error)}`,
       );
     } finally {
       postingRef.current = false;

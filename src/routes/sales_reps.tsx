@@ -1,3 +1,4 @@
+import { requestErrorMessage } from "@/lib/request-error";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -193,7 +194,7 @@ function SalesRepsPage() {
       resetRepForm();
       setRepFormOpen(false);
     } catch (error) {
-      toast.error(`تعذر حفظ المندوب: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`تعذر حفظ المندوب: ${requestErrorMessage(error)}`);
     } finally {
       setBusy(false);
     }
@@ -258,7 +259,7 @@ function SalesRepsPage() {
       setCategoryFormOpen(false);
       void loadData();
     } catch (error) {
-      toast.error(`تعذر حفظ فئة السعر: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`تعذر حفظ فئة السعر: ${requestErrorMessage(error)}`);
     } finally {
       setBusy(false);
     }
@@ -285,7 +286,7 @@ function SalesRepsPage() {
       setCalcInvoiceId(null);
       void loadData();
     } catch (error) {
-      toast.error(`تعذر حساب العمولة: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`تعذر حساب العمولة: ${requestErrorMessage(error)}`);
     } finally {
       setBusy(false);
     }
@@ -307,7 +308,7 @@ function SalesRepsPage() {
       toast.success("تم دفع العمولة وإنشاء حركة الصندوق");
       void loadData();
     } catch (error) {
-      toast.error(`تعذر دفع العمولة: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`تعذر دفع العمولة: ${requestErrorMessage(error)}`);
     } finally {
       setBusy(false);
     }
@@ -337,7 +338,7 @@ function SalesRepsPage() {
       setFreePriceValue("");
       void loadData();
     } catch (error) {
-      toast.error(`تعذر تعيين السعر: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`تعذر تعيين السعر: ${requestErrorMessage(error)}`);
     } finally {
       setBusy(false);
     }

@@ -1,3 +1,4 @@
+import { requestErrorMessage } from "@/lib/request-error";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -431,7 +432,7 @@ function DeliveryNotesPage() {
       toast.success("حُفظ كمسودة");
       loadDeliveryNotes();
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(requestErrorMessage(e));
     } finally {
       setIsSaving(false);
     }

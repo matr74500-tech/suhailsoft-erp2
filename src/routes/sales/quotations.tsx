@@ -1,3 +1,4 @@
+import { requestErrorMessage } from "@/lib/request-error";
 import { saveSaleDraft } from "@/lib/sales-documents";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { createFileRoute } from "@tanstack/react-router";
@@ -346,7 +347,7 @@ function SalesQuotationsPage() {
       toast.success("حُفظ كمسودة");
       loadQuotations();
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(requestErrorMessage(e));
     } finally {
       setIsSaving(false);
     }
@@ -398,7 +399,7 @@ function SalesQuotationsPage() {
         })),
       });
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(requestErrorMessage(e));
       return;
     }
     await supabase.from("quotations").update({ status: "converted" }).eq("id", quoteId);

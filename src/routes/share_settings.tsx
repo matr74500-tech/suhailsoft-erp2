@@ -1,3 +1,4 @@
+import { requestErrorMessage } from "@/lib/request-error";
 import { SettingsNav } from "@/components/SettingsNav";
 import { useCallback, useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
@@ -98,7 +99,7 @@ function ShareSettingsPage() {
       toast.success(`تم حفظ إعدادات مشاركة ${s.document_type}`);
       void loadData();
     } catch (error) {
-      toast.error(`تعذر الحفظ: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`تعذر الحفظ: ${requestErrorMessage(error)}`);
     } finally {
       setBusy(false);
     }

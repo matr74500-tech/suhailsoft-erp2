@@ -1,3 +1,4 @@
+import { requestErrorMessage } from "@/lib/request-error";
 import { findVisibleProduct, loadVisibleProducts } from "@/lib/visible-products";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -180,9 +181,7 @@ function AdminInventoryPage() {
       setWarehouses(whs.data ?? []);
       setProducts(catalog.data);
     } catch (error) {
-      toast.error(
-        "تعذّر تحميل المخزون: " + (error instanceof Error ? error.message : String(error)),
-      );
+      toast.error("تعذّر تحميل المخزون: " + requestErrorMessage(error));
     } finally {
       setLoading(false);
     }
@@ -328,7 +327,7 @@ function AdminInventoryPage() {
       closeEdit();
       loadData();
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(requestErrorMessage(e));
     } finally {
       setIsSaving(false);
     }
@@ -346,7 +345,7 @@ function AdminInventoryPage() {
       toast.success("تم الحذف");
       loadData();
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(requestErrorMessage(e));
     }
   }
 
@@ -374,7 +373,7 @@ function AdminInventoryPage() {
       setBulkAction("none");
       loadData();
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(requestErrorMessage(e));
     }
   }
 

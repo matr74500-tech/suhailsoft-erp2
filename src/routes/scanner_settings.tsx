@@ -1,3 +1,4 @@
+import { requestErrorMessage } from "@/lib/request-error";
 import { SettingsNav } from "@/components/SettingsNav";
 import { useCallback, useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
@@ -105,7 +106,7 @@ function ScannerSettingsPage() {
       toast.success(`تم حفظ إعدادات الماسح لصفحة ${s.page_path}`);
       void loadData();
     } catch (error) {
-      toast.error(`تعذر الحفظ: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`تعذر الحفظ: ${requestErrorMessage(error)}`);
     } finally {
       setBusy(false);
     }

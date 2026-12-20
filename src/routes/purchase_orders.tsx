@@ -1,3 +1,4 @@
+import { requestErrorMessage } from "@/lib/request-error";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Plus, Trash2, RefreshCw, Loader2 } from "lucide-react";
@@ -108,10 +109,7 @@ function PurchaseOrdersPage() {
           await loadAll();
         }
       } catch (error) {
-        if (!silent)
-          toast.error(
-            `تعذر الاتصال لتوليد أوامر الشراء: ${error instanceof Error ? error.message : String(error)}`,
-          );
+        if (!silent) toast.error(`تعذر الاتصال لتوليد أوامر الشراء: ${requestErrorMessage(error)}`);
       } finally {
         setGenBusy(false);
       }

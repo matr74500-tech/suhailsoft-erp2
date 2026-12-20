@@ -1,3 +1,4 @@
+import { requestErrorMessage } from "@/lib/request-error";
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { searchRecordId } from "@/lib/dashboard-search";
@@ -282,7 +283,7 @@ function DocumentsReview({
         setData((prev) => ({ ...prev, [tabName]: transformedRows }));
         setTotalCount((prev) => ({ ...prev, [tabName]: count ?? 0 }));
       } catch (e: unknown) {
-        toast.error((e instanceof Error ? e.message : String(e)) || "تعذر التحميل");
+        toast.error(requestErrorMessage(e) || "تعذر التحميل");
       } finally {
         setLoading(false);
       }
@@ -363,7 +364,7 @@ function DocumentsReview({
           });
         }
       } catch (e: unknown) {
-        toast.error(`فشل ترحيل ${id}: ${e instanceof Error ? e.message : String(e)}`);
+        toast.error(`فشل ترحيل ${id}: ${requestErrorMessage(e)}`);
       }
     }
     toast.success(`تم ترحيل ${selectedRows.size} مستند`);

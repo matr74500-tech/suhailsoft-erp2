@@ -22,6 +22,13 @@ vi.mock("@/integrations/supabase/client", () => ({
     from: () => {
       const query = {
         select: () => query,
+        limit: async () => ({
+          data: null,
+          error: {
+            code: "PGRST205",
+            message: "Could not find the table 'public.branches' in the schema cache",
+          },
+        }),
         eq: () => query,
         order: () => query,
         abortSignal: fixture.query,

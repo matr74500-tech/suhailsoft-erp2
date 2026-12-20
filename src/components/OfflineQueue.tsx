@@ -1,3 +1,4 @@
+import { requestErrorMessage } from "@/lib/request-error";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -74,7 +75,7 @@ export function OfflineQueue() {
       else toast.info("لم يُؤكَّد تنفيذ العملية؛ راجع العمليات السابقة وحالتها في المزامنة");
       await refreshQueue();
     } catch (error) {
-      toast.error(`فشل إعادة الجدولة: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`فشل إعادة الجدولة: ${requestErrorMessage(error)}`);
     }
   };
 

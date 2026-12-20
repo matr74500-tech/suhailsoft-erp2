@@ -105,7 +105,7 @@ export function AppShellFn(props: AppShellProps) {
       if (!session) return;
       try {
         setBranchesLoading(true);
-        const data = await fetchBranches();
+        const data = await fetchBranches({ quietIfUnavailable: true });
         if (mounted) setBranches(data);
         const currentId = getCurrentBranchId();
         const found = data.find((b) => b.id === currentId);

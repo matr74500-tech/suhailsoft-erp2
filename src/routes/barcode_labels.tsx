@@ -1,3 +1,4 @@
+import { requestErrorMessage } from "@/lib/request-error";
 import { useCallback, useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Tags, Save, Loader2 } from "lucide-react";
@@ -122,7 +123,7 @@ function BarcodeLabelSettingsPage() {
       toast.success("تم حفظ إعدادات ملصقات الباركود");
       void loadData();
     } catch (error) {
-      toast.error(`تعذر الحفظ: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`تعذر الحفظ: ${requestErrorMessage(error)}`);
     } finally {
       setBusy(false);
     }

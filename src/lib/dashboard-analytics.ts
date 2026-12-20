@@ -1,3 +1,4 @@
+import { requestErrorMessage } from "@/lib/request-error";
 /**
  * dashboard-analytics.ts
  * مكتبة تحليلات لوحة التحكم المتقدمة (KPI Dashboard).
@@ -147,9 +148,7 @@ async function fetchSalesSummary(period: DashboardPeriod): Promise<SalesSummary>
       dateRange: label,
     };
   } catch (error) {
-    toast.error(
-      `تعذر جلب ملخص المبيعات: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    toast.error(`تعذر جلب ملخص المبيعات: ${requestErrorMessage(error)}`);
     return {
       period,
       totalSales: 0,
@@ -224,9 +223,7 @@ async function fetchDailySalesChart(): Promise<DailySalesPoint[]> {
 
     return days;
   } catch (error) {
-    toast.error(
-      `تعذر جلب بيانات الرسم البياني: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    toast.error(`تعذر جلب بيانات الرسم البياني: ${requestErrorMessage(error)}`);
     return [];
   }
 }
@@ -303,9 +300,7 @@ async function fetchTopProducts(limit: number = 5): Promise<TopProduct[]> {
 
     return result.sort((a, b) => b.revenue - a.revenue).slice(0, limit);
   } catch (error) {
-    toast.error(
-      `تعذر جلب أفضل المنتجات: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    toast.error(`تعذر جلب أفضل المنتجات: ${requestErrorMessage(error)}`);
     return [];
   }
 }
@@ -358,7 +353,7 @@ async function fetchTopCustomers(limit: number = 5): Promise<TopCustomer[]> {
 
     return result.sort((a, b) => b.total - a.total).slice(0, limit);
   } catch (error) {
-    toast.error(`تعذر جلب أفضل العملاء: ${error instanceof Error ? error.message : String(error)}`);
+    toast.error(`تعذر جلب أفضل العملاء: ${requestErrorMessage(error)}`);
     return [];
   }
 }
@@ -477,9 +472,7 @@ export async function fetchDashboardKPIs(): Promise<DashboardKPIs> {
       topCustomers,
     };
   } catch (error) {
-    toast.error(
-      `تعذر جلب بيانات لوحة التحكم: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    toast.error(`تعذر جلب بيانات لوحة التحكم: ${requestErrorMessage(error)}`);
     return {
       todaySales: {
         period: "today",

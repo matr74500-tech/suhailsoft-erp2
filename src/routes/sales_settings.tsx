@@ -1,3 +1,4 @@
+import { requestErrorMessage } from "@/lib/request-error";
 import { SaleWarehouseSettings } from "@/components/SaleWarehouseSettings";
 import { SettingsNav } from "@/components/SettingsNav";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -218,7 +219,7 @@ function SalesSettingsPage() {
       toast.success(`تم حفظ إعدادات المبيعات لصفحة ${pageType}`);
       void loadData();
     } catch (error) {
-      toast.error(`تعذر حفظ الإعدادات: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`تعذر حفظ الإعدادات: ${requestErrorMessage(error)}`);
     } finally {
       setBusy(false);
     }
@@ -279,9 +280,7 @@ function SalesSettingsPage() {
       toast.success(`تم حفظ إعدادات طباعة ${docType}`);
       void loadData();
     } catch (error) {
-      toast.error(
-        `تعذر حفظ إعدادات الطباعة: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      toast.error(`تعذر حفظ إعدادات الطباعة: ${requestErrorMessage(error)}`);
     } finally {
       setBusy(false);
     }

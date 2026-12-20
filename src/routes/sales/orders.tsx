@@ -1,3 +1,4 @@
+import { requestErrorMessage } from "@/lib/request-error";
 import { saveSaleDraft } from "@/lib/sales-documents";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { createFileRoute } from "@tanstack/react-router";
@@ -375,7 +376,7 @@ function SalesOrdersPage() {
       toast.success("حُفظ كمسودة");
       loadOrders();
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(requestErrorMessage(e));
     } finally {
       setIsSaving(false);
     }
@@ -429,7 +430,7 @@ function SalesOrdersPage() {
         })),
       });
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(requestErrorMessage(e));
       return;
     }
     await supabase.from("sales_orders").update({ status: "invoiced" }).eq("id", orderId);

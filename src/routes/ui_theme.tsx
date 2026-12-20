@@ -1,3 +1,4 @@
+import { requestErrorMessage } from "@/lib/request-error";
 import { SettingsNav } from "@/components/SettingsNav";
 import { useCallback, useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
@@ -181,7 +182,7 @@ function UiThemePage() {
       toast.success("تم حفظ إعدادات التخصيص");
       void loadData();
     } catch (error) {
-      toast.error(`تعذر الحفظ: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`تعذر الحفظ: ${requestErrorMessage(error)}`);
     } finally {
       setBusy(false);
     }
@@ -208,7 +209,7 @@ function UiThemePage() {
       if (error) throw error;
       toast.success("تم نسخ إعدادات الواجهة للمستخدم المحدد");
     } catch (error) {
-      toast.error(`تعذر النسخ: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`تعذر النسخ: ${requestErrorMessage(error)}`);
     } finally {
       setCopyBusy(false);
     }

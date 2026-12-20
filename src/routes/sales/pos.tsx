@@ -1,3 +1,4 @@
+import { requestErrorMessage } from "@/lib/request-error";
 import { useSaleWarehouse } from "@/hooks/use-sale-warehouse";
 import { unitFactor as warehouseUnitFactor } from "@/lib/product-units";
 import { useActiveSaleOwner } from "@/hooks/use-active-sale-owner";
@@ -771,7 +772,7 @@ function POSScreen() {
     } catch (e: unknown) {
       if (e instanceof SalePostingOutcomeUnknownError) unconfirmed.mark(e.invoiceId);
       if (!isCurrentSaleOwner()) return;
-      toast.error((e instanceof Error ? e.message : String(e)) || "فشل الترحيل");
+      toast.error(requestErrorMessage(e) || "فشل الترحيل");
     } finally {
       postingRef.current = false;
       setIsPosting(false);

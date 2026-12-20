@@ -1,3 +1,4 @@
+import { requestErrorMessage, isMissingBranchesTable } from "@/lib/request-error";
 /**
  * branches.ts
  * مكتبة إدارة الفروع المتعددة (Multi-Branch Support).
@@ -73,7 +74,7 @@ type BranchTableClient = {
 const branchClient = supabase as unknown as BranchTableClient;
 
 /** جلب جميع الفروع (مرتّبة حسب الاسم) */
-export async function fetchBranches(): Promise<Branch[]> {
+export async function fetchBranches(options?: { quietIfUnavailable?: boolean }): Promise<Branch[]> {
   try {
     const { data, error } = await branchClient
       .from("branches")
@@ -83,7 +84,9 @@ export async function fetchBranches(): Promise<Branch[]> {
     if (error) throw error;
     return (data ?? []).sort((a, b) => a.name.localeCompare(b.name, "ar"));
   } catch (error) {
-    toast.error(`تعذر جلب الفروع: ${error instanceof Error ? error.message : String(error)}`);
+    if (!options?.quietIfUnavailable || !isMissingBranchesTable(error)) {
+      toast.error(`تعذر جلب الفروع: ${requestErrorMessage(error)}`);
+    }
     return [];
   }
 }
@@ -217,7 +220,7 @@ export async function createBranch({
     if (error) throw error;
     return { success: true, ...(data ? { branch: data } : {}) };
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
+    const msg = requestErrorMessage(error);
     toast.error(`تعذر إنشاء الفرع: ${msg}`);
     return { success: false, error: msg };
   }
@@ -255,7 +258,7 @@ export async function updateBranch({
     if (error) throw error;
     return { success: true };
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
+    const msg = requestErrorMessage(error);
     toast.error(`تعذر تحديث الفرع: ${msg}`);
     return { success: false, error: msg };
   }
@@ -281,7 +284,7 @@ export async function deleteBranch(id: string): Promise<{
     if (error) throw error;
     return { success: true };
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
+    const msg = requestErrorMessage(error);
     toast.error(`تعذر تعطيل الفرع: ${msg}`);
     return { success: false, error: msg };
   }
