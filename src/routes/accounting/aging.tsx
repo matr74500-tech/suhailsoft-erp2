@@ -2,6 +2,8 @@ import { useState, useEffect } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
 import { supabase } from "@/integrations/supabase/client";
+import { formatMoney } from "@/lib/money";
+import { useTranslation } from "@/lib/i18n";
 
 export type InvoiceRow = {
   customer_id: string | null;
@@ -28,6 +30,7 @@ export const Route = createFileRoute("/accounting/aging")({
 });
 
 function AgingPage() {
+  const { t } = useTranslation();
   const [aging, setAging] = useState<
     Map<string, { name: string; b0: number; b1: number; b2: number; b3: number; b4: number }>
   >(new Map());
@@ -59,30 +62,30 @@ function AgingPage() {
       });
   }, []);
   return (
-    <AppShell title="أعمار الديون">
+    <AppShell title={t("aging")}>
       <div className="p-4">
-        <h1 className="text-xl font-bold mb-4">أعمار الديون</h1>
+        <h1 className="text-xl font-bold mb-4">{t("aging")}</h1>
         <div className="max-w-full overflow-x-auto rounded-lg border border-border">
           <table className="w-full border">
             <thead>
               <tr>
-                <th>العميل</th>
-                <th>غير مستحق</th>
-                <th>1-30</th>
-                <th>31-60</th>
-                <th>61-90</th>
-                <th>90+</th>
+                <th>{t("customer")}</th>
+                <th>{t("agingNotDue")}</th>
+                <th>{t("aging1To30")}</th>
+                <th>{t("aging31To60")}</th>
+                <th>{t("aging61To90")}</th>
+                <th>{t("aging90Plus")}</th>
               </tr>
             </thead>
             <tbody>
               {Array.from(aging.entries()).map(([customer_id, data]) => (
                 <tr key={customer_id}>
                   <td>{data.name}</td>
-                  <td>{data.b0}</td>
-                  <td>{data.b1}</td>
-                  <td>{data.b2}</td>
-                  <td>{data.b3}</td>
-                  <td>{data.b4}</td>
+                  <td>{formatMoney(data.b0)}</td>
+                  <td>{formatMoney(data.b1)}</td>
+                  <td>{formatMoney(data.b2)}</td>
+                  <td>{formatMoney(data.b3)}</td>
+                  <td>{formatMoney(data.b4)}</td>
                 </tr>
               ))}
             </tbody>

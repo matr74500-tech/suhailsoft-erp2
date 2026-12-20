@@ -6,6 +6,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
+import { formatSystemDate } from "@/lib/dates";
+import { useTranslation } from "@/lib/i18n";
 import {
   Dialog,
   DialogContent,
@@ -29,6 +31,7 @@ export const Route = createFileRoute("/accounting/projects")({
 });
 
 function ProjectsPage() {
+  const { t } = useTranslation();
   const [projects, setProjects] = useState<Tables<"projects">[]>([]);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({
@@ -77,10 +80,10 @@ function ProjectsPage() {
   }
 
   return (
-    <AppShell>
+    <AppShell title={t("projects")}>
       <div className="p-4 space-y-4">
         <div className="flex justify-between">
-          <h1 className="text-xl font-bold">المشاريع</h1>
+          <h1 className="text-xl font-bold">{t("projects")}</h1>
           <Button
             onClick={() => {
               setEditing(null);
@@ -88,20 +91,20 @@ function ProjectsPage() {
               setOpen(true);
             }}
           >
-            إضافة
+            {t("add")}
           </Button>
         </div>
         <div className="max-w-full overflow-x-auto rounded-lg border border-border">
           <table className="w-full border">
             <thead>
               <tr>
-                <th>الكود</th>
-                <th>الاسم (عربي)</th>
-                <th>الاسم (إنجليزي)</th>
-                <th>بداية</th>
-                <th>نهاية</th>
-                <th>نشط</th>
-                <th>إجراءات</th>
+                <th>{t("code")}</th>
+                <th>{t("accountNameAr")}</th>
+                <th>{t("accountNameEn")}</th>
+                <th>{t("startDate")}</th>
+                <th>{t("endDate")}</th>
+                <th>{t("active")}</th>
+                <th>{t("actions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -110,15 +113,15 @@ function ProjectsPage() {
                   <td>{p.code}</td>
                   <td>{p.name_ar}</td>
                   <td>{p.name_en}</td>
-                  <td>{p.start_date}</td>
-                  <td>{p.end_date}</td>
-                  <td>{p.is_active ? "نعم" : "لا"}</td>
+                  <td>{formatSystemDate(p.start_date, null, "date")}</td>
+                  <td>{formatSystemDate(p.end_date, null, "date")}</td>
+                  <td>{p.is_active ? t("yes") : t("no")}</td>
                   <td className="flex gap-1">
                     <Button size="sm" variant="outline" onClick={() => edit(p)}>
-                      تعديل
+                      {t("edit")}
                     </Button>
                     <Button size="sm" variant="destructive" onClick={() => del(p.id)}>
-                      حذف
+                      {t("delete")}
                     </Button>
                   </td>
                 </tr>
@@ -130,28 +133,30 @@ function ProjectsPage() {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{editing ? "تعديل" : "إضافة"} مشروع</DialogTitle>
+            <DialogTitle>
+              {editing ? t("edit") : t("add")} {t("project")}
+            </DialogTitle>
           </DialogHeader>
           <div className="space-y-2">
-            <Label>الكود</Label>
+            <Label>{t("code")}</Label>
             <Input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />
-            <Label>الاسم عربي</Label>
+            <Label>{t("accountNameAr")}</Label>
             <Input
               value={form.name_ar}
               onChange={(e) => setForm({ ...form, name_ar: e.target.value })}
             />
-            <Label>الاسم إنجليزي</Label>
+            <Label>{t("accountNameEn")}</Label>
             <Input
               value={form.name_en}
               onChange={(e) => setForm({ ...form, name_en: e.target.value })}
             />
-            <Label>تاريخ البداية</Label>
+            <Label>{t("startDate")}</Label>
             <Input
               type="date"
               value={form.start_date}
               onChange={(e) => setForm({ ...form, start_date: e.target.value })}
             />
-            <Label>تاريخ النهاية</Label>
+            <Label>{t("endDate")}</Label>
             <Input
               type="date"
               value={form.end_date}
@@ -159,7 +164,7 @@ function ProjectsPage() {
             />
           </div>
           <DialogFooter>
-            <Button onClick={save}>حفظ</Button>
+            <Button onClick={save}>{t("save")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

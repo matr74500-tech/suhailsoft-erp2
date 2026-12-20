@@ -12,6 +12,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { formatSystemDate } from "@/lib/dates";
+import { formatMoney } from "@/lib/money";
+import { useTranslation } from "@/lib/i18n";
 
 export type BankAccount = {
   id: string;
@@ -53,6 +56,7 @@ export const Route = createFileRoute("/accounting/bank-reconciliation")({
 });
 
 function BankReconPage() {
+  const { t } = useTranslation();
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
   const [accountId, setAccountId] = useState("");
   const [statementDate, setStatementDate] = useState("");
@@ -113,15 +117,15 @@ function BankReconPage() {
   }
 
   return (
-    <AppShell>
+    <AppShell title={t("bankReconciliation")}>
       <div className="p-4 space-y-4">
-        <h1 className="text-xl font-bold">مطابقة البنك</h1>
+        <h1 className="text-xl font-bold">{t("bankReconciliation")}</h1>
         <div className="flex gap-2 items-end">
           <div>
-            <Label>الحساب</Label>
+            <Label>{t("account")}</Label>
             <Select value={accountId} onValueChange={setAccountId}>
               <SelectTrigger className="w-64">
-                <SelectValue placeholder="اختر" />
+                <SelectValue placeholder={t("choose")} />
               </SelectTrigger>
               <SelectContent>
                 {accounts.map((a) => (
@@ -133,7 +137,7 @@ function BankReconPage() {
             </Select>
           </div>
           <div>
-            <Label>تاريخ الكشف</Label>
+            <Label>{t("statementDate")}</Label>
             <Input
               type="date"
               value={statementDate}
@@ -141,7 +145,7 @@ function BankReconPage() {
             />
           </div>
           <div>
-            <Label>رصيد الكشف</Label>
+            <Label>{t("statementBalance")}</Label>
             <Input
               type="number"
               step="0.01"
@@ -149,30 +153,30 @@ function BankReconPage() {
               onChange={(e) => setStatementBalance(e.target.value)}
             />
           </div>
-          <Button onClick={load}>تحميل</Button>
+          <Button onClick={load}>{t("loadData")}</Button>
           <Button onClick={save} variant="default">
-            حفظ المطابقة
+            {t("saveReconciliation")}
           </Button>
         </div>
         <div className="max-w-full overflow-x-auto rounded-lg border border-border">
           <table className="w-full border">
             <thead>
               <tr>
-                <th>التاريخ</th>
-                <th>المرجع</th>
-                <th>البيان</th>
-                <th>مدين</th>
-                <th>دائن</th>
+                <th>{t("date")}</th>
+                <th>{t("ref")}</th>
+                <th>{t("description")}</th>
+                <th>{t("debit")}</th>
+                <th>{t("credit")}</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((r, i) => (
                 <tr key={i}>
-                  <td>{r.date}</td>
+                  <td>{formatSystemDate(r.date, null, "date")}</td>
                   <td>{r.ref}</td>
                   <td>{r.desc}</td>
-                  <td>{r.debit}</td>
-                  <td>{r.credit}</td>
+                  <td>{formatMoney(r.debit)}</td>
+                  <td>{formatMoney(r.credit)}</td>
                 </tr>
               ))}
             </tbody>

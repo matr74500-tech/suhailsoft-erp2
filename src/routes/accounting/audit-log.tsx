@@ -6,6 +6,8 @@ import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { Button } from "@/components/ui/button";
+import { formatSystemDate } from "@/lib/dates";
+import { useTranslation } from "@/lib/i18n";
 
 export const Route = createFileRoute("/accounting/audit-log")({
   head: () => ({
@@ -28,6 +30,7 @@ export const Route = createFileRoute("/accounting/audit-log")({
 });
 
 function AuditLogPage() {
+  const { t } = useTranslation();
   const [rows, setRows] = useState<Tables<"audit_log">[]>([]);
   const [table, setTable] = useState("");
   const [recordId, setRecordId] = useState("");
@@ -44,24 +47,24 @@ function AuditLogPage() {
   }, [table, recordId]);
 
   return (
-    <AppShell title="سجل التدقيق">
+    <AppShell title={t("auditLog")}>
       <div className="p-4 space-y-4">
-        <h1 className="text-xl font-bold">سجل التدقيق</h1>
+        <h1 className="text-xl font-bold">{t("auditLog")}</h1>
         <div className="flex flex-wrap gap-2">
           <div>
-            <Label>الجدول</Label>
+            <Label>{t("table")}</Label>
             <Input
               value={table}
               onChange={(e) => setTable(e.target.value)}
-              placeholder="اسم الجدول"
+              placeholder={t("table")}
             />
           </div>
           <div>
-            <Label>معرف السجل</Label>
+            <Label>{t("recordId")}</Label>
             <Input
               value={recordId}
               onChange={(e) => setRecordId(e.target.value)}
-              placeholder="UUID"
+              placeholder={t("recordId")}
             />
           </div>
         </div>
@@ -69,19 +72,19 @@ function AuditLogPage() {
           <table className="w-full border text-sm">
             <thead>
               <tr>
-                <th>الوقت</th>
-                <th>المستخدم</th>
-                <th>الإجراء</th>
-                <th>الجدول</th>
-                <th>السجل</th>
-                <th>البيانات القديمة</th>
-                <th>البيانات الجديدة</th>
+                <th>{t("createdAt")}</th>
+                <th>{t("user")}</th>
+                <th>{t("action")}</th>
+                <th>{t("table")}</th>
+                <th>{t("record")}</th>
+                <th>{t("oldData")}</th>
+                <th>{t("newData")}</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((r, i) => (
                 <tr key={i}>
-                  <td>{r.created_at}</td>
+                  <td>{formatSystemDate(r.created_at, null, "datetime")}</td>
                   <td>{r.actor_id}</td>
                   <td>{r.action}</td>
                   <td>{r.table_name}</td>

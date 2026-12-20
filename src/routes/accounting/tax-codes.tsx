@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
+import { useTranslation } from "@/lib/i18n";
 import {
   Dialog,
   DialogContent,
@@ -41,6 +42,7 @@ export const Route = createFileRoute("/accounting/tax-codes")({
 });
 
 function TaxCodesPage() {
+  const { t } = useTranslation();
   const [codes, setCodes] = useState<Tables<"tax_codes">[]>([]);
   const [accounts, setAccounts] = useState<AccountOption[]>([]);
   const [open, setOpen] = useState(false);
@@ -100,10 +102,10 @@ function TaxCodesPage() {
   }
 
   return (
-    <AppShell>
+    <AppShell title={t("taxCodes")}>
       <div className="p-4 space-y-4">
         <div className="flex justify-between">
-          <h1 className="text-xl font-bold">أكواد الضرائب</h1>
+          <h1 className="text-xl font-bold">{t("taxCodes")}</h1>
           <Button
             onClick={() => {
               setEditing(null);
@@ -119,37 +121,37 @@ function TaxCodesPage() {
               setOpen(true);
             }}
           >
-            إضافة
+            {t("add")}
           </Button>
         </div>
         <div className="max-w-full overflow-x-auto rounded-lg border border-border">
           <table className="w-full border">
             <thead>
               <tr>
-                <th>الكود</th>
-                <th>الاسم (عربي)</th>
-                <th>النوع</th>
-                <th>النسبة %</th>
-                <th>الحساب</th>
-                <th>نشط</th>
-                <th>إجراءات</th>
+                <th>{t("code")}</th>
+                <th>{t("accountNameAr")}</th>
+                <th>{t("type")}</th>
+                <th>{t("taxRate")}</th>
+                <th>{t("account")}</th>
+                <th>{t("active")}</th>
+                <th>{t("actions")}</th>
               </tr>
             </thead>
             <tbody>
-              {codes.map((t) => (
-                <tr key={t.id}>
-                  <td>{t.code}</td>
-                  <td>{t.name_ar}</td>
-                  <td>{t.type}</td>
-                  <td>{t.rate}</td>
-                  <td>{accounts.find((a) => a.id === t.account_id)?.code || "—"}</td>
-                  <td>{t.is_active ? "نعم" : "لا"}</td>
+              {codes.map((ctr) => (
+                <tr key={ctr.id}>
+                  <td>{ctr.code}</td>
+                  <td>{ctr.name_ar}</td>
+                  <td>{ctr.type}</td>
+                  <td>{ctr.rate}</td>
+                  <td>{accounts.find((a) => a.id === ctr.account_id)?.code || "—"}</td>
+                  <td>{ctr.is_active ? t("yes") : t("no")}</td>
                   <td className="flex gap-1">
-                    <Button size="sm" variant="outline" onClick={() => edit(t)}>
-                      تعديل
+                    <Button size="sm" variant="outline" onClick={() => edit(ctr)}>
+                      {t("edit")}
                     </Button>
-                    <Button size="sm" variant="destructive" onClick={() => del(t.id)}>
-                      حذف
+                    <Button size="sm" variant="destructive" onClick={() => del(ctr.id)}>
+                      {t("delete")}
                     </Button>
                   </td>
                 </tr>
@@ -161,48 +163,50 @@ function TaxCodesPage() {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{editing ? "تعديل" : "إضافة"} كود ضريبة</DialogTitle>
+            <DialogTitle>
+              {editing ? t("edit") : t("add")} {t("taxCode")}
+            </DialogTitle>
           </DialogHeader>
           <div className="space-y-2 p-4">
-            <Label>الكود</Label>
+            <Label>{t("code")}</Label>
             <Input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />
-            <Label>الاسم عربي</Label>
+            <Label>{t("accountNameAr")}</Label>
             <Input
               value={form.name_ar}
               onChange={(e) => setForm({ ...form, name_ar: e.target.value })}
             />
-            <Label>الاسم إنجليزي</Label>
+            <Label>{t("accountNameEn")}</Label>
             <Input
               value={form.name_en}
               onChange={(e) => setForm({ ...form, name_en: e.target.value })}
             />
-            <Label>النسبة %</Label>
+            <Label>{t("taxRate")}</Label>
             <Input
               type="number"
               step="0.01"
               value={form.rate}
               onChange={(e) => setForm({ ...form, rate: +e.target.value })}
             />
-            <Label>النوع</Label>
+            <Label>{t("type")}</Label>
             <Select value={form.type} onValueChange={(v) => setForm({ ...form, type: v })}>
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {["vat", "withholding", "custom"].map((t) => (
-                  <SelectItem key={t} value={t}>
-                    {t}
+                {["vat", "withholding", "custom"].map((val) => (
+                  <SelectItem key={val} value={val}>
+                    {val}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-            <Label>الحساب</Label>
+            <Label>{t("account")}</Label>
             <Select
               value={form.account_id}
               onValueChange={(v) => setForm({ ...form, account_id: v })}
             >
               <SelectTrigger>
-                <SelectValue placeholder="اختر" />
+                <SelectValue placeholder={t("choose")} />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="">—</SelectItem>
@@ -219,11 +223,11 @@ function TaxCodesPage() {
                 checked={form.is_active}
                 onChange={(e) => setForm({ ...form, is_active: e.target.checked })}
               />{" "}
-              نشط
+              {t("active")}
             </label>
           </div>
           <DialogFooter>
-            <Button onClick={save}>حفظ</Button>
+            <Button onClick={save}>{t("save")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

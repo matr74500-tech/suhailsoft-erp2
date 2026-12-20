@@ -12,6 +12,9 @@ import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { supabase } from "@/integrations/supabase/client";
+import { formatSystemDate } from "@/lib/dates";
+import { formatMoney } from "@/lib/money";
+import { useTranslation } from "@/lib/i18n";
 
 export const Route = createFileRoute("/accounting/customer-statement")({
   head: () => ({
@@ -31,6 +34,7 @@ export const Route = createFileRoute("/accounting/customer-statement")({
 });
 
 function CustomerStatementPage() {
+  const { t } = useTranslation();
   const [customerId, setCustomerId] = useState("");
   const [rows, setRows] = useState<CustomerStatementRow[]>([]);
   async function load() {
@@ -66,36 +70,36 @@ function CustomerStatementPage() {
     );
   }
   return (
-    <AppShell>
+    <AppShell title={t("customerStatement")}>
       <div className="p-4 space-y-4">
-        <h1 className="text-xl font-bold">كشف حساب عميل</h1>
+        <h1 className="text-xl font-bold">{t("customerStatement")}</h1>
         <div className="flex flex-wrap gap-2">
           <Input
-            placeholder="Customer ID"
+            placeholder={t("customerId")}
             value={customerId}
             onChange={(e) => setCustomerId(e.target.value)}
           />
-          <Button onClick={load}>عرض</Button>
+          <Button onClick={load}>{t("view")}</Button>
         </div>
         <div className="max-w-full overflow-x-auto rounded-lg border border-border">
           <table className="w-full border">
             <thead>
               <tr>
-                <th>التاريخ</th>
-                <th>المرجع</th>
-                <th>مدين</th>
-                <th>دائن</th>
-                <th>الرصيد</th>
+                <th>{t("date")}</th>
+                <th>{t("ref")}</th>
+                <th>{t("debit")}</th>
+                <th>{t("credit")}</th>
+                <th>{t("balance")}</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((r, i) => (
                 <tr key={i}>
-                  <td>{r.date}</td>
+                  <td>{formatSystemDate(r.date, null, "date")}</td>
                   <td>{r.ref}</td>
-                  <td>{r.debit}</td>
-                  <td>{r.credit}</td>
-                  <td>{r.balance}</td>
+                  <td>{formatMoney(r.debit)}</td>
+                  <td>{formatMoney(r.credit)}</td>
+                  <td>{formatMoney(r.balance)}</td>
                 </tr>
               ))}
             </tbody>

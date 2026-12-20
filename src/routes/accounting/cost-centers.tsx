@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
+import { useTranslation } from "@/lib/i18n";
 import {
   Dialog,
   DialogContent,
@@ -32,6 +33,7 @@ export const Route = createFileRoute("/accounting/cost-centers")({
 });
 
 function CostCentersPage() {
+  const { t } = useTranslation();
   const [centers, setCenters] = useState<Tables<"cost_centers">[]>([]);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({
@@ -76,10 +78,10 @@ function CostCentersPage() {
   }
 
   return (
-    <AppShell>
+    <AppShell title={t("costCenters")}>
       <div className="p-4 space-y-4">
         <div className="flex justify-between">
-          <h1 className="text-xl font-bold">مراكز التكلفة</h1>
+          <h1 className="text-xl font-bold">{t("costCenters")}</h1>
           <Button
             onClick={() => {
               setEditing(null);
@@ -87,19 +89,19 @@ function CostCentersPage() {
               setOpen(true);
             }}
           >
-            إضافة
+            {t("add")}
           </Button>
         </div>
         <div className="max-w-full overflow-x-auto rounded-lg border border-border">
           <table className="w-full border">
             <thead>
               <tr>
-                <th>الكود</th>
-                <th>الاسم (عربي)</th>
-                <th>الاسم (إنجليزي)</th>
-                <th>الأب</th>
-                <th>نشط</th>
-                <th>إجراءات</th>
+                <th>{t("code")}</th>
+                <th>{t("accountNameAr")}</th>
+                <th>{t("accountNameEn")}</th>
+                <th>{t("parent")}</th>
+                <th>{t("active")}</th>
+                <th>{t("actions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -109,13 +111,13 @@ function CostCentersPage() {
                   <td>{c.name_ar}</td>
                   <td>{c.name_en}</td>
                   <td>{centers.find((p) => p.id === c.parent_id)?.name_ar || "—"}</td>
-                  <td>{c.is_active ? "نعم" : "لا"}</td>
+                  <td>{c.is_active ? t("yes") : t("no")}</td>
                   <td className="flex gap-1">
                     <Button size="sm" variant="outline" onClick={() => edit(c)}>
-                      تعديل
+                      {t("edit")}
                     </Button>
                     <Button size="sm" variant="destructive" onClick={() => del(c.id)}>
-                      حذف
+                      {t("delete")}
                     </Button>
                   </td>
                 </tr>
@@ -127,22 +129,24 @@ function CostCentersPage() {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{editing ? "تعديل" : "إضافة"} مركز تكلفة</DialogTitle>
+            <DialogTitle>
+              {editing ? t("edit") : t("add")} {t("costCenter")}
+            </DialogTitle>
           </DialogHeader>
           <div className="space-y-2">
-            <Label>الكود</Label>
+            <Label>{t("code")}</Label>
             <Input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />
-            <Label>الاسم عربي</Label>
+            <Label>{t("accountNameAr")}</Label>
             <Input
               value={form.name_ar}
               onChange={(e) => setForm({ ...form, name_ar: e.target.value })}
             />
-            <Label>الاسم إنجليزي</Label>
+            <Label>{t("accountNameEn")}</Label>
             <Input
               value={form.name_en}
               onChange={(e) => setForm({ ...form, name_en: e.target.value })}
             />
-            <Label>المركز الأب</Label>
+            <Label>{t("parent")}</Label>
             <select
               value={form.parent_id || ""}
               onChange={(e) => setForm({ ...form, parent_id: e.target.value || null })}
@@ -157,7 +161,7 @@ function CostCentersPage() {
             </select>
           </div>
           <DialogFooter>
-            <Button onClick={save}>حفظ</Button>
+            <Button onClick={save}>{t("save")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

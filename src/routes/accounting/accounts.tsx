@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
+import { useTranslation } from "@/lib/i18n";
 import {
   Dialog,
   DialogContent,
@@ -50,6 +51,7 @@ type Account = {
 };
 
 function AccountsPage() {
+  const { t } = useTranslation();
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<{
@@ -82,7 +84,7 @@ function AccountsPage() {
     const { error } = await supabase.from("accounts").insert(form);
     if (error) toast.error(error.message);
     else {
-      toast.success("Saved");
+      toast.success(t("saved"));
       setOpen(false);
       load();
     }
@@ -111,11 +113,11 @@ function AccountsPage() {
   }
 
   return (
-    <AppShell title="دليل الحسابات">
+    <AppShell title={t("chartOfAccounts")}>
       <div className="p-4 space-y-4">
         <div className="flex justify-between">
-          <h1 className="text-xl font-bold">دليل الحسابات</h1>
-          <Button onClick={() => setOpen(true)}>إضافة حساب جديد</Button>
+          <h1 className="text-xl font-bold">{t("chartOfAccounts")}</h1>
+          <Button onClick={() => setOpen(true)}>{t("addAccount")}</Button>
         </div>
         <div className="border rounded p-2">
           {roots.map((r) => (
@@ -126,22 +128,22 @@ function AccountsPage() {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>حساب جديد</DialogTitle>
+            <DialogTitle>{t("newAccount")}</DialogTitle>
           </DialogHeader>
           <div className="space-y-2">
-            <Label>الرمز</Label>
+            <Label>{t("accountCode")}</Label>
             <Input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />
-            <Label>الاسم عربي</Label>
+            <Label>{t("accountNameAr")}</Label>
             <Input
               value={form.name_ar}
               onChange={(e) => setForm({ ...form, name_ar: e.target.value })}
             />
-            <Label>الاسم إنجليزي</Label>
+            <Label>{t("accountNameEn")}</Label>
             <Input
               value={form.name_en}
               onChange={(e) => setForm({ ...form, name_en: e.target.value })}
             />
-            <Label>النوع</Label>
+            <Label>{t("accountType")}</Label>
             <Select
               value={form.account_type}
               onValueChange={(v) => setForm({ ...form, account_type: v })}
@@ -150,14 +152,14 @@ function AccountsPage() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {["asset", "liability", "equity", "revenue", "expense"].map((t) => (
-                  <SelectItem key={t} value={t}>
-                    {t}
+                {["asset", "liability", "equity", "revenue", "expense"].map((val) => (
+                  <SelectItem key={val} value={val}>
+                    {val}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-            <Label>طبيعة الرصيد</Label>
+            <Label>{t("normalBalance")}</Label>
             <Select
               value={form.normal_balance}
               onValueChange={(v) => setForm({ ...form, normal_balance: v })}
@@ -166,11 +168,11 @@ function AccountsPage() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="debit">debit</SelectItem>
-                <SelectItem value="credit">credit</SelectItem>
+                <SelectItem value="debit">{t("debit")}</SelectItem>
+                <SelectItem value="credit">{t("credit")}</SelectItem>
               </SelectContent>
             </Select>
-            <Label>الحساب الأب</Label>
+            <Label>{t("parentAccount")}</Label>
             <Select
               value={form.parent_id ?? "none"}
               onValueChange={(v) => setForm({ ...form, parent_id: v === "none" ? null : v })}
@@ -189,7 +191,7 @@ function AccountsPage() {
             </Select>
           </div>
           <DialogFooter>
-            <Button onClick={save}>حفظ</Button>
+            <Button onClick={save}>{t("save")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
