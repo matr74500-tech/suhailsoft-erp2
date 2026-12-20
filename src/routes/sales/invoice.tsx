@@ -1736,7 +1736,7 @@ function SalesInvoiceScreen() {
             </section>
             <div className="space-y-3">
               <Button
-                className="w-full min-h-14 bg-success text-success-foreground hover:bg-success/90"
+                className="w-full bg-success text-success-foreground hover:bg-success/90"
                 onClick={postAndPrint}
                 disabled={isPosting || !cart.length || (splitMode && !splitBalanced)}
               >
@@ -1744,7 +1744,7 @@ function SalesInvoiceScreen() {
                 {isPosting ? "جارٍ الترحيل…" : "ترحيل الفاتورة وطباعة"}
               </Button>
               <Button
-                className="w-full min-h-14"
+                className="w-full"
                 variant="outline"
                 onClick={postOnly}
                 disabled={isPosting || !cart.length || (splitMode && !splitBalanced)}

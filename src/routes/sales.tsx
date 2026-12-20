@@ -1923,8 +1923,8 @@ function SalesScreen() {
                       </p>
                     )}
                     <p className="text-xs text-muted-foreground">
-                      ستظهر قيمة الفاتورة فقط في مستند العميل، وتُسجل الزيادة كدخل إضافي. للمسح أثناء
-                      إدخال المبلغ اضبط الماسح على F8 قبل الباركود و Enter بعده.
+                      ستظهر قيمة الفاتورة فقط في مستند العميل، وتُسجل الزيادة كدخل إضافي. للمسح
+                      أثناء إدخال المبلغ اضبط الماسح على F8 قبل الباركود و Enter بعده.
                     </p>
                   </div>
                 )}
@@ -1955,7 +1955,7 @@ function SalesScreen() {
                     </Button>
                   )}
                   <Button
-                    className="w-full h-12 text-base font-bold bg-primary text-primary-foreground hover:bg-primary/90 shadow-lg"
+                    className="w-full"
                     disabled={busy || rateMissing || !cart.length || !canAction("sales.post")}
                     onClick={postCurrentSale}
                   >

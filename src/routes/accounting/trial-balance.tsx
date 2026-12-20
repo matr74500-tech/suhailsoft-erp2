@@ -37,14 +37,14 @@ function TrialBalancePage() {
       <div className="p-4">
         <h1 className="text-xl font-bold mb-4">ميزان المراجعة</h1>
         <div className="max-w-full overflow-x-auto rounded-lg border border-border">
-          <table className="w-full border">
+          <table className="w-full min-w-0 text-sm max-sm:[&_:is(th,td)]:px-1.5">
             <thead>
               <tr>
                 <th>الكود</th>
                 <th>الحساب</th>
-                <th>مدين</th>
-                <th>دائن</th>
-                <th>الرصيد</th>
+                <th className="text-end">مدين</th>
+                <th className="text-end">دائن</th>
+                <th className="text-end">الرصيد</th>
               </tr>
             </thead>
             <tbody>
@@ -52,18 +52,30 @@ function TrialBalancePage() {
                 <tr key={r.account_id}>
                   <td>{r.code}</td>
                   <td>{r.name_ar}</td>
-                  <td>{r.total_debit}</td>
-                  <td>{r.total_credit}</td>
-                  <td>{r.net_balance}</td>
+                  <td className="text-end">
+                    <bdi>{r.total_debit}</bdi>
+                  </td>
+                  <td className="text-end">
+                    <bdi>{r.total_credit}</bdi>
+                  </td>
+                  <td className="text-end">
+                    <bdi>{r.net_balance}</bdi>
+                  </td>
                 </tr>
               ))}
             </tbody>
             <tfoot>
               <tr>
                 <td colSpan={2}>الإجمالي</td>
-                <td>{td}</td>
-                <td>{tc}</td>
-                <td>{td - tc}</td>
+                <td className="text-end">
+                  <bdi>{td}</bdi>
+                </td>
+                <td className="text-end">
+                  <bdi>{tc}</bdi>
+                </td>
+                <td className="text-end">
+                  <bdi>{td - tc}</bdi>
+                </td>
               </tr>
             </tfoot>
           </table>

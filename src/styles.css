@@ -77,13 +77,13 @@
   --layer-tooltip: 90;
   --shadow-control-value: 0 2px 4px oklch(0.2 0.02 250 / 10%);
   --radius: 0.5rem;
-  --background: oklch(0.975 0.005 250);
+  --background: oklch(0.965 0.012 250);
   --foreground: oklch(0.24 0.025 250);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.24 0.025 250);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.24 0.025 250);
-  --primary: oklch(0.49 0.19 255);
+  --primary: oklch(0.46 0.16 253);
   --primary-foreground: oklch(1 0 0);
   --secondary: oklch(0.94 0.025 250);
   --secondary-foreground: oklch(0.36 0.12 255);
@@ -303,6 +303,12 @@ html[data-show-avatars="false"] img[data-avatar] {
   .app-workspace :where(table) {
     min-width: 34rem;
   }
+  .app-workspace :where(tfoot) {
+    border-block-start: 1px solid var(--border);
+    background: var(--secondary);
+    color: var(--secondary-foreground);
+    font-weight: 700;
+  }
   .app-dialog > * {
     min-width: 0;
   }
@@ -319,7 +325,7 @@ html[data-show-avatars="false"] img[data-avatar] {
 }
 @media (max-width: 640px) {
   .app-workspace {
-    padding: 1rem;
+    padding: 0.75rem;
   }
   .app-workspace > .p-4,
   .app-workspace > .p-6 {
@@ -354,7 +360,7 @@ html[data-show-avatars="false"] img[data-avatar] {
     outline-offset: 2px;
   }
   .app-workspace :where(td, th) {
-    padding: 0.75rem 1rem;
+    padding: 0.5rem 0.75rem;
   }
   .app-workspace :where(.flex) > :where(div, section) {
     min-width: 0;

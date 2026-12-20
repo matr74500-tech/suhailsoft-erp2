@@ -30,21 +30,21 @@ export function FinancePageHeader({
 }) {
   const Icon = PAGES.find((p) => p.id === page)!.icon;
   return (
-    <header className="space-y-4 border-b pb-5 print:hidden">
+    <header className="space-y-3 rounded-xl border bg-card p-3 shadow-card sm:p-4 print:hidden">
       <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:flex lg:items-center lg:justify-between">
         <div className="flex min-w-0 items-center gap-3">
-          <div className="flex size-12 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <Icon className="size-6" />
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+            <Icon className="size-5" />
           </div>
           <div className="min-w-0">
             <div className="text-sm font-bold text-muted-foreground">العملاء والمالية</div>
-            <h1 className="text-2xl font-bold">{title}</h1>
+            <h1 className="text-xl font-bold sm:text-2xl">{title}</h1>
             <p className="text-sm text-muted-foreground">{description}</p>
           </div>
         </div>
         {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
       </div>
-      <nav aria-label="صفحات العملاء والمالية" className="flex gap-2 overflow-x-auto pb-1">
+      <nav aria-label="صفحات العملاء والمالية" className="flex flex-wrap gap-1.5">
         {PAGES.map((p) => (
           <Button
             key={p.id}

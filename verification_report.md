@@ -107,16 +107,19 @@ Created from migration `20261219160000_service_orders.sql`.
 **Status**: ✅ **APPLIED**
 
 Tables:
+
 - `public.service_types` - RLS enabled
 - `public.service_orders` - RLS enabled
 - `public.service_order_materials` - RLS enabled
 - `public.service_order_operations` - RLS enabled
 
 Functions:
+
 - `save_service_type`, `save_service_order`, `list_service_orders`
 - `service_wallet_options`, `service_write_journal`, `service_write_cash`, `service_move_stock`
 
 Accounts inserted:
+
 - `4195` - إيراد الأعمال والخدمات (revenue)
 - `5195` - التكاليف المباشرة للأعمال والخدمات (expense)
 - `2195` - تكاليف أعمال وخدمات مستحقة (liability)
@@ -139,19 +142,19 @@ Accounts inserted:
 
 ## 📊 Current Database State Summary
 
-| Element                                   | Status        | Action                         |
-| ----------------------------------------- | ------------- | ------------------------------ |
-| `conversion_factor` in `sales_items`      | ✅ Added      | idempotent ALTER TABLE         |
-| `sale_line_snapshots` table               | ✅ Created    | With RLS policy                |
-| `sale_warehouse_preference` in `profiles` | ✅ Added      | jsonb column                   |
-| `general_ledger` RLS policy               | ✅ Created    | employee_can check             |
-| `post_return` patch                       | ✅ Applied    | `v_base_qty` + `v_factor`      |
-| `journal_unit_cost` function              | ✅ Added      | From migration 0031            |
-| `auto_journal` function                   | ✅ Added      | From migration 0031            |
-| `ensure_fiscal_period` function           | ✅ Added      | From migration 0031            |
-| Service orders tables                     | ✅ Created    | From migration 20261219160000  |
-| RLS hardening on products & units         | ✅ Applied    | From migration 0056              |
-| `trg_journal_return` trigger              | ⚠️ Not needed | `trg_sales_return_journal` exists (same role) |
+| Element                                   | Status        | Action                                           |
+| ----------------------------------------- | ------------- | ------------------------------------------------ |
+| `conversion_factor` in `sales_items`      | ✅ Added      | idempotent ALTER TABLE                           |
+| `sale_line_snapshots` table               | ✅ Created    | With RLS policy                                  |
+| `sale_warehouse_preference` in `profiles` | ✅ Added      | jsonb column                                     |
+| `general_ledger` RLS policy               | ✅ Created    | employee_can check                               |
+| `post_return` patch                       | ✅ Applied    | `v_base_qty` + `v_factor`                        |
+| `journal_unit_cost` function              | ✅ Added      | From migration 0031                              |
+| `auto_journal` function                   | ✅ Added      | From migration 0031                              |
+| `ensure_fiscal_period` function           | ✅ Added      | From migration 0031                              |
+| Service orders tables                     | ✅ Created    | From migration 20261219160000                    |
+| RLS hardening on products & units         | ✅ Applied    | From migration 0056                              |
+| `trg_journal_return` trigger              | ⚠️ Not needed | `trg_sales_return_journal` exists (same role)    |
 | `trg_journal_supplier_return` trigger     | ⚠️ Not needed | `trg_supplier_return_journal` exists (same role) |
 
 ---

@@ -1445,7 +1445,7 @@ function QuickSaleScreen() {
               )}
               <Button
                 className={cn(
-                  "w-full min-h-14 text-base",
+                  "w-full text-base",
                   paymentMethod === "credit"
                     ? "bg-warning text-warning-foreground hover:bg-warning/90"
                     : "bg-success text-success-foreground hover:bg-success/90",
@@ -1466,7 +1466,7 @@ function QuickSaleScreen() {
               </Button>
               <Button
                 variant="outline"
-                className="w-full min-h-12"
+                className="w-full"
                 onClick={() => postSale(false)}
                 disabled={
                   isPosting ||
@@ -1477,7 +1477,7 @@ function QuickSaleScreen() {
                 ترحيل الفاتورة بدون طباعة
               </Button>
               {lastInvoice ? (
-                <Button variant="outline" className="w-full min-h-12" asChild>
+                <Button variant="outline" className="w-full" asChild>
                   <a
                     href={buildWhatsAppUrl(lastInvoice.text)}
                     target="_blank"
@@ -1487,13 +1487,13 @@ function QuickSaleScreen() {
                   </a>
                 </Button>
               ) : (
-                <Button variant="outline" className="w-full min-h-12" disabled>
+                <Button variant="outline" className="w-full" disabled>
                   مشاركة الفاتورة عبر واتساب
                 </Button>
               )}
               <Button
                 variant="outline"
-                className="w-full min-h-12"
+                className="w-full"
                 disabled={!lastInvoice || sharingPdf}
                 onClick={() => shareFile("pdf")}
               >
@@ -1501,7 +1501,7 @@ function QuickSaleScreen() {
               </Button>
               <Button
                 variant="outline"
-                className="w-full min-h-12"
+                className="w-full"
                 disabled={!lastInvoice || sharingPdf}
                 onClick={() => shareFile("image")}
               >
@@ -1623,7 +1623,7 @@ function QuickSaleScreen() {
                 <Button
                   key={p.id}
                   variant="outline"
-                  className="w-full min-h-20 justify-start gap-3 text-start"
+                  className="w-full justify-start gap-2 text-start"
                   onClick={() => {
                     if (addToCart(p)) {
                       setSearchQuery("");

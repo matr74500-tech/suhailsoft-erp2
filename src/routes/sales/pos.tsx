@@ -902,9 +902,9 @@ function POSScreen() {
   };
 
   const buttonSize = {
-    compact: "min-h-24 w-full text-sm",
-    comfortable: "min-h-28 w-full text-sm",
-    spacious: "min-h-36 w-full text-base",
+    compact: "min-h-14 w-full text-sm",
+    comfortable: "min-h-18 w-full text-sm",
+    spacious: "min-h-24 w-full text-base",
   };
 
   if (isLoading)
@@ -1455,7 +1455,7 @@ function POSScreen() {
                         key={m.id}
                         variant={paymentMethod === m.id ? "default" : "outline"}
                         className={cn(
-                          "h-16 flex flex-col items-center gap-1",
+                          "min-h-11 items-center gap-1.5",
                           paymentMethod === m.id && m.color,
                         )}
                         onClick={() => {
@@ -1597,7 +1597,7 @@ function POSScreen() {
                       )}
 
                       <Button
-                        className="w-full h-14 text-lg font-bold bg-primary text-primary-foreground"
+                        className="w-full"
                         onClick={() => postSale()}
                         disabled={
                           isPosting || (splitMode ? !splitBalanced : receivedAmount < totals.total)
@@ -1610,7 +1610,7 @@ function POSScreen() {
                         )}
                       </Button>
                       <Button
-                        className="w-full h-12"
+                        className="w-full"
                         variant="outline"
                         onClick={() => postSale(false)}
                         disabled={
@@ -1625,7 +1625,7 @@ function POSScreen() {
                   {paymentMethod === "credit" && (
                     <div className="space-y-2">
                       <Button
-                        className="w-full h-14 text-lg font-bold bg-warning text-warning-foreground"
+                        className="w-full bg-warning text-warning-foreground"
                         onClick={() => postSale()}
                         disabled={isPosting}
                       >
@@ -1636,7 +1636,7 @@ function POSScreen() {
                         )}
                       </Button>
                       <Button
-                        className="w-full h-12"
+                        className="w-full"
                         variant="outline"
                         onClick={() => postSale(false)}
                         disabled={isPosting}
@@ -1806,7 +1806,7 @@ function CalculatorPad({
       {keys.map((k) => (
         <Button
           key={k}
-          className="h-14 text-xl"
+          className="min-h-11 min-w-0 text-base"
           variant={["⌫", "C", "=", "Enter"].includes(k) ? "outline" : "default"}
           onClick={() => {
             if (k === "⌫") onChange(Math.floor(value * 10) / 100);

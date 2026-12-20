@@ -151,16 +151,13 @@ function Shortcut({ item, prominent = false }: { item: DashboardShortcut; promin
       asChild
       variant="outline"
       className={cn(
-        "group h-full min-h-20 justify-start gap-3 px-4 py-4 text-start",
-        prominent && "min-h-24 border-primary/20",
+        "group h-full min-h-11 justify-start gap-2 px-2.5 py-1.5 text-start",
+        prominent && "border-primary/30 bg-secondary/55",
       )}
     >
       <Link to={item.to} search={{ view: "pos", voucher: undefined, q: undefined, ...item.search }}>
         <span
-          className={cn(
-            "flex size-10 shrink-0 items-center justify-center rounded-md",
-            group?.tone,
-          )}
+          className={cn("flex size-8 shrink-0 items-center justify-center rounded-md", group?.tone)}
         >
           <Icon className="size-5" />
         </span>
@@ -301,8 +298,8 @@ function Dashboard() {
 
   return (
     <AppShell title="الرئيسية">
-      <div className="space-y-7" dir="rtl">
-        <header className="flex flex-wrap items-center justify-between gap-4 border-b pb-5">
+      <div className="space-y-6" dir="rtl">
+        <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3 shadow-card sm:p-4">
           <div className="space-y-1">
             <h1 className="text-2xl font-bold">نظام المخزون الذكي</h1>
             <p className="text-sm text-muted-foreground">
@@ -348,7 +345,7 @@ function Dashboard() {
             {metrics.map((metric) => (
               <div
                 key={metric.label}
-                className="flex items-center gap-4 border-s-4 border-border bg-card px-4 py-5"
+                className="flex items-center gap-3 rounded-lg border border-s-4 border-border bg-card px-3 py-3 shadow-card"
               >
                 <span
                   className={cn(
@@ -453,7 +450,9 @@ function Dashboard() {
                     </Button>
                   </div>
                 ) : salesLoading ? (
-                  <div className="py-10 text-center text-muted-foreground">جارٍ تحميل الفواتير…</div>
+                  <div className="py-10 text-center text-muted-foreground">
+                    جارٍ تحميل الفواتير…
+                  </div>
                 ) : !recentInvoices.length ? (
                   <div className="border-y py-10 text-center text-muted-foreground">
                     لا توجد فواتير مبيعات مسجّلة

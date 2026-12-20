@@ -97,9 +97,12 @@ function LoginPage() {
           <span>نظام المخزون الذكي</span>
         </div>
       </header>
-      <div className="flex flex-1 items-center justify-center px-6 py-12">
-        <form onSubmit={submit} className="w-full max-w-md space-y-6">
-          <div className="space-y-3 border-b border-border pb-6">
+      <div className="flex flex-1 items-center justify-center px-3 py-6 sm:px-6 sm:py-12">
+        <form
+          onSubmit={submit}
+          className="w-full max-w-md space-y-4 rounded-xl border bg-card p-4 shadow-elevated sm:p-6"
+        >
+          <div className="space-y-1 border-b border-border pb-4">
             <h1 className="text-3xl font-bold">{mode === "in" ? "تسجيل الدخول" : "حساب جديد"}</h1>
             <p className="text-muted-foreground mt-1">أدخل اسم المستخدم وكلمة المرور</p>
           </div>
@@ -135,7 +138,7 @@ function LoginPage() {
               />
             </div>
           </div>
-          <Button type="submit" className="w-full min-h-12" disabled={busy}>
+          <Button type="submit" className="w-full" disabled={busy}>
             {busy ? (
               <Loader2 className="size-4 animate-spin" />
             ) : mode === "in" ? (
