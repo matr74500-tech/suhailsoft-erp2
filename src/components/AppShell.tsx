@@ -39,14 +39,15 @@ import {
 import { cn } from "@/lib/utils";
 import { GlobalSearch } from "@/components/GlobalSearch";
 import { LowStockWatcher } from "@/components/LowStockWatcher";
-import { type Role } from "@/lib/auth";
+import { Role } from "@/lib/auth";
 import { useAuth } from "@/lib/use-auth";
-import { useLanguageState } from "@/lib/i18n";
 import { ROLE_LABELS } from "@/lib/auth/auth-types";
 import { OfflineBanner } from "@/components/OfflineBanner";
 import { OfflineQueue } from "@/components/OfflineQueue";
 import { NotificationBell } from "@/components/notification-bell";
 import { NotificationDrawer } from "@/components/notification-drawer";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { useTranslation } from "@/lib/i18n";
 
 interface AppShellProps {
   title?: string;
@@ -57,7 +58,7 @@ interface AppShellProps {
 
 export function AppShellFn(props: AppShellProps) {
   const { title, requiredRoles, children } = props;
-  const { dir } = useLanguageState();
+  const { language, dir, toggleLanguage, t } = useTranslation();
   const { session, loading, username, roles: myRoles, canPage, can, signOut } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
@@ -270,7 +271,7 @@ export function AppShellFn(props: AppShellProps) {
               size="icon"
               onClick={() => setLogoutOpen(true)}
               className="rounded-lg p-2 hover:bg-accent"
-              aria-label="تسجيل الخروج"
+              aria-label={t("logout")}
             >
               <LogOut className="size-5" />
             </Button>
@@ -292,21 +293,22 @@ export function AppShellFn(props: AppShellProps) {
             <Menu className="size-5" />
           </Button>
           <h1 className="flex-1 truncate text-lg md:text-xl font-bold  text-foreground">
-            {title || NAV.find((item) => item.to === location.pathname)?.label || "لوحة التحكم"}
+            {title || NAV.find((item) => item.to === location.pathname)?.label || t("dashboard")}
           </h1>
           {canPage("inventory") && (
             <Button
               variant="outline"
               onClick={() => setSearchOpen(true)}
-              aria-label="بحث سريع عن صنف"
-              title="بحث سريع عن صنف"
+              aria-label={t("search")}
+              title={t("search")}
               className="size-11 shrink-0 p-0 sm:w-auto sm:px-3"
             >
               <Search className="size-4" />
-              <span className="hidden sm:inline">بحث سريع عن صنف</span>
+              <span className="hidden sm:inline">{t("search")}</span>
             </Button>
           )}
           <div className="flex items-center gap-2">
+            <LanguageSwitcher />
             {!branchesLoading && branches.length > 0 && (
               <Select
                 value={currentBranch?.id ?? undefined}
@@ -321,7 +323,7 @@ export function AppShellFn(props: AppShellProps) {
               >
                 <SelectTrigger className="w-40 sm:w-52 rounded-lg" aria-label="اختيار الفرع الحالي">
                   <Building2 className="size-4 me-2" />
-                  <SelectValue placeholder="الفرع" />
+                  <SelectValue placeholder={t("branchSelector")} />
                 </SelectTrigger>
                 <SelectContent>
                   {branches.map((branch) => (

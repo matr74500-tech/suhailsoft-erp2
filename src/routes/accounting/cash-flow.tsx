@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
+import { formatMoney } from "@/lib/money";
+import { useTranslation } from "@/lib/i18n";
 
 export const Route = createFileRoute("/accounting/cash-flow")({
   head: () => ({
@@ -26,6 +28,7 @@ export const Route = createFileRoute("/accounting/cash-flow")({
 });
 
 function CashFlowPage() {
+  const { t } = useTranslation();
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [rows, setRows] = useState<CashFlowRow[]>([]);
@@ -62,16 +65,16 @@ function CashFlowPage() {
   }, [from, to]);
 
   return (
-    <AppShell>
+    <AppShell title={t("cashFlow")}>
       <div className="p-4 space-y-4">
-        <h1 className="text-xl font-bold">قائمة التدفقات النقدية</h1>
+        <h1 className="text-xl font-bold">{t("cashFlow")}</h1>
         <div className="flex flex-wrap gap-2">
           <div>
-            <Label>من</Label>
+            <Label>{t("fromDate")}</Label>
             <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
           </div>
           <div>
-            <Label>إلى</Label>
+            <Label>{t("toDate")}</Label>
             <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
           </div>
         </div>
@@ -79,28 +82,32 @@ function CashFlowPage() {
           <table className="w-full border">
             <thead>
               <tr>
-                <th>النوع</th>
-                <th>تدفقات داخلة</th>
-                <th>تدفقات خارجة</th>
-                <th>صافي</th>
+                <th>{t("statementType")}</th>
+                <th>{t("inflows")}</th>
+                <th>{t("outflows")}</th>
+                <th>{t("net")}</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((r, i) => (
                 <tr key={i}>
                   <td>{r.type}</td>
-                  <td>{r.inflows}</td>
-                  <td>{r.outflows}</td>
-                  <td>{r.net}</td>
+                  <td>{formatMoney(r.inflows)}</td>
+                  <td>{formatMoney(r.outflows)}</td>
+                  <td>{formatMoney(r.net)}</td>
                 </tr>
               ))}
             </tbody>
             <tfoot>
               <tr>
-                <td className="font-bold">الإجمالي</td>
-                <td className="font-bold">{rows.reduce((s, r) => s + r.inflows, 0)}</td>
-                <td className="font-bold">{rows.reduce((s, r) => s + r.outflows, 0)}</td>
-                <td className="font-bold">{rows.reduce((s, r) => s + r.net, 0)}</td>
+                <td className="font-bold">{t("totalLabel")}</td>
+                <td className="font-bold">
+                  {formatMoney(rows.reduce((s, r) => s + r.inflows, 0))}
+                </td>
+                <td className="font-bold">
+                  {formatMoney(rows.reduce((s, r) => s + r.outflows, 0))}
+                </td>
+                <td className="font-bold">{formatMoney(rows.reduce((s, r) => s + r.net, 0))}</td>
               </tr>
             </tfoot>
           </table>

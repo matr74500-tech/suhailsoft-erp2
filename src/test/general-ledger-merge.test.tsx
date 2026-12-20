@@ -1,12 +1,23 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
+import { LanguageContext } from "@/lib/i18n";
 
 const fixture = vi.hoisted(() => ({
   search: { page: 2, from: "", to: "", account: "", account_type: "" },
   ranges: [] as number[][],
   accountFilters: [] as string[][],
 }));
+const ar: Record<string, string> = {
+  noMatching: "لا توجد قيود تطابق معايير الفلترة",
+};
+const ctxValue = {
+  language: "ar" as const,
+  setLanguage: () => {},
+  dir: "rtl" as const,
+  toggleLanguage: () => {},
+  t: (k: string) => ar[k] ?? k,
+};
 vi.mock("@tanstack/react-router", () => ({
   createFileRoute: () => () => ({ useSearch: () => fixture.search }),
   useNavigate: () => vi.fn(),
@@ -70,10 +81,18 @@ beforeEach(() => {
 });
 
 it("loads the requested page once and filters by the selected account type", async () => {
-  const view = render(<GeneralLedgerPage />);
+  const view = render(
+    <LanguageContext.Provider value={ctxValue}>
+      <GeneralLedgerPage />
+    </LanguageContext.Provider>,
+  );
   await screen.findByText("لا توجد قيود تطابق معايير الفلترة");
   await waitFor(() => expect(fixture.ranges).toEqual([[20, 39]]));
-  view.rerender(<GeneralLedgerPage />);
+  view.rerender(
+    <LanguageContext.Provider value={ctxValue}>
+      <GeneralLedgerPage />
+    </LanguageContext.Provider>,
+  );
   expect(fixture.ranges).toHaveLength(1);
   fixture.search = { ...fixture.search, page: 1, account_type: "asset" };
   view.rerender(<GeneralLedgerPage />);

@@ -1,4 +1,7 @@
 import { catalogPages } from "@/lib/catalog-pages";
+import { formatSystemDate } from "@/lib/dates";
+import { useTranslation } from "@/lib/i18n";
+import { formatMoney } from "@/lib/money";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Eye } from "lucide-react";
@@ -66,6 +69,7 @@ export const Route = createFileRoute("/accounting/general-ledger")({
 });
 
 export function GeneralLedgerPage() {
+  const { t } = useTranslation();
   const search = Route.useSearch();
   const navigate = useNavigate();
   const [entries, setEntries] = useState<Tables<"general_ledger">[]>([]);
@@ -180,12 +184,7 @@ export function GeneralLedgerPage() {
     });
   }
 
-  const formatDate = (value: string) => {
-    const date = new Date(value);
-    return Number.isNaN(date.getTime())
-      ? ""
-      : `${date.getDate()}/${date.getMonth() + 1}/${date.getFullYear()}`;
-  };
+  const formatDate = (value: string) => formatSystemDate(value, null, "date");
 
   async function exportAll() {
     setExporting(true);
@@ -227,12 +226,12 @@ export function GeneralLedgerPage() {
   }
 
   return (
-    <AppShell title="السجل المحاسبي العام">
+    <AppShell title={t("generalLedger")}>
       <div className="p-4 space-y-4">
-        <h2 className="text-xl font-bold">السجل المحاسبي العام</h2>
+        <h2 className="text-xl font-bold">{t("generalLedger")}</h2>
         <div className="flex flex-wrap gap-4 items-end">
           <div>
-            <Label>من التاريخ</Label>
+            <Label>{t("fromDate")}</Label>
             <Input
               type="date"
               value={search.from}
@@ -240,7 +239,7 @@ export function GeneralLedgerPage() {
             />
           </div>
           <div>
-            <Label>إلى التاريخ</Label>
+            <Label>{t("toDate")}</Label>
             <Input
               type="date"
               value={search.to}
@@ -248,15 +247,15 @@ export function GeneralLedgerPage() {
             />
           </div>
           <div>
-            <Label>كود الحساب</Label>
+            <Label>{t("accountCode")}</Label>
             <Input
               value={search.account}
-              placeholder="بحث في كود الحساب"
+              placeholder={t("accountCode")}
               onChange={(event) => updateFilters({ account: event.target.value })}
             />
           </div>
           <div>
-            <Label>نوع الحساب</Label>
+            <Label>{t("accountType")}</Label>
             <Select
               value={search.account_type || "__all__"}
               onValueChange={(v) => updateFilters({ account_type: v === "__all__" ? "" : v })}
@@ -265,7 +264,7 @@ export function GeneralLedgerPage() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="__all__">الجميع</SelectItem>
+                <SelectItem value="__all__">{t("all")}</SelectItem>
                 {Array.from(accountTypes).map((t) => (
                   <SelectItem key={t} value={t}>
                     {t}
@@ -281,7 +280,7 @@ export function GeneralLedgerPage() {
               onClick={() => downloadCsv()}
               disabled={loading || !!error || entries.length === 0}
             >
-              تنزيل الصفحة CSV
+              {t("downloadPageCsv")}
             </Button>
             <Button
               variant="outline"
@@ -289,7 +288,7 @@ export function GeneralLedgerPage() {
               disabled={search.page <= 1}
               onClick={() => updateFilters({ page: Math.max(1, search.page - 1) })}
             >
-              السابق
+              {t("previous")}
             </Button>
             <Button
               variant="outline"
@@ -297,25 +296,29 @@ export function GeneralLedgerPage() {
               disabled={search.page * limit >= total}
               onClick={() => updateFilters({ page: search.page + 1 })}
             >
-              التالي
+              {t("next")}
             </Button>
           </div>
         </div>
-        {loading && <p>جاري تحميل البيانات...</p>}
-        {error && <p className="text-destructive">حدث خطأ: {error}</p>}
-        {!loading && entries.length === 0 && <p>لا توجد قيود تطابق معايير الفلترة</p>}
+        {loading && <p>{t("loading")}</p>}
+        {error && (
+          <p className="text-destructive">
+            {t("error")}: {error}
+          </p>
+        )}
+        {!loading && entries.length === 0 && <p>{t("noMatching")}</p>}
         {entries.length > 0 && (
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>التاريخ</TableHead>
-                <TableHead>الوصف</TableHead>
-                <TableHead>كود الحساب</TableHead>
-                <TableHead className="text-right">مدين</TableHead>
-                <TableHead className="text-right">دائن</TableHead>
-                <TableHead>العملة</TableHead>
-                <TableHead>المصدر</TableHead>
-                <TableHead>التفاصيل</TableHead>
+                <TableHead>{t("date")}</TableHead>
+                <TableHead>{t("description")}</TableHead>
+                <TableHead>{t("accountCode")}</TableHead>
+                <TableHead className="text-right">{t("debit")}</TableHead>
+                <TableHead className="text-right">{t("credit")}</TableHead>
+                <TableHead>{t("currency")}</TableHead>
+                <TableHead>{t("source")}</TableHead>
+                <TableHead>{t("details")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -325,10 +328,10 @@ export function GeneralLedgerPage() {
                   <TableCell>{entry.description}</TableCell>
                   <TableCell>{entry.account_code}</TableCell>
                   <TableCell className="text-right">
-                    {Number(entry.debit).toLocaleString()}
+                    {formatMoney(entry.debit, entry.currency_code)}
                   </TableCell>
                   <TableCell className="text-right">
-                    {Number(entry.credit).toLocaleString()}
+                    {formatMoney(entry.credit, entry.currency_code)}
                   </TableCell>
                   <TableCell>{entry.currency_code}</TableCell>
                   <TableCell>{entry.source_table}</TableCell>
@@ -346,27 +349,27 @@ export function GeneralLedgerPage() {
           <div className="mt-4 p-3 border rounded">
             <div className="flex justify-between">
               <span>
-                {entries.length} من {total} قيد
+                {entries.length} {t("of")} {total} {t("entries")}
               </span>
               <button
                 disabled={loading || !!error || exporting}
                 onClick={exportAll}
                 className="text-primary hover:underline text-sm"
               >
-                {exporting ? "جارٍ التصدير…" : "تنزيل كل النتائج CSV"}
+                {exporting ? t("exporting") : t("downloadAllCsv")}
               </button>
             </div>
             <div className="mt-2">
               <div className="flex items-center justify-between">
-                <span>مدين الصفحة:</span>
+                <span>{t("pageDebit")}</span>
                 <span className="text-right font-bold">
-                  {entries.reduce((s, e) => s + (e.debit || 0), 0).toLocaleString()}
+                  {formatMoney(entries.reduce((s, e) => s + (e.debit || 0), 0))}
                 </span>
               </div>
               <div className="flex items-center justify-between mt-1">
-                <span>دائن الصفحة:</span>
+                <span>{t("pageCredit")}</span>
                 <span className="text-right font-bold">
-                  {entries.reduce((s, e) => s + (e.credit || 0), 0).toLocaleString()}
+                  {formatMoney(entries.reduce((s, e) => s + (e.credit || 0), 0))}
                 </span>
               </div>
             </div>

@@ -11,7 +11,9 @@ import {
 import { ExpiryBadge } from "@/components/ExpiryBadge";
 import { expiryStatus } from "@/lib/inventory-utils";
 import { AppShell } from "@/components/AppShell";
+import { Button } from "@/components/ui/button";
 import { useInventory } from "@/hooks/use-inventory";
+import { formatMoney } from "@/lib/money";
 import { supabase } from "@/integrations/supabase/client";
 import {
   Select,
@@ -20,6 +22,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+
+import { useTranslation } from "@/lib/i18n";
 
 export const Route = createFileRoute("/alerts")({
   head: () => ({
@@ -36,8 +40,10 @@ export const Route = createFileRoute("/alerts")({
 });
 
 function AlertsPage() {
+  const { t } = useTranslation();
   const { products, qty, stock, minimums, warehouses } = useInventory();
   const [days, setDays] = useState("60");
+  const [pageSize, setPageSize] = useState(10);
   const [moved, setMoved] = useState<Set<string> | null>(null);
   const [returnsInfo, setReturnsInfo] = useState({
     count: 0,
@@ -149,31 +155,45 @@ function AlertsPage() {
     tone,
     items,
     sub,
+    moreLabel,
   }: {
     title: string;
     icon: typeof Moon;
     tone: string;
     items: typeof products;
     sub: (p: (typeof products)[number]) => string;
-  }) => (
-    <div className="rounded-xl bg-card shadow-card">
-      <div className={`flex items-center gap-2 p-4 border-b font-bold ${tone}`}>
-        <Icon className="size-5" /> {title}{" "}
-        <span className="mr-auto rounded-full bg-muted px-2 text-sm">{items.length}</span>
-      </div>
-      <div className="divide-y max-h-[60vh] overflow-y-auto">
-        {items.map((p) => (
-          <div key={p.id} className="flex justify-between gap-2 p-3 text-sm">
-            <span>{p.name}</span>
-            <span className="text-muted-foreground">{sub(p)}</span>
+    moreLabel?: string;
+  }) => {
+    const [showAll, setShowAll] = useState(false);
+    const displayItems = showAll ? items : items.slice(0, pageSize);
+    const hasMore = !showAll && items.length > pageSize;
+    return (
+      <div className="rounded-xl bg-card shadow-card">
+        <div className={`flex items-center gap-2 p-4 border-b font-bold ${tone}`}>
+          <Icon className="size-5" /> {title}{" "}
+          <span className="mr-auto rounded-full bg-muted px-2 text-sm">{items.length}</span>
+        </div>
+        <div className="divide-y max-h-[60vh] overflow-y-auto">
+          {displayItems.map((p) => (
+            <div key={p.id} className="flex justify-between gap-2 p-3 text-sm">
+              <span>{p.name}</span>
+              <span className="text-muted-foreground">{sub(p)}</span>
+            </div>
+          ))}
+          {!displayItems.length && (
+            <div className="p-6 text-center text-sm text-muted-foreground">{t("noData")}</div>
+          )}
+        </div>
+        {hasMore && (
+          <div className="p-2">
+            <Button variant="outline" size="sm" onClick={() => setShowAll(true)} className="w-full">
+              {moreLabel ?? t("showMore")}
+            </Button>
           </div>
-        ))}
-        {!items.length && (
-          <div className="p-6 text-center text-sm text-muted-foreground">لا شيء</div>
         )}
       </div>
-    </div>
-  );
+    );
+  };
 
   return (
     <AppShell title="تنبيهات المخزون">
@@ -199,6 +219,7 @@ function AlertsPage() {
           tone="text-destructive"
           items={out}
           sub={() => "0"}
+          moreLabel={t("showMore")}
         />
         <Section
           title="اقترب على النفاد"
@@ -206,6 +227,7 @@ function AlertsPage() {
           tone="text-warning"
           items={low}
           sub={(p) => `${qty(p.id)} / حد ${Number(p.reorder_level)}`}
+          moreLabel={t("showMore")}
         />
         <Section
           title="أصناف راكدة"
@@ -213,6 +235,7 @@ function AlertsPage() {
           tone="text-muted-foreground"
           items={stale}
           sub={(p) => `${qty(p.id)} ${p.unit}`}
+          moreLabel={t("showMore")}
         />
       </div>
       <div className="grid md:grid-cols-2 gap-4 mt-4">
@@ -222,7 +245,7 @@ function AlertsPage() {
             <span className="mr-auto rounded-full bg-muted px-2 text-sm">{belowMin.length}</span>
           </div>
           <div className="divide-y max-h-[60vh] overflow-y-auto">
-            {belowMin.map((r) => (
+            {belowMin.slice(0, pageSize).map((r) => (
               <div key={r.key} className="flex justify-between gap-2 p-3 text-sm">
                 <span>
                   {r.name} <span className="text-muted-foreground">— {r.wh}</span>
@@ -232,6 +255,18 @@ function AlertsPage() {
                 </span>
               </div>
             ))}
+            {belowMin.length > pageSize && (
+              <div className="p-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setPageSize((s) => s + 10)}
+                  className="w-full"
+                >
+                  {t("showMore")}
+                </Button>
+              </div>
+            )}
             {!belowMin.length && (
               <div className="p-6 text-center text-sm text-muted-foreground">
                 لا شيء — حدد الحدود من الإعدادات
@@ -247,7 +282,7 @@ function AlertsPage() {
             </span>
           </div>
           <div className="divide-y max-h-[60vh] overflow-y-auto">
-            {expiring.map((p) => (
+            {expiring.slice(0, pageSize).map((p) => (
               <div
                 key={p.id}
                 className={`flex justify-between items-center gap-2 p-3 text-sm ${tone[expiryStatus(p.expiry_date)]}`}
@@ -256,6 +291,18 @@ function AlertsPage() {
                 <ExpiryBadge date={p.expiry_date} />
               </div>
             ))}
+            {expiring.length > pageSize && (
+              <div className="p-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setPageSize((s) => s + 10)}
+                  className="w-full"
+                >
+                  {t("showMore")}
+                </Button>
+              </div>
+            )}
             {!expiring.length && (
               <div className="p-6 text-center text-sm text-muted-foreground">
                 لا توجد أصناف بتاريخ انتهاء
@@ -278,7 +325,7 @@ function AlertsPage() {
           <div className="flex justify-between gap-2 p-3 text-sm">
             <span>مرتجعات آخر 30 يومًا</span>
             <span className="text-muted-foreground">
-              {returnsInfo.count} مرتجع · {returnsInfo.total.toLocaleString("ar")} (إجمالي القيمة)
+              {returnsInfo.count} مرتجع · {formatMoney(returnsInfo.total)} (إجمالي القيمة)
             </span>
           </div>
           <div className="flex justify-between gap-2 p-3 text-sm">
@@ -290,8 +337,7 @@ function AlertsPage() {
           <div className="flex justify-between gap-2 p-3 text-sm">
             <span>مردودات للموردين (تحتاج متابعة)</span>
             <span className={returnsInfo.supplierCount ? "text-warning" : "text-muted-foreground"}>
-              {returnsInfo.supplierCount} مردود · {returnsInfo.supplierCost.toLocaleString("ar")}{" "}
-              (تكلفة)
+              {returnsInfo.supplierCount} مردود · {formatMoney(returnsInfo.supplierCost)} (تكلفة)
             </span>
           </div>
         </div>

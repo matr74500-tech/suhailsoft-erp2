@@ -3,6 +3,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
+import { formatMoney } from "@/lib/money";
+import { useTranslation } from "@/lib/i18n";
 
 export const Route = createFileRoute("/accounting/trial-balance")({
   head: () => ({
@@ -22,6 +24,7 @@ export const Route = createFileRoute("/accounting/trial-balance")({
 });
 
 function TrialBalancePage() {
+  const { t } = useTranslation();
   const [rows, setRows] = useState<Database["public"]["Views"]["v_trial_balance"]["Row"][]>([]);
   useEffect(() => {
     supabase
@@ -33,18 +36,18 @@ function TrialBalancePage() {
   const td = rows.reduce((s, r) => s + (r.total_debit || 0), 0);
   const tc = rows.reduce((s, r) => s + (r.total_credit || 0), 0);
   return (
-    <AppShell>
+    <AppShell title={t("trialBalance")}>
       <div className="p-4">
-        <h1 className="text-xl font-bold mb-4">ميزان المراجعة</h1>
+        <h1 className="text-xl font-bold mb-4">{t("trialBalance")}</h1>
         <div className="max-w-full overflow-x-auto rounded-lg border border-border">
           <table className="w-full border">
             <thead>
               <tr>
-                <th>الكود</th>
-                <th>الحساب</th>
-                <th>مدين</th>
-                <th>دائن</th>
-                <th>الرصيد</th>
+                <th>{t("code")}</th>
+                <th>{t("account")}</th>
+                <th>{t("debit")}</th>
+                <th>{t("credit")}</th>
+                <th>{t("balance")}</th>
               </tr>
             </thead>
             <tbody>
@@ -52,18 +55,18 @@ function TrialBalancePage() {
                 <tr key={r.account_id}>
                   <td>{r.code}</td>
                   <td>{r.name_ar}</td>
-                  <td>{r.total_debit}</td>
-                  <td>{r.total_credit}</td>
-                  <td>{r.net_balance}</td>
+                  <td>{formatMoney(r.total_debit ?? 0)}</td>
+                  <td>{formatMoney(r.total_credit ?? 0)}</td>
+                  <td>{formatMoney(r.net_balance ?? 0)}</td>
                 </tr>
               ))}
             </tbody>
             <tfoot>
               <tr>
-                <td colSpan={2}>الإجمالي</td>
-                <td>{td}</td>
-                <td>{tc}</td>
-                <td>{td - tc}</td>
+                <td colSpan={2}>{t("totalLabel")}</td>
+                <td>{formatMoney(td)}</td>
+                <td>{formatMoney(tc)}</td>
+                <td>{formatMoney(td - tc)}</td>
               </tr>
             </tfoot>
           </table>

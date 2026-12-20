@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useMemo, useState, Fragment } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { RotateCcw, Filter, User, Activity, Clock, Loader2, Search } from "lucide-react";
+import {
+  RotateCcw,
+  Filter,
+  User,
+  Activity,
+  Clock,
+  Loader2,
+  Search,
+  ChevronLeft,
+  ChevronRight,
+} from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/use-auth";
@@ -13,6 +23,8 @@ import { Select } from "@/components/ui/select";
 import { SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 import { uniqueChannelName } from "@/lib/realtime";
+import { formatSystemDate, useSystemTimezone } from "@/lib/dates";
+import { useTranslation } from "@/lib/i18n";
 export const Route = createFileRoute("/activity_log")({
   head: () => ({
     meta: [
@@ -37,6 +49,8 @@ export const Route = createFileRoute("/activity_log")({
 type ActivityLog = Tables<"system_activity_log">;
 
 function ActivityLogPage() {
+  const { t } = useTranslation();
+  const tz = useSystemTimezone();
   const { canAction, can } = useAuth();
   const [logs, setLogs] = useState<ActivityLog[]>([]);
   const [users, setUsers] = useState<{ id: string; username: string }[]>([]);
@@ -46,12 +60,18 @@ function ActivityLogPage() {
   const [filterDateFrom, setFilterDateFrom] = useState("");
   const [filterDateTo, setFilterDateTo] = useState("");
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(50);
+  const [totalCount, setTotalCount] = useState(0);
 
   const loadLogs = useCallback(async () => {
+    const from = page * pageSize;
+    const to = from + pageSize - 1;
     let query = supabase
       .from("system_activity_log")
-      .select("*")
-      .order("created_at", { ascending: false });
+      .select("*", { count: "exact" })
+      .order("created_at", { ascending: false })
+      .range(from, to);
 
     if (filterUser !== "all") {
       query = query.eq("user_id", filterUser);
@@ -66,10 +86,13 @@ function ActivityLogPage() {
       query = query.lte("created_at", filterDateTo);
     }
 
-    const { data, error } = await query;
-    if (!error) setLogs(data ?? []);
+    const { data, error, count } = await query;
+    if (!error) {
+      setLogs(data ?? []);
+      setTotalCount(count ?? 0);
+    }
     setLoading(false);
-  }, [filterUser, filterAction, filterDateFrom, filterDateTo]);
+  }, [page, pageSize, filterUser, filterAction, filterDateFrom, filterDateTo]);
 
   const loadUsers = useCallback(async () => {
     const { data, error } = await supabase
@@ -95,6 +118,11 @@ function ActivityLogPage() {
     };
   }, [loadLogs, loadUsers]);
 
+  // إعادة رقم الصفحة إلى الصفر عند تغيير أي فلتر.
+  useEffect(() => {
+    setPage(0);
+  }, [filterUser, filterAction, filterDateFrom, filterDateTo, search]);
+
   const filteredLogs = useMemo(() => {
     const term = search.trim().toLowerCase();
     return logs.filter((log) => {
@@ -117,14 +145,7 @@ function ActivityLogPage() {
 
   const userMap = useMemo(() => new Map(users.map((u) => [u.id, u.username])), [users]);
 
-  const fmtDate = (val: string | null) => {
-    if (!val) return "—";
-    try {
-      return new Date(val).toLocaleString("ar", { dateStyle: "medium", timeStyle: "short" });
-    } catch {
-      return val;
-    }
-  };
+  const fmtDate = (val: string | null) => formatSystemDate(val ?? null, tz, "datetime");
 
   const actionLabels: Record<string, string> = {
     record_expense: "تسجيل مصروف",
@@ -206,13 +227,38 @@ function ActivityLogPage() {
         {/* Logs list */}
         <div className="rounded-xl bg-card shadow-card">
           <div className="border-b p-4">
-            <h2 className="font-bold">سجل العمليات</h2>
-            <p className="text-sm text-muted-foreground">{filteredLogs.length} عملية مسجلة</p>
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-bold">{t("activityLog")}</h2>
+                <p className="text-sm text-muted-foreground">
+                  {filteredLogs.length} {t("recordsLogged")}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Select
+                  value={String(pageSize)}
+                  onValueChange={(v) => {
+                    setPageSize(Number(v));
+                    setPage(0);
+                  }}
+                >
+                  <SelectTrigger className="w-20">
+                    <SelectValue>{pageSize}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="25">25</SelectItem>
+                    <SelectItem value="50">50</SelectItem>
+                    <SelectItem value="100">100</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Label className="text-xs text-muted-foreground">{t("perPage")}</Label>{" "}
+              </div>
+            </div>
           </div>
           {loading ? (
-            <p className="p-8 text-center text-muted-foreground">جارٍ التحميل…</p>
+            <p className="p-8 text-center text-muted-foreground">{t("loading")}</p>
           ) : filteredLogs.length === 0 ? (
-            <p className="p-8 text-center text-muted-foreground">لا توجد عمليات مسجلة.</p>
+            <p className="p-8 text-center text-muted-foreground">{t("noData")}</p>
           ) : (
             <div className="divide-y">
               {filteredLogs.map((log) => (
@@ -224,7 +270,7 @@ function ActivityLogPage() {
                     <div className="flex-1 min-w-64">
                       <div className="font-medium">{actionLabels[log.action] ?? log.action}</div>
                       <div className="text-xs text-muted-foreground">
-                        {log.username ?? "مستخدم غير معروف"} ·
+                        {log.username ?? t("user")} ·
                         {log.entity_type ? `الكيان: ${log.entity_type}` : ""} ·
                         {log.entity_id ? `المعرف: ${String(log.entity_id).slice(0, 8)}…` : ""}
                       </div>
@@ -239,9 +285,9 @@ function ActivityLogPage() {
                         onClick={() => {
                           const details = JSON.stringify(log.details ?? {}, null, 2);
                           navigator.clipboard.writeText(details);
-                          toast.error("تم نسخ التفاصيل");
+                          toast.success(t("saved"));
                         }}
-                        aria-label="نسخ التفاصيل"
+                        aria-label={t("view")}
                       >
                         <Activity className="size-4" />
                       </Button>
@@ -249,7 +295,7 @@ function ActivityLogPage() {
                   </div>
                   <div className="border-t p-3 text-xs text-muted-foreground">
                     <div className="flex justify-between">
-                      <span>التفاصيل:</span>
+                      <span>{t("details")}:</span>
                       <pre className="whitespace-pre-wrap break-all text-left dir-ltr mt-1">
                         {JSON.stringify(log.details ?? {}, null, 2)}
                       </pre>
@@ -257,6 +303,31 @@ function ActivityLogPage() {
                   </div>
                 </Fragment>
               ))}
+            </div>
+          )}
+          {!loading && filteredLogs.length > 0 && (
+            <div className="border-t p-3 flex items-center justify-between text-sm">
+              <div className="text-muted-foreground">
+                {Math.min((page + 1) * pageSize, totalCount)} / {totalCount} {t("records")}
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page === 0}
+                  onClick={() => setPage((p) => Math.max(0, p - 1))}
+                >
+                  <ChevronLeft className="size-4" /> {t("previous")}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={(page + 1) * pageSize >= totalCount}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  {t("next")} <ChevronRight className="size-4" />
+                </Button>
+              </div>
             </div>
           )}
         </div>

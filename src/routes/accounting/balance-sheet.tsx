@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
+import { formatMoney } from "@/lib/money";
+import { useTranslation } from "@/lib/i18n";
 
 export type BalanceSheetItem = {
   id: string;
@@ -32,6 +34,7 @@ export const Route = createFileRoute("/accounting/balance-sheet")({
 });
 
 function BalanceSheetPage() {
+  const { t } = useTranslation();
   const [from, setFrom] = useState<Date | undefined>(undefined);
   const [to, setTo] = useState<Date | undefined>(undefined);
   const [items, setItems] = useState<BalanceSheetItem[]>([]);
@@ -57,12 +60,12 @@ function BalanceSheetPage() {
   const sum = (arr: BalanceSheetItem[]) => arr.reduce((s, r) => s + r.balance, 0);
 
   return (
-    <AppShell title="قائمة المركز المالي">
+    <AppShell title={t("balanceSheet")}>
       <div className="p-4 space-y-4">
-        <h1 className="text-xl font-bold">قائمة المركز المالي</h1>
+        <h1 className="text-xl font-bold">{t("balanceSheet")}</h1>
         <div className="flex gap-2">
           <div>
-            <Label>من</Label>
+            <Label>{t("fromDate")}</Label>
             <Input
               type="date"
               value={from?.toISOString().split("T")[0] ?? ""}
@@ -70,7 +73,7 @@ function BalanceSheetPage() {
             />
           </div>
           <div>
-            <Label>إلى</Label>
+            <Label>{t("toDate")}</Label>
             <Input
               type="date"
               value={to?.toISOString().split("T")[0] ?? ""}
@@ -80,7 +83,7 @@ function BalanceSheetPage() {
         </div>
         <div className="grid md:grid-cols-2 gap-4">
           <div className="border p-4">
-            <h3 className="font-bold mb-2">الأصول</h3>
+            <h3 className="font-bold mb-2">{t("assets")}</h3>
             {items
               .filter((i) => i.account_type === "asset")
               .map((a) => (
@@ -88,16 +91,16 @@ function BalanceSheetPage() {
                   <span>
                     {a.code} {a.name_ar}
                   </span>
-                  <span>{a.balance}</span>
+                  <span>{formatMoney(a.balance)}</span>
                 </div>
               ))}
             <div className="border-t pt-2 font-bold flex justify-between">
-              <span>إجمالي الأصول</span>
-              <span>{sum(items.filter((i) => i.account_type === "asset"))}</span>
+              <span>{t("totalAssets")}</span>
+              <span>{formatMoney(sum(items.filter((i) => i.account_type === "asset")))}</span>
             </div>
           </div>
           <div className="border p-4">
-            <h3 className="font-bold mb-2">الالتزامات</h3>
+            <h3 className="font-bold mb-2">{t("liabilities")}</h3>
             {items
               .filter((i) => i.account_type === "liability")
               .map((a) => (
@@ -105,16 +108,16 @@ function BalanceSheetPage() {
                   <span>
                     {a.code} {a.name_ar}
                   </span>
-                  <span>{a.balance}</span>
+                  <span>{formatMoney(a.balance)}</span>
                 </div>
               ))}
             <div className="border-t pt-2 font-bold flex justify-between">
-              <span>إجمالي الالتزامات</span>
-              <span>{sum(items.filter((i) => i.account_type === "liability"))}</span>
+              <span>{t("totalLiabilities")}</span>
+              <span>{formatMoney(sum(items.filter((i) => i.account_type === "liability")))}</span>
             </div>
           </div>
           <div className="border p-4 md:col-span-2">
-            <h3 className="font-bold mb-2">حقوق الملكية</h3>
+            <h3 className="font-bold mb-2">{t("equity")}</h3>
             {items
               .filter((i) => i.account_type === "equity")
               .map((a) => (
@@ -122,23 +125,23 @@ function BalanceSheetPage() {
                   <span>
                     {a.code} {a.name_ar}
                   </span>
-                  <span>{a.balance}</span>
+                  <span>{formatMoney(a.balance)}</span>
                 </div>
               ))}
             <div className="border-t pt-2 font-bold flex justify-between">
-              <span>إجمالي حقوق الملكية</span>
-              <span>{sum(items.filter((i) => i.account_type === "equity"))}</span>
+              <span>{t("totalEquity")}</span>
+              <span>{formatMoney(sum(items.filter((i) => i.account_type === "equity")))}</span>
             </div>
           </div>
         </div>
         <div className="font-bold">
-          التحقق:{" "}
+          {t("balanceCheck")}{" "}
           {sum(items.filter((i) => i.account_type === "asset")) -
             (sum(items.filter((i) => i.account_type === "liability")) +
               sum(items.filter((i) => i.account_type === "equity"))) ===
           0
-            ? "✓ متوازن"
-            : "✗ غير متوازن"}
+            ? t("balanced")
+            : t("unbalanced")}
         </div>
       </div>
     </AppShell>
