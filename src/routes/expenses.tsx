@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/use-auth";
 import { useInventory } from "@/hooks/use-inventory";
+import { errorMessage } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
@@ -207,9 +208,7 @@ function ExpensesPage() {
         });
         toast.success("انقطع الاتصال؛ حُفظ المصروف للمزامنة");
       } else {
-        toast.error(
-          `تعذر تسجيل المصروف: ${error instanceof Error ? error.message : String(error)}`,
-        );
+        toast.error(`تعذر تسجيل المصروف: ${errorMessage(error)}`);
       }
     } finally {
       setBusy(false);

@@ -86,7 +86,7 @@ import {
   TableCell,
   TableFooter,
 } from "@/components/ui/table";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 import { formatCurrency, formatNumber } from "@/lib/arabic";
 
 export const Route = createFileRoute("/sales/delivery")({
@@ -431,7 +431,7 @@ function DeliveryNotesPage() {
       toast.success("حُفظ كمسودة");
       loadDeliveryNotes();
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorMessage(e));
     } finally {
       setIsSaving(false);
     }

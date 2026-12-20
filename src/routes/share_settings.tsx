@@ -5,6 +5,7 @@ import { Share2, Save, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/use-auth";
+import { errorMessage } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { Input } from "@/components/ui/input";
@@ -98,7 +99,7 @@ function ShareSettingsPage() {
       toast.success(`تم حفظ إعدادات مشاركة ${s.document_type}`);
       void loadData();
     } catch (error) {
-      toast.error(`تعذر الحفظ: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`تعذر الحفظ: ${errorMessage(error)}`);
     } finally {
       setBusy(false);
     }

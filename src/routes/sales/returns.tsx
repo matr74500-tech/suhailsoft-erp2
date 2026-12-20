@@ -79,7 +79,7 @@ import {
   TableCell,
   TableFooter,
 } from "@/components/ui/table";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 import { formatCurrency, formatNumber } from "@/lib/arabic";
 
 export const Route = createFileRoute("/sales/returns")({
@@ -384,7 +384,7 @@ function SalesReturnsPage() {
       return;
       toast.success("حُفظ كمسودة");
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorMessage(e));
     } finally {
       setIsSaving(false);
     }
@@ -471,7 +471,7 @@ function SalesReturnsPage() {
       printReturn(retId!, retNum!);
       resetForm();
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorMessage(e));
     } finally {
       setIsPosting(false);
     }

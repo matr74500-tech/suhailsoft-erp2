@@ -64,7 +64,7 @@ import {
   TableFooter,
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 import { formatNumber } from "@/lib/arabic";
 
 export const Route = createFileRoute("/sales/customers")({
@@ -223,7 +223,7 @@ function SalesCustomersPage() {
       setShowForm(false);
       loadData();
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorMessage(e));
     } finally {
       setIsSaving(false);
     }
@@ -237,7 +237,7 @@ function SalesCustomersPage() {
       toast.success("تم تعطيل العميل");
       loadData();
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorMessage(e));
     }
   }
 

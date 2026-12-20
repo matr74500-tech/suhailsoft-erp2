@@ -14,6 +14,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useAuth } from "@/lib/use-auth";
+import { errorMessage } from "@/lib/utils";
 import { useInventory, type Product } from "@/hooks/use-inventory";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
@@ -108,10 +109,7 @@ function PurchaseOrdersPage() {
           await loadAll();
         }
       } catch (error) {
-        if (!silent)
-          toast.error(
-            `تعذر الاتصال لتوليد أوامر الشراء: ${error instanceof Error ? error.message : String(error)}`,
-          );
+        if (!silent) toast.error(`تعذر الاتصال لتوليد أوامر الشراء: ${errorMessage(error)}`);
       } finally {
         setGenBusy(false);
       }

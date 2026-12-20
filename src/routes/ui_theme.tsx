@@ -5,6 +5,7 @@ import { Loader2, Save, Users } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/use-auth";
+import { errorMessage } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { Input } from "@/components/ui/input";
@@ -181,7 +182,7 @@ function UiThemePage() {
       toast.success("تم حفظ إعدادات التخصيص");
       void loadData();
     } catch (error) {
-      toast.error(`تعذر الحفظ: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`تعذر الحفظ: ${errorMessage(error)}`);
     } finally {
       setBusy(false);
     }
@@ -208,7 +209,7 @@ function UiThemePage() {
       if (error) throw error;
       toast.success("تم نسخ إعدادات الواجهة للمستخدم المحدد");
     } catch (error) {
-      toast.error(`تعذر النسخ: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`تعذر النسخ: ${errorMessage(error)}`);
     } finally {
       setCopyBusy(false);
     }

@@ -9,6 +9,7 @@ import {
 } from "./rpc-queue";
 import { getQueue, removeFromQueue } from "./store";
 import { syncQueuedRpc } from "./rpc-sync";
+import { errorMessage } from "../utils";
 
 const SYNC_INTERVAL_MS = 10_000;
 const MAX_CONCURRENT_SYNC = 3;
@@ -81,7 +82,7 @@ async function performSync(): Promise<{
         mainErrors.push(`${item.table}: ${error.message}`);
       }
     } catch (error) {
-      mainErrors.push(`${item.table}: ${error instanceof Error ? error.message : String(error)}`);
+      mainErrors.push(`${item.table}: ${errorMessage(error)}`);
     }
   }
 

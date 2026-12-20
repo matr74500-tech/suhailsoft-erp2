@@ -1,6 +1,7 @@
 import { getQueue, removeFromQueue } from "./store";
 import { supabase } from "@/integrations/supabase/client";
 import type { Database, Json, TablesInsert } from "@/integrations/supabase/types";
+import { errorMessage } from "../utils";
 
 type TableName = keyof Database["public"]["Tables"];
 
@@ -35,7 +36,7 @@ export async function syncPending(): Promise<{
         errors.push(`${item.table}: ${error.message}`);
       }
     } catch (error) {
-      errors.push(`${item.table}: ${error instanceof Error ? error.message : String(error)}`);
+      errors.push(`${item.table}: ${errorMessage(error)}`);
     }
   }
   return { synced, remaining: getQueue().length, errors };
@@ -53,7 +54,7 @@ export async function smartSave<T extends TableName>(table: T, data: TablesInser
       addToQueue(table, data);
       return {
         saved: "offline" as const,
-        error: error instanceof Error ? error.message : String(error),
+        error: errorMessage(error),
       };
     }
   } else {

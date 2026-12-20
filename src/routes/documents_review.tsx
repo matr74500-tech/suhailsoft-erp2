@@ -70,7 +70,7 @@ import {
 } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Checkbox } from "@/components/ui/checkbox";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 import { createDocumentsReviewPdf } from "@/lib/documents-review-pdf";
 
 export const Route = createFileRoute("/documents_review")({
@@ -282,7 +282,7 @@ function DocumentsReview({
         setData((prev) => ({ ...prev, [tabName]: transformedRows }));
         setTotalCount((prev) => ({ ...prev, [tabName]: count ?? 0 }));
       } catch (e: unknown) {
-        toast.error((e instanceof Error ? e.message : String(e)) || "تعذر التحميل");
+        toast.error(errorMessage(e) || "تعذر التحميل");
       } finally {
         setLoading(false);
       }
@@ -363,7 +363,7 @@ function DocumentsReview({
           });
         }
       } catch (e: unknown) {
-        toast.error(`فشل ترحيل ${id}: ${e instanceof Error ? e.message : String(e)}`);
+        toast.error(`فشل ترحيل ${id}: ${errorMessage(e)}`);
       }
     }
     toast.success(`تم ترحيل ${selectedRows.size} مستند`);

@@ -1,6 +1,7 @@
 import type { Json } from "@/integrations/supabase/types";
 import { supabase } from "@/integrations/supabase/client";
 import { getPrivateSnapshot, savePrivateSnapshot } from "./inventory-cache";
+import { errorMessage } from "../utils";
 
 const DB_NAME = "smart-inventory-outbox";
 const STORE_NAME = "rpc_operations";
@@ -98,7 +99,7 @@ export function rpcShouldAutoRetry(attempts: number): boolean {
 
 export function isTransientNetworkError(error: unknown): boolean {
   if (error instanceof TypeError) return true;
-  const message = error instanceof Error ? error.message : String(error);
+  const message = errorMessage(error);
   return /network|fetch|offline|failed to fetch|connection|internet|timeout/i.test(message);
 }
 

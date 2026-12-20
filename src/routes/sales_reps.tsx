@@ -16,6 +16,7 @@ import {
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/use-auth";
+import { errorMessage } from "@/lib/utils";
 import { useInventory } from "@/hooks/use-inventory";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
@@ -193,7 +194,7 @@ function SalesRepsPage() {
       resetRepForm();
       setRepFormOpen(false);
     } catch (error) {
-      toast.error(`تعذر حفظ المندوب: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`تعذر حفظ المندوب: ${errorMessage(error)}`);
     } finally {
       setBusy(false);
     }
@@ -258,7 +259,7 @@ function SalesRepsPage() {
       setCategoryFormOpen(false);
       void loadData();
     } catch (error) {
-      toast.error(`تعذر حفظ فئة السعر: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`تعذر حفظ فئة السعر: ${errorMessage(error)}`);
     } finally {
       setBusy(false);
     }
@@ -285,7 +286,7 @@ function SalesRepsPage() {
       setCalcInvoiceId(null);
       void loadData();
     } catch (error) {
-      toast.error(`تعذر حساب العمولة: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`تعذر حساب العمولة: ${errorMessage(error)}`);
     } finally {
       setBusy(false);
     }
@@ -307,7 +308,7 @@ function SalesRepsPage() {
       toast.success("تم دفع العمولة وإنشاء حركة الصندوق");
       void loadData();
     } catch (error) {
-      toast.error(`تعذر دفع العمولة: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`تعذر دفع العمولة: ${errorMessage(error)}`);
     } finally {
       setBusy(false);
     }
@@ -337,7 +338,7 @@ function SalesRepsPage() {
       setFreePriceValue("");
       void loadData();
     } catch (error) {
-      toast.error(`تعذر تعيين السعر: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`تعذر تعيين السعر: ${errorMessage(error)}`);
     } finally {
       setBusy(false);
     }

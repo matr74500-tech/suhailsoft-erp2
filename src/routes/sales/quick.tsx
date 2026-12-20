@@ -82,7 +82,7 @@ import {
 } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 import {
   Dialog,
   DialogContent,
@@ -630,7 +630,7 @@ function QuickSaleScreen() {
     } catch (e: unknown) {
       if (e instanceof SalePostingOutcomeUnknownError) unconfirmed.mark(e.invoiceId);
       if (!isCurrentSaleOwner()) return;
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorMessage(e));
     } finally {
       postingRef.current = false;
       setIsPosting(false);

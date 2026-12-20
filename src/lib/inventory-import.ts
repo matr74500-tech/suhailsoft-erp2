@@ -2,6 +2,7 @@ export type ImportRow<T> = { rowNumber: number; values: T; productId?: string | 
 export type ImportProgress = { added: number; updated: number; total: number };
 type WriteResult = { error: { message: string } | null; count?: number | null };
 const INSERT_BATCH_SIZE = 100;
+import { errorMessage } from "./utils";
 
 export async function withImportTimeout<T>(
   operation: (signal: AbortSignal) => PromiseLike<T>,
@@ -77,7 +78,7 @@ export async function writeInventoryImport<T>(
       else progress.added += batch.length;
       io.onProgress({ ...progress });
     } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
+      const detail = errorMessage(error);
       throw new Error(
         `توقف الاستيراد عند صف Excel ${range}. تم تأكيد إضافة ${progress.added} وتحديث ${progress.updated} صنف. ${detail}`,
       );

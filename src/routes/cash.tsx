@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/use-auth";
+import { errorMessage } from "@/lib/utils";
 import { useInventory } from "@/hooks/use-inventory";
 import type { Tables } from "@/integrations/supabase/types";
 import { enqueueRpc } from "@/lib/offline/rpc-queue";
@@ -355,9 +356,7 @@ function CashPage() {
       toast.success("تم فتح الوردية");
       setShiftOpening({});
     } catch (error) {
-      toast.error(
-        `تعذر الاتصال لفتح الوردية: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      toast.error(`تعذر الاتصال لفتح الوردية: ${errorMessage(error)}`);
     } finally {
       setShiftBusy(false);
     }
@@ -401,9 +400,7 @@ function CashPage() {
       setShiftCounted({});
       setShiftNotes("");
     } catch (error) {
-      toast.error(
-        `تعذر الاتصال لإقفال الوردية: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      toast.error(`تعذر الاتصال لإقفال الوردية: ${errorMessage(error)}`);
     } finally {
       setShiftBusy(false);
     }
@@ -475,9 +472,7 @@ function CashPage() {
       }
       toast.success("تم حفظ الإقفال اليومي ومزامنته");
     } catch (error) {
-      toast.error(
-        `تعذر الاتصال لإقفال الصندوق: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      toast.error(`تعذر الاتصال لإقفال الصندوق: ${errorMessage(error)}`);
     } finally {
       setBusy(false);
     }

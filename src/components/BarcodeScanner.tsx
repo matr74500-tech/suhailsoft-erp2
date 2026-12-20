@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ScanLine, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { errorMessage } from "@/lib/utils";
 
 export function BarcodeScanner({
   onDetected,
@@ -86,7 +87,7 @@ export function BarcodeScanner({
       } catch (e) {
         if (cancelled) return;
         const name = e instanceof Error ? e.name : "";
-        const message = e instanceof Error ? e.message : String(e);
+        const message = errorMessage(e);
         const denied =
           name === "NotAllowedError" || /NotAllowedError|denied|Permission/i.test(message);
         setError(

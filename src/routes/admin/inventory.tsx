@@ -75,7 +75,7 @@ import {
   TableFooter,
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 import { withImportTimeout } from "@/lib/inventory-import";
 import { formatNumber } from "@/lib/arabic";
 import { FIELDS } from "@/lib/permissions";
@@ -180,9 +180,7 @@ function AdminInventoryPage() {
       setWarehouses(whs.data ?? []);
       setProducts(catalog.data);
     } catch (error) {
-      toast.error(
-        "تعذّر تحميل المخزون: " + (error instanceof Error ? error.message : String(error)),
-      );
+      toast.error("تعذّر تحميل المخزون: " + errorMessage(error));
     } finally {
       setLoading(false);
     }
@@ -328,7 +326,7 @@ function AdminInventoryPage() {
       closeEdit();
       loadData();
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorMessage(e));
     } finally {
       setIsSaving(false);
     }
@@ -346,7 +344,7 @@ function AdminInventoryPage() {
       toast.success("تم الحذف");
       loadData();
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorMessage(e));
     }
   }
 
@@ -374,7 +372,7 @@ function AdminInventoryPage() {
       setBulkAction("none");
       loadData();
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorMessage(e));
     }
   }
 
@@ -534,9 +532,7 @@ function AdminInventoryPage() {
           throw new Error(`الصف ${entry.rowNumber}: ${error.message}`);
         }
         if (entry.productId && count !== 1)
-          throw new Error(
-            `الصف ${entry.rowNumber}: تغير الصنف أو تعذّر تعديله. اختر الملف مجددًا.`,
-          );
+          throw new Error(`الصف ${entry.rowNumber}: تغير الصنف أو تعذّر تعديله. اختر الملف مجددًا.`);
         if (entry.productId) updated++;
         else added++;
         setCsvStatus(`تم تأكيد إضافة ${added} وتحديث ${updated} صنف.`);

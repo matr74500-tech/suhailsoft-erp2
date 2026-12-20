@@ -1,6 +1,7 @@
 import { findVisibleProduct } from "@/lib/visible-products";
 import type { Database } from "@/integrations/supabase/types";
 import { supabase } from "@/integrations/supabase/client";
+import { errorMessage } from "../utils";
 import {
   getAllowedRpcNames,
   getRpcQueue,
@@ -239,10 +240,7 @@ async function runQueuedRpc(options?: SyncOptions): Promise<SyncResult> {
       pending.delete(item.id);
       synced++;
     } catch (error) {
-      await fail(
-        item.id,
-        `${item.name}: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      await fail(item.id, `${item.name}: ${errorMessage(error)}`);
     }
   }
   return { synced, remaining: (await getRpcQueue()).length, errors, failedIds };

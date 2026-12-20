@@ -6,6 +6,7 @@ import { ShoppingCart, Printer, Loader2, Save } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/use-auth";
+import { errorMessage } from "@/lib/utils";
 import { useInventory } from "@/hooks/use-inventory";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
@@ -218,7 +219,7 @@ function SalesSettingsPage() {
       toast.success(`تم حفظ إعدادات المبيعات لصفحة ${pageType}`);
       void loadData();
     } catch (error) {
-      toast.error(`تعذر حفظ الإعدادات: ${error instanceof Error ? error.message : String(error)}`);
+      toast.error(`تعذر حفظ الإعدادات: ${errorMessage(error)}`);
     } finally {
       setBusy(false);
     }
@@ -279,9 +280,7 @@ function SalesSettingsPage() {
       toast.success(`تم حفظ إعدادات طباعة ${docType}`);
       void loadData();
     } catch (error) {
-      toast.error(
-        `تعذر حفظ إعدادات الطباعة: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      toast.error(`تعذر حفظ إعدادات الطباعة: ${errorMessage(error)}`);
     } finally {
       setBusy(false);
     }

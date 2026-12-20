@@ -76,7 +76,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 
 import { uniqueChannelName } from "@/lib/realtime";
 export const Route = createFileRoute("/sales")({
@@ -1045,18 +1045,14 @@ function SalesScreen() {
           return operationId;
         }
         if (
-          /لا يمكن تعديل|غير مسودة|not a draft|already posted/i.test(
-            error instanceof Error ? error.message : String(error),
-          ) &&
+          /لا يمكن تعديل|غير مسودة|not a draft|already posted/i.test(errorMessage(error)) &&
           draftId
         ) {
           setDraftId(null);
           toast.error("المسودة السابقة لم تعد قابلة للتعديل. أنشئ مسودة جديدة وحاول مرة أخرى.");
           return null;
         }
-        toast.error(
-          `تعذر الاتصال لحفظ المسودة: ${error instanceof Error ? error.message : String(error)}`,
-        );
+        toast.error(`تعذر الاتصال لحفظ المسودة: ${errorMessage(error)}`);
         return null;
       }
     } finally {
@@ -1099,7 +1095,7 @@ function SalesScreen() {
       toast.error(
         error instanceof SalePostingOutcomeUnknownError
           ? error.message
-          : `تعذر ترحيل الفاتورة؛ بقيت مسودة: ${error instanceof Error ? error.message : String(error)}`,
+          : `تعذر ترحيل الفاتورة؛ بقيت مسودة: ${errorMessage(error)}`,
       );
     } finally {
       postingRef.current = false;
@@ -1923,8 +1919,8 @@ function SalesScreen() {
                       </p>
                     )}
                     <p className="text-xs text-muted-foreground">
-                      ستظهر قيمة الفاتورة فقط في مستند العميل، وتُسجل الزيادة كدخل إضافي. للمسح
-                      أثناء إدخال المبلغ اضبط الماسح على F8 قبل الباركود و Enter بعده.
+                      ستظهر قيمة الفاتورة فقط في مستند العميل، وتُسجل الزيادة كدخل إضافي. للمسح أثناء
+                      إدخال المبلغ اضبط الماسح على F8 قبل الباركود و Enter بعده.
                     </p>
                   </div>
                 )}

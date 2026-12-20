@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Barcode, ImagePlus, Loader2, Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
+import { errorMessage } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import { BarcodeScanner } from "@/components/BarcodeScanner";
 import { Input } from "@/components/ui/input";
@@ -554,7 +555,7 @@ function ProductForm({
           });
           if (legacy.error) return `تعذر حفظ الأرصدة الافتتاحية: ${legacy.error.message}`;
         } else if (error) {
-          const msg = error.message ?? String(error);
+          const msg = errorMessage(error);
           // الرصيد الافتتاحي قد يكون مسجلاً مسبقاً — لا نعتبره خطأً فاتحاً
           if (/isnot unique|already exists|23505|duplicate/i.test(msg)) {
             console.warn("Opening stock already exists, skipping:", msg);
@@ -569,7 +570,7 @@ function ProductForm({
           _units: unitsPayload,
         });
         if (error && !isMissingFunction(error)) {
-          const msg = error.message ?? String(error);
+          const msg = errorMessage(error);
           if (/isnot unique|already exists|23505|duplicate/i.test(msg)) {
             console.warn("Product units already exist, skipping:", msg);
           } else {
@@ -583,7 +584,7 @@ function ProductForm({
           _items: supplierPayload,
         });
         if (error && !isMissingFunction(error)) {
-          const msg = error.message ?? String(error);
+          const msg = errorMessage(error);
           if (/isnot unique|already exists|23505|duplicate/i.test(msg)) {
             console.warn("Product suppliers already exist, skipping:", msg);
           } else {
@@ -705,9 +706,7 @@ function ProductForm({
             );
           }
         } else {
-          toast.error(
-            `تم حفظ الصنف لكن تعذر رفع الصورة: ${imageError instanceof Error ? imageError.message : String(imageError)}`,
-          );
+          toast.error(`تم حفظ الصنف لكن تعذر رفع الصورة: ${errorMessage(imageError)}`);
         }
       }
     }

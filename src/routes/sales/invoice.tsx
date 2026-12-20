@@ -101,7 +101,7 @@ import {
   TableCell,
   TableFooter,
 } from "@/components/ui/table";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 
 export const Route = createFileRoute("/sales/invoice")({
   head: () => ({
@@ -520,7 +520,7 @@ function SalesInvoiceScreen() {
       await persistDraft();
       if (isCurrentSaleOwner()) toast.success("حُفظ كمسودة");
     } catch (e: unknown) {
-      if (isCurrentSaleOwner()) toast.error(e instanceof Error ? e.message : String(e));
+      if (isCurrentSaleOwner()) toast.error(errorMessage(e));
     } finally {
       setIsSaving(false);
     }
@@ -777,7 +777,7 @@ function SalesInvoiceScreen() {
     } catch (e: unknown) {
       if (e instanceof SalePostingOutcomeUnknownError) unconfirmed.mark(e.invoiceId);
       if (!isCurrentSaleOwner()) return;
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorMessage(e));
     } finally {
       postingRef.current = false;
       setIsPosting(false);

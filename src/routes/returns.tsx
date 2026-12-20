@@ -18,6 +18,7 @@ import { useAuth } from "@/lib/use-auth";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
+import { errorMessage } from "@/lib/utils";
 import { catalogPages } from "@/lib/catalog-pages";
 import { quantitiesExceed } from "@/lib/compare-quantities";
 import { Input } from "@/components/ui/input";
@@ -457,9 +458,7 @@ export function ReturnsPage() {
         resetBuilder();
         return;
       }
-      toast.error(
-        `تعذر الاتصال لاعتماد المرتجع: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      toast.error(`تعذر الاتصال لاعتماد المرتجع: ${errorMessage(error)}`);
     } finally {
       submittingRef.current = false;
       if (mountedRef.current) setBusy(false);

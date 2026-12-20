@@ -81,7 +81,7 @@ import {
   TableCell,
   TableFooter,
 } from "@/components/ui/table";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 import { formatCurrency, formatNumber } from "@/lib/arabic";
 
 export const Route = createFileRoute("/sales/quotations")({
@@ -346,7 +346,7 @@ function SalesQuotationsPage() {
       toast.success("حُفظ كمسودة");
       loadQuotations();
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorMessage(e));
     } finally {
       setIsSaving(false);
     }
@@ -398,7 +398,7 @@ function SalesQuotationsPage() {
         })),
       });
     } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorMessage(e));
       return;
     }
     await supabase.from("quotations").update({ status: "converted" }).eq("id", quoteId);

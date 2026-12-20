@@ -105,7 +105,7 @@ import {
   CommandInput,
   CommandItem,
 } from "@/components/ui/command";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 import { uniqueChannelName } from "@/lib/realtime";
 
 export const Route = createFileRoute("/sales/pos")({
@@ -695,7 +695,7 @@ function POSScreen() {
     } catch (e: unknown) {
       if (e instanceof SalePostingOutcomeUnknownError) unconfirmed.mark(e.invoiceId);
       if (!isCurrentSaleOwner()) return;
-      toast.error((e instanceof Error ? e.message : String(e)) || "فشل الترحيل");
+      toast.error(errorMessage(e) || "فشل الترحيل");
     } finally {
       postingRef.current = false;
       setIsPosting(false);

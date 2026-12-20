@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/use-auth";
+import { errorMessage } from "@/lib/utils";
 import { useInventory } from "@/hooks/use-inventory";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
@@ -163,7 +164,7 @@ function SettingsSalesPage() {
       toast.success("تم حفظ إعدادات البيع الافتراضية");
       void load();
     } catch (err) {
-      toast.error(`تعذر حفظ الإعدادات: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`تعذر حفظ الإعدادات: ${errorMessage(err)}`);
     } finally {
       setBusy(false);
     }
