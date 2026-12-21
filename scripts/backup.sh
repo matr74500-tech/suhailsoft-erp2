@@ -1,8 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-: "${BACKUP_DATABASE_URL:?Missing database URL}" "${BACKUP_PASSPHRASE:?Missing archive passphrase}"
-: "${SUPABASE_S3_ENDPOINT:?Missing storage endpoint}" "${AWS_ACCESS_KEY_ID:?Missing storage access ID}" "${AWS_SECRET_ACCESS_KEY:?Missing storage key}" "${AWS_REGION:?Missing region}"
+missing=()
+for name in BACKUP_DATABASE_URL BACKUP_PASSPHRASE SUPABASE_S3_ENDPOINT AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_REGION; do
+  if [[ -z "${!name:-}" ]]; then
+    missing+=("$name")
+  fi
+done
+if (( ${#missing[@]} > 0 )); then
+  printf 'Backup configuration is missing these environment variables: %s\n' "${missing[*]}" >&2
+  printf 'See docs/backup-setup.md for the corresponding GitHub Actions secrets.\n' >&2
+  exit 1
+fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 export GNUPGHOME="$work/gpg"
