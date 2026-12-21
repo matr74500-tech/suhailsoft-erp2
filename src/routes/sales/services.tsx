@@ -594,8 +594,7 @@ function ServiceLedger({
           <DialogHeader>
             <DialogTitle>إلغاء العمل #{cancel?.row.number}</DialogTitle>
             <DialogDescription>
-              إذا سبق اعتماد العملية، تُعاد موادها المخزنية ويُسجّل قيد عكسي وحركة رد نقدي عند
-              اللزوم.
+              إذا سبق اعتماد العملية، تُعاد موادها المخزنية ويُسجّل قيد عكسي وحركة رد نقدي عند اللزوم.
             </DialogDescription>
           </DialogHeader>
           <Button variant="destructive" disabled={mutating} onClick={() => void cancelOrder()}>
