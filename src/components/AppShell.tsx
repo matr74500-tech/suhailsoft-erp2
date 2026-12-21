@@ -37,29 +37,31 @@ import {
   accountingSubgroupOrder,
 } from "@/lib/app-sections";
 import { cn } from "@/lib/utils";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { useTranslation } from "@/lib/i18n";
 import { GlobalSearch } from "@/components/GlobalSearch";
 import { LowStockWatcher } from "@/components/LowStockWatcher";
-import { Role } from "@/lib/auth";
+import { type Role } from "@/lib/auth";
 import { useAuth } from "@/lib/use-auth";
 import { ROLE_LABELS } from "@/lib/auth/auth-types";
 import { OfflineBanner } from "@/components/OfflineBanner";
 import { OfflineQueue } from "@/components/OfflineQueue";
 import { NotificationBell } from "@/components/notification-bell";
 import { NotificationDrawer } from "@/components/notification-drawer";
-import { LanguageSwitcher } from "@/components/LanguageSwitcher";
-import { useTranslation } from "@/lib/i18n";
 
 interface AppShellProps {
   title?: string;
   requiredRoles?: Role[];
   roles?: string[];
   children: ReactNode;
+  searchContent?: (close: () => void) => ReactNode;
 }
 
 export function AppShellFn(props: AppShellProps) {
-  const { title, requiredRoles, children } = props;
-  const { language, dir, toggleLanguage, t } = useTranslation();
+  const { title, requiredRoles, children, searchContent } = props;
   const { session, loading, username, roles: myRoles, canPage, can, signOut } = useAuth();
+  const { dir, t } = useTranslation();
+  const searchLabel = searchContent ? t("globalSearch") : t("search");
   const location = useLocation();
   const navigate = useNavigate();
   const [searchOpen, setSearchOpen] = useState(false);
@@ -107,7 +109,7 @@ export function AppShellFn(props: AppShellProps) {
       if (!session) return;
       try {
         setBranchesLoading(true);
-        const data = await fetchBranches();
+        const data = await fetchBranches({ quietIfUnavailable: true });
         if (mounted) setBranches(data);
         const currentId = getCurrentBranchId();
         const found = data.find((b) => b.id === currentId);
@@ -134,6 +136,9 @@ export function AppShellFn(props: AppShellProps) {
     canPage(pageForPath(location.pathname)) &&
     (!ADMIN_ONLY.includes(location.pathname) || can("admin"));
 
+  const currentSection = SECTIONS.find(
+    (section) => section.id === sectionForPath(location.pathname),
+  );
   const groups = SECTIONS.map((section) => ({
     ...section,
     items: NAV.filter(
@@ -151,7 +156,7 @@ export function AppShellFn(props: AppShellProps) {
   return (
     <div dir={dir} className="min-h-screen bg-background print:block">
       <div
-        className={`no-print fixed inset-0 z-50 bg-black/55 backdrop-blur-sm transition-opacity duration-300 print:hidden ${
+        className={`no-print fixed inset-0 z-50 bg-scrim backdrop-blur-sm transition-opacity duration-300 print:hidden ${
           navOpen ? "opacity-100" : "pointer-events-none opacity-0"
         }`}
         onClick={() => setNavOpen(false)}
@@ -159,20 +164,23 @@ export function AppShellFn(props: AppShellProps) {
       />
 
       <aside
-        className={`no-print fixed inset-y-0 right-0 z-50 flex flex-col bg-white text-slate-900 shadow-2xl transition-all duration-300 ease-out print:hidden ${
-          navOpen ? "translate-x-0" : "translate-x-full"
+        className={`no-print fixed inset-y-0 start-0 z-50 flex flex-col border-e border-sidebar-border bg-sidebar text-sidebar-foreground shadow-elevated transition-transform duration-300 ease-out print:hidden ${
+          navOpen ? "translate-x-0" : "ltr:-translate-x-full rtl:translate-x-full"
         } w-80 max-w-[calc(100vw-2rem)]`}
+        id="erp-navigation"
         aria-hidden={!navOpen}
         inert={!navOpen}
       >
         <div className="flex h-full w-full flex-col">
-          <div className="flex items-center gap-2 border-b border-slate-200 p-5 bg-white/95 backdrop-blur">
+          <div className="flex items-center gap-2 border-b border-sidebar-border bg-secondary/40 px-4 py-3">
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2 font-display text-xl font-bold ">
-                <span className="text-blue-700">مخزوني</span>
+                <span className="text-primary">مخزوني</span>
                 <span className="opacity-50">ERP</span>
               </div>
-              <div className="text-xs text-slate-500 font-medium">نقاط البيع وإدارة المخزون</div>
+              <div className="text-xs text-muted-foreground font-medium">
+                نقاط البيع وإدارة المخزون
+              </div>
             </div>
             <Button
               variant="ghost"
@@ -203,7 +211,7 @@ export function AppShellFn(props: AppShellProps) {
                         )
                       }
                       aria-expanded={expanded}
-                      className="flex w-full items-center justify-between rounded-lg px-3 py-3 text-start text-sm font-bold text-slate-700 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                      className="flex w-full items-center justify-between min-h-10 rounded-lg px-3 py-2 text-start text-sm font-bold text-sidebar-foreground hover:bg-sidebar-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
                     >
                       <span>{group.label}</span>
                       <ChevronDown
@@ -231,7 +239,7 @@ export function AppShellFn(props: AppShellProps) {
                                   ? previous.subgroup
                                   : undefined);
                             return subgroup && subgroup !== previousGroup ? (
-                              <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-slate-500">
+                              <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-muted-foreground">
                                 {subgroup}
                               </h3>
                             ) : null;
@@ -241,10 +249,10 @@ export function AppShellFn(props: AppShellProps) {
                             to={item.to}
                             activeOptions={{ exact: true }}
                             className={cn(
-                              "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium whitespace-normal transition-colors",
+                              "flex items-center min-h-10 border-s-2 border-transparent gap-3 rounded-md px-3 py-2 text-sm font-medium whitespace-normal transition-colors",
                               location.pathname === item.to
-                                ? "bg-blue-50 text-blue-700 shadow-control"
-                                : "hover:bg-slate-100 text-slate-700",
+                                ? "border-s-sidebar-primary bg-sidebar-accent text-sidebar-accent-foreground font-bold"
+                                : "hover:bg-sidebar-accent text-sidebar-foreground",
                             )}
                             aria-current={location.pathname === item.to ? "page" : undefined}
                           >
@@ -259,10 +267,12 @@ export function AppShellFn(props: AppShellProps) {
               );
             })}
           </nav>
-          <div className="p-4 border-t border-slate-200 bg-slate-50/80 backdrop-blur">
+          <div className="flex items-center gap-2 border-t border-sidebar-border bg-secondary/40 p-3">
             <div className="flex-1 min-w-0">
-              <div className="font-semibold text-sm truncate text-slate-900">{username}</div>
-              <div className="text-xs text-slate-500 font-medium truncate">
+              <div className="font-semibold text-sm truncate text-sidebar-foreground">
+                {username}
+              </div>
+              <div className="text-xs text-muted-foreground font-medium truncate">
                 {myRoles.map((r) => ROLE_LABELS[r]).join("، ")}
               </div>
             </div>
@@ -279,39 +289,44 @@ export function AppShellFn(props: AppShellProps) {
         </div>
       </aside>
 
-      <div className="no-print sticky top-0 z-30 print:hidden">
+      <div className="no-print relative z-30 md:sticky md:top-0 print:hidden">
         <OfflineBanner />
-        <header className="flex items-center gap-3 border-b border-border bg-card px-4 py-3 backdrop-blur-md md:px-8 z-20">
+        <header className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 border-b border-border bg-card px-3 py-2 shadow-control sm:flex sm:flex-wrap md:px-6">
           <Button
             variant="outline"
             size="icon"
             onClick={() => setNavOpen((open) => !open)}
             className="shrink-0 rounded-lg"
+            aria-expanded={navOpen}
+            aria-controls="erp-navigation"
             aria-label="فتح القائمة"
             title="فتح القائمة"
           >
             <Menu className="size-5" />
           </Button>
-          <h1 className="flex-1 truncate text-lg md:text-xl font-bold  text-foreground">
-            {title || NAV.find((item) => item.to === location.pathname)?.label || t("dashboard")}
-          </h1>
-          {canPage("inventory") && (
-            <Button
-              variant="outline"
-              onClick={() => setSearchOpen(true)}
-              aria-label={t("search")}
-              title={t("search")}
-              className="size-11 shrink-0 p-0 sm:w-auto sm:px-3"
-            >
-              <Search className="size-4" />
-              <span className="hidden sm:inline">{t("search")}</span>
-            </Button>
-          )}
-          <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-bold text-primary">{currentSection?.label}</div>
+            <h1 className="text-base font-bold leading-snug text-foreground md:text-lg">
+              {title || NAV.find((item) => item.to === location.pathname)?.label || t("dashboard")}
+            </h1>
+          </div>
+          <div className="col-span-full flex min-w-0 flex-wrap items-center gap-1.5 sm:flex-nowrap">
+            {(searchContent || canPage("inventory")) && (
+              <Button
+                variant="secondary"
+                onClick={() => setSearchOpen(true)}
+                aria-label={searchLabel}
+                title={searchLabel}
+                className="shrink-0 px-2.5"
+              >
+                <Search />
+                <span>{searchLabel}</span>
+              </Button>
+            )}
             <LanguageSwitcher />
             {!branchesLoading && branches.length > 0 && (
               <Select
-                value={currentBranch?.id ?? undefined}
+                {...(currentBranch ? { value: currentBranch.id } : {})}
                 onValueChange={(branchId) => {
                   setCurrentBranchId(branchId);
                   const next = branches.find((b) => b.id === branchId);
@@ -321,8 +336,11 @@ export function AppShellFn(props: AppShellProps) {
                   }
                 }}
               >
-                <SelectTrigger className="w-40 sm:w-52 rounded-lg" aria-label="اختيار الفرع الحالي">
-                  <Building2 className="size-4 me-2" />
+                <SelectTrigger
+                  className="min-w-0 flex-1 rounded-md sm:w-36 sm:flex-none lg:w-48"
+                  aria-label="اختيار الفرع الحالي"
+                >
+                  <Building2 className="size-4 shrink-0" />
                   <SelectValue placeholder={t("branchSelector")} />
                 </SelectTrigger>
                 <SelectContent>
@@ -349,10 +367,22 @@ export function AppShellFn(props: AppShellProps) {
         </header>
       </div>
 
-      <main className="app-workspace mx-auto w-full max-w-[1600px] p-4 md:p-6 print:p-0 print:max-w-none min-h-[calc(100vh-4rem)]">
+      <main className="app-workspace mx-auto w-full max-w-[1600px] p-4 md:p-6 print:p-0 print:max-w-none min-h-[calc(100dvh-4rem)]">
         <OfflineQueue />
         {canPage("alerts") && <LowStockWatcher />}
-        {searchOpen && <GlobalSearch open={searchOpen} onOpenChange={setSearchOpen} />}
+        {searchOpen &&
+          (searchContent ? (
+            <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
+              <DialogContent className="max-w-2xl" aria-describedby={undefined}>
+                <DialogHeader>
+                  <DialogTitle>{searchLabel}</DialogTitle>
+                </DialogHeader>
+                {searchContent(() => setSearchOpen(false))}
+              </DialogContent>
+            </Dialog>
+          ) : (
+            <GlobalSearch open={searchOpen} onOpenChange={setSearchOpen} />
+          ))}
         <CommandPalette />
         <NotificationDrawer open={notificationsOpen} onOpenChange={setNotificationsOpen} />
         {shortcutsOpen && (

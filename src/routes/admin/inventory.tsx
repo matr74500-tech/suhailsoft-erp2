@@ -531,7 +531,9 @@ function AdminInventoryPage() {
           throw new Error(`الصف ${entry.rowNumber}: ${error.message}`);
         }
         if (entry.productId && count !== 1)
-          throw new Error(`الصف ${entry.rowNumber}: تغير الصنف أو تعذّر تعديله. اختر الملف مجددًا.`);
+          throw new Error(
+            `الصف ${entry.rowNumber}: تغير الصنف أو تعذّر تعديله. اختر الملف مجددًا.`,
+          );
         if (entry.productId) updated++;
         else added++;
         setCsvStatus(`تم تأكيد إضافة ${added} وتحديث ${updated} صنف.`);

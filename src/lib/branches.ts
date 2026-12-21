@@ -10,6 +10,7 @@
  */
 
 import { supabase } from "@/integrations/supabase/client";
+import { isMissingBranchesTable } from "./request-error";
 import { errorMessage } from "./utils";
 import { toast } from "sonner";
 
@@ -74,7 +75,7 @@ type BranchTableClient = {
 const branchClient = supabase as unknown as BranchTableClient;
 
 /** جلب جميع الفروع (مرتّبة حسب الاسم) */
-export async function fetchBranches(): Promise<Branch[]> {
+export async function fetchBranches(options?: { quietIfUnavailable?: boolean }): Promise<Branch[]> {
   try {
     const { data, error } = await branchClient
       .from("branches")
@@ -84,7 +85,9 @@ export async function fetchBranches(): Promise<Branch[]> {
     if (error) throw error;
     return (data ?? []).sort((a, b) => a.name.localeCompare(b.name, "ar"));
   } catch (error) {
-    toast.error(`تعذر جلب الفروع: ${errorMessage(error)}`);
+    if (!options?.quietIfUnavailable || !isMissingBranchesTable(error)) {
+      toast.error(`تعذر جلب الفروع: ${errorMessage(error)}`);
+    }
     return [];
   }
 }

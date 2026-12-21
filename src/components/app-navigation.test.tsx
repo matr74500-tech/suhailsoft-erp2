@@ -1,9 +1,12 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { I18nProvider } from "@/lib/i18n";
 import type { ReactNode } from "react";
 import { APP_NAV, ADMIN_ONLY } from "./app-navigation";
 import { sectionForPath } from "@/lib/app-sections";
 import { availableDashboardShortcuts, resolveSavedShortcuts } from "@/lib/dashboard-shortcuts";
+
+const inventoryGranted = vi.hoisted(() => ({ value: true }));
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ to, children, ...props }: { to: string; children: ReactNode }) => (
@@ -20,7 +23,10 @@ vi.mock("@/lib/use-auth", () => ({
     loading: false,
     username: "مستخدم",
     roles: ["cashier"],
-    canPage: (key: string) => ["dashboard", "inventory", "sales", "cash", "backup"].includes(key),
+    canPage: (key: string) =>
+      key === "inventory"
+        ? inventoryGranted.value
+        : ["dashboard", "sales", "cash", "backup"].includes(key),
     can: () => false,
     signOut: vi.fn(),
   }),
@@ -61,11 +67,38 @@ describe("application navigation", () => {
       ),
     ).toMatchObject([{ label: "مبيعاتي", to: "/sales" }]);
   });
+  it("opens the supplied comprehensive search from the header only when requested", () => {
+    inventoryGranted.value = false;
+    render(
+      <AppShell
+        searchContent={(close) => (
+          <div>
+            <div role="group" aria-label="تصفية نتائج البحث">
+              الفلاتر
+            </div>
+            <button onClick={close}>اختيار نتيجة</button>
+          </div>
+        )}
+      >
+        <span>محتوى</span>
+      </AppShell>,
+      { wrapper: I18nProvider },
+    );
+    expect(screen.queryByRole("group", { name: "تصفية نتائج البحث" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "بحث سريع عن صنف" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "البحث الشامل" }));
+    expect(screen.getByRole("dialog", { name: "البحث الشامل" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "تصفية نتائج البحث" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "اختيار نتيجة" }));
+    expect(screen.queryByRole("group", { name: "تصفية نتائج البحث" })).not.toBeInTheDocument();
+    inventoryGranted.value = true;
+  });
   it("expands sections, opens the active section and hides unavailable pages", () => {
     render(
       <AppShell>
         <span>محتوى</span>
       </AppShell>,
+      { wrapper: I18nProvider },
     );
     fireEvent.click(screen.getByRole("button", { name: "فتح القائمة" }));
     const nav = screen.getByRole("navigation", { name: "صفحات التطبيق" });

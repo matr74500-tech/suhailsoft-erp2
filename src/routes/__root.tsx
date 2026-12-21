@@ -119,24 +119,33 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
-  const { setting } = useUiTheme();
   useEffect(() => {
     registerServiceWorker();
   }, []);
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <I18nProvider
-          initialLanguage={setting?.language === "en" ? "en" : "ar"}
-          initialDir={setting?.rtl_layout ? "rtl" : "ltr"}
-        >
+        <LocalizedWorkspace>
           <InventoryProvider>
             <SystemTimezoneBootstrap />
             <Outlet />
             <Toaster position="top-center" richColors />
           </InventoryProvider>
-        </I18nProvider>
+        </LocalizedWorkspace>
       </AuthProvider>
     </QueryClientProvider>
+  );
+}
+
+function LocalizedWorkspace({ children }: { children: ReactNode }) {
+  const { setting } = useUiTheme();
+  const language = setting?.language === "en" ? "en" : "ar";
+  return (
+    <I18nProvider
+      initialLanguage={language}
+      initialDir={setting ? (setting.rtl_layout ? "rtl" : "ltr") : "rtl"}
+    >
+      {children}
+    </I18nProvider>
   );
 }

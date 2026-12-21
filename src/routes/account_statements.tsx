@@ -477,6 +477,7 @@ function AccountStatementsPage() {
     currencyFilter,
     dateFrom,
     dateTo,
+    tz,
     orderDir,
   ]);
 
@@ -541,6 +542,7 @@ function AccountStatementsPage() {
     currencyFilter,
     dateFrom,
     dateTo,
+    tz,
     orderDir,
   ]);
 

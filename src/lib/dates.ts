@@ -21,18 +21,22 @@ export function setSystemTimezone(next: SystemTimezone | null) {
 }
 
 export async function loadSystemTimezoneSetting(): Promise<SystemTimezone | null> {
-  if (inflight) return cached ?? null;
-  inflight = (async () => {
-    const { data, error } = await supabase
-      .from("system_timezone")
-      .select("*")
-      .limit(1)
-      .maybeSingle();
-    cached = error ? null : (data ?? null);
+  inflight ??= (async () => {
+    try {
+      const { data, error } = await supabase
+        .from("system_timezone")
+        .select("*")
+        .limit(1)
+        .maybeSingle();
+      if (!error) cached = data ?? null;
+    } catch {
+      // Keep the last known setting if the network or client is unavailable.
+    }
     emitSystemTimezone();
   })().finally(() => {
     inflight = null;
   });
+  await inflight;
   return cached ?? null;
 }
 

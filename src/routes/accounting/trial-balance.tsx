@@ -40,14 +40,14 @@ function TrialBalancePage() {
       <div className="p-4">
         <h1 className="text-xl font-bold mb-4">{t("trialBalance")}</h1>
         <div className="max-w-full overflow-x-auto rounded-lg border border-border">
-          <table className="w-full border">
+          <table className="w-full min-w-0 text-sm max-sm:[&_:is(th,td)]:px-1.5">
             <thead>
               <tr>
                 <th>{t("code")}</th>
                 <th>{t("account")}</th>
-                <th>{t("debit")}</th>
-                <th>{t("credit")}</th>
-                <th>{t("balance")}</th>
+                <th className="text-end">{t("debit")}</th>
+                <th className="text-end">{t("credit")}</th>
+                <th className="text-end">{t("balance")}</th>
               </tr>
             </thead>
             <tbody>
@@ -55,18 +55,30 @@ function TrialBalancePage() {
                 <tr key={r.account_id}>
                   <td>{r.code}</td>
                   <td>{r.name_ar}</td>
-                  <td>{formatMoney(r.total_debit ?? 0)}</td>
-                  <td>{formatMoney(r.total_credit ?? 0)}</td>
-                  <td>{formatMoney(r.net_balance ?? 0)}</td>
+                  <td className="text-end">
+                    <bdi>{formatMoney(r.total_debit ?? 0)}</bdi>
+                  </td>
+                  <td className="text-end">
+                    <bdi>{formatMoney(r.total_credit ?? 0)}</bdi>
+                  </td>
+                  <td className="text-end">
+                    <bdi>{formatMoney(r.net_balance ?? 0)}</bdi>
+                  </td>
                 </tr>
               ))}
             </tbody>
             <tfoot>
               <tr>
                 <td colSpan={2}>{t("totalLabel")}</td>
-                <td>{formatMoney(td)}</td>
-                <td>{formatMoney(tc)}</td>
-                <td>{formatMoney(td - tc)}</td>
+                <td className="text-end">
+                  <bdi>{formatMoney(td)}</bdi>
+                </td>
+                <td className="text-end">
+                  <bdi>{formatMoney(tc)}</bdi>
+                </td>
+                <td className="text-end">
+                  <bdi>{formatMoney(td - tc)}</bdi>
+                </td>
               </tr>
             </tfoot>
           </table>

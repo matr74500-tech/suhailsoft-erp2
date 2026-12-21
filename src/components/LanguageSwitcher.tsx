@@ -12,8 +12,8 @@ export function LanguageSwitcher() {
   const { language, setLanguage, t } = useTranslation();
   return (
     <Select value={language} onValueChange={(value) => setLanguage(value as Language)}>
-      <SelectTrigger className="w-32 rounded-lg" aria-label={t("language")}>
-        <Globe className="size-4 me-2" />
+      <SelectTrigger className="w-auto shrink-0 rounded-lg sm:w-32" aria-label={t("language")}>
+        <Globe className="size-4 shrink-0" />
         <SelectValue placeholder={language === "ar" ? t("arabicLanguage") : t("englishLanguage")} />
       </SelectTrigger>
       <SelectContent>

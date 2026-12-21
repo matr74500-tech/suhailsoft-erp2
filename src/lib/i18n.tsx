@@ -385,6 +385,7 @@ const ARABIC_MESSAGES: MessageDictionary = {
   autoDetect: "كشف تلقائي",
   theme: "المظهر",
   language: "اللغة",
+  globalSearch: "البحث الشامل",
   rtlLayout: "اتجاه العرض من اليمين لليسار",
   fontFamily: "نوع الخط",
   fontSize: "حجم الخط",
@@ -837,6 +838,7 @@ const ENGLISH_MESSAGES: MessageDictionary = {
   autoDetect: "Auto-detect",
   theme: "Theme",
   language: "Language",
+  globalSearch: "Global search",
   rtlLayout: "RTL layout",
   fontFamily: "Font family",
   fontSize: "Font size",
@@ -942,18 +944,20 @@ export function I18nProvider({
   initialLanguage?: Language;
   initialDir?: "rtl" | "ltr";
 }) {
-  const [language, setLanguage] = useState<Language>(initialLanguage);
+  const [language, setLocale] = useState<Language>(initialLanguage);
   const [dir, setDir] = useState<"rtl" | "ltr">(initialDir);
 
   useEffect(() => {
-    setLanguage(initialLanguage);
+    setLocale(initialLanguage);
     setDir(initialDir);
   }, [initialLanguage, initialDir]);
 
-  const toggleLanguage = () => {
-    setLanguage(language === "ar" ? "en" : "ar");
-    setDir(dir === "rtl" ? "ltr" : "rtl");
+  const setLanguage = (next: Language) => {
+    setLocale(next);
+    setDir(next === "ar" ? "rtl" : "ltr");
   };
+
+  const toggleLanguage = () => setLanguage(language === "ar" ? "en" : "ar");
 
   const t = (key: string): string => getMessage(language, key);
 

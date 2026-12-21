@@ -11,8 +11,8 @@
  */
 
 import { supabase } from "@/integrations/supabase/client";
-import { errorMessage } from "./utils";
 import { getCurrentBranchId } from "./branches";
+import { isMissingBranchesTable, requestErrorMessage } from "./request-error";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyBuilder = any;
@@ -20,27 +20,29 @@ type ApplyFilter = <Q extends AnyBuilder>(query: Q) => Q;
 
 type SupportState = "unknown" | "enabled" | "disabled";
 
-let support: SupportState = "unknown";
+const supportByClient = new WeakMap<object, SupportState>();
+let disabled = false;
 let warned = false;
 
 function isMissingBranchColumn(error: unknown): boolean {
-  const message = errorMessage(error);
+  const message = requestErrorMessage(error);
+  const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
   return (
+    (code === undefined || code === "42703" || code === "PGRST204") &&
     /branch_id/.test(message) &&
     /does not exist|could not find|invalid schema|cache relation not found/i.test(message)
   );
 }
 
 async function detectBranchSupport(client: AnyBuilder = supabase): Promise<boolean> {
+  if (disabled) return false;
+  const support = supportByClient.get(client) ?? "unknown";
   if (support === "enabled") return true;
   if (support === "disabled") return false;
-  try {
-    const { error } = await client.from("branches").select("id").limit(1);
-    support = error ? "disabled" : "enabled";
-  } catch {
-    support = "disabled";
-  }
-  return support === "enabled";
+  const { error } = await client.from("branches").select("id").limit(1);
+  if (error && !isMissingBranchesTable(error)) throw error;
+  supportByClient.set(client, error ? "disabled" : "enabled");
+  return !error;
 }
 
 /** هل دعم الفروع متاح في القاعدة؟ (يُختبَر مرة واحدة لكل جلسة) */
@@ -50,7 +52,7 @@ export async function branchSupportEnabled(client: AnyBuilder = supabase): Promi
 
 /** تعطيل الفلترة مؤقتًا (مثلًا بعد تطبيق ترحيل جزئي) */
 export function disableBranchSupport(): void {
-  support = "disabled";
+  disabled = true;
 }
 
 /**
@@ -74,18 +76,22 @@ export async function branchScoped<T>(
   const apply: ApplyFilter = (query) =>
     (enabled ? (query as AnyBuilder).eq("branch_id", getCurrentBranchId()) : query) as never;
 
-  try {
-    return (await run(apply)) as T;
-  } catch (error) {
-    if (enabled && isMissingBranchColumn(error)) {
-      // جدول/عمود غير متاح بعد (مثلًا قبل تطبيق 008 أو جدول غير مشمول فيه) —
-      // نفّذ هذا الاستعلام بدون فلتر مع الإبقاء على دعم الفروع للمبرّدات الأخرى.
-      if (!warned) {
-        warned = true;
-        console.warn("[branch] تعذّر تطبيق فلتر الفرع على استعلام؛ نُفّذ بدون فلتر له.");
-      }
-      return (await run((query) => query)) as T;
+  const retryUnfiltered = () => {
+    if (!warned) {
+      warned = true;
+      console.warn("[branch] تعذّر تطبيق فلتر الفرع على استعلام؛ نُفّذ بدون فلتر له.");
     }
+    return run((query) => query);
+  };
+
+  try {
+    const result = await run(apply);
+    const error =
+      result && typeof result === "object" && "error" in result ? result.error : undefined;
+    if (enabled && isMissingBranchColumn(error)) return retryUnfiltered() as Promise<T>;
+    return result as T;
+  } catch (error) {
+    if (enabled && isMissingBranchColumn(error)) return retryUnfiltered() as Promise<T>;
     throw error;
   }
 }
