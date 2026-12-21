@@ -123,7 +123,7 @@ function JournalEntryPage() {
     <AppShell>
       <div className="p-4 space-y-4">
         <h1 className="text-xl font-bold">قيد يومية</h1>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 rounded-xl border bg-card p-3 shadow-card sm:grid-cols-2">
           <div>
             <Label>التاريخ</Label>
             <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
@@ -191,14 +191,18 @@ function JournalEntryPage() {
             </tbody>
           </table>
         </div>
-        <Button onClick={addLine}>إضافة سطر</Button>
-        <div className="flex flex-wrap gap-4 border-y border-border py-4 font-semibold">
+        <Button variant="secondary" onClick={addLine}>
+          إضافة سطر
+        </Button>
+        <div className="flex flex-wrap gap-x-5 gap-y-1 rounded-lg border bg-secondary p-3 font-bold tabular-nums text-secondary-foreground">
           <span>إجمالي المدين: {totalDebit}</span>
           <span>إجمالي الدائن: {totalCredit}</span>
           <span>الفرق: {diff}</span>
         </div>
-        <div className="flex gap-2">
-          <Button onClick={() => save(true)}>حفظ كمسودة</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => save(true)}>
+            حفظ كمسودة
+          </Button>
           <Button onClick={() => save(false)} disabled={diff !== 0}>
             ترحيل القيد
           </Button>

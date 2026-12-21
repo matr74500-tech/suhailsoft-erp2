@@ -53,6 +53,14 @@ function fixture(options: FixtureOptions = {}) {
       return Response.json(enabled.includes(`${body._kind}:${body._key}`));
     }
     const rows = tables[table];
+    if (!rows && table === "branches")
+      return Response.json(
+        {
+          code: "PGRST205",
+          message: "Could not find the table 'public.branches' in the schema cache",
+        },
+        { status: 404 },
+      );
     if (!rows) return Response.json({ message: "unknown table" }, { status: 404 });
     const offset = Number(url.searchParams.get("offset") ?? 0);
     if (table === options.failTable && offset === (options.failOffset ?? 0)) {

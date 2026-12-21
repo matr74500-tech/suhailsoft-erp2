@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { BarcodeScanner } from "@/components/BarcodeScanner";
+import type { Warehouse } from "@/hooks/use-inventory";
 import { searchRecordSource } from "@/lib/dashboard-record-search";
 import {
   SEARCH_CATEGORIES,
@@ -73,6 +75,9 @@ function destination(result: SearchResult, documentsAllowed: boolean) {
 type Props = {
   shortcuts: DashboardShortcut[];
   products: Product[];
+  warehouses?: Warehouse[];
+  qty?: (productId: string, warehouseId?: string) => number;
+  onNavigate?: () => void;
   inventoryLoading: boolean;
   userId?: string | undefined;
   canPage: (page: string) => boolean;
@@ -85,6 +90,9 @@ type Filter = SearchCategory | "all";
 export function DashboardSearch({
   shortcuts,
   products,
+  warehouses = [],
+  qty,
+  onNavigate,
   inventoryLoading,
   userId,
   canPage,
@@ -129,6 +137,10 @@ export function DashboardSearch({
   const activeSnapshot = snapshot?.key === fetchKey ? snapshot : undefined;
   const localPages = useMemo(() => pageSearchResults(shortcuts), [shortcuts]);
   const localProducts = useMemo(() => productSearchResults(products), [products]);
+  const productsById = useMemo(
+    () => new Map(products.map((product) => [product.id, product])),
+    [products],
+  );
 
   useEffect(() => {
     if (!fetchKey) return;
@@ -184,64 +196,70 @@ export function DashboardSearch({
   }
 
   return (
-    <section
-      ref={section}
-      aria-label="البحث الشامل"
-      className="space-y-4 rounded-xl border bg-card p-4 sm:p-5"
-    >
-      <div className="space-y-1">
-        <h2 className="text-lg font-bold">البحث الشامل</h2>
-        <p className="text-sm text-muted-foreground">
-          ابحث باسم، رقم مستند، رمز صنف، باركود أو اسم صفحة.
-        </p>
-      </div>
-      <form onSubmit={submit} role="search" className="relative">
-        <Search
-          aria-hidden="true"
-          className="pointer-events-none absolute start-3 top-1/2 size-5 -translate-y-1/2 text-muted-foreground"
-        />
-        <Input
-          ref={input}
-          aria-label="ابحث في النظام"
-          autoComplete="off"
-          maxLength={100}
-          placeholder="مثال: فاتورة ١٢٥، اسم عميل، أو نقطة البيع"
-          className="h-12 ps-10 pe-12"
-          value={rawQuery}
-          onChange={(event) => setRawQuery(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
-            if (event.key === "Enter" && event.repeat) event.preventDefault();
-            if (event.key === "ArrowDown") {
-              const first =
-                section.current?.querySelector<HTMLAnchorElement>("[data-search-result]");
-              if (first) {
-                event.preventDefault();
-                first.focus();
+    <section ref={section} aria-label="البحث الشامل" className="space-y-3">
+      <p className="text-sm text-muted-foreground">
+        ابحث باسم، رقم مستند، رمز صنف، باركود أو اسم صفحة.
+      </p>
+      <div className="flex flex-wrap items-start gap-2 sm:flex-nowrap">
+        <form onSubmit={submit} role="search" className="relative min-w-0 basis-full sm:flex-1">
+          <Search
+            aria-hidden="true"
+            className="pointer-events-none absolute start-3 top-1/2 size-5 -translate-y-1/2 text-muted-foreground"
+          />
+          <Input
+            ref={input}
+            autoFocus
+            aria-label="ابحث في النظام"
+            autoComplete="off"
+            maxLength={100}
+            placeholder="مثال: فاتورة ١٢٥، اسم عميل، أو نقطة البيع"
+            className="h-12 ps-10 pe-12"
+            value={rawQuery}
+            onChange={(event) => setRawQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Enter" && event.repeat) event.preventDefault();
+              if (event.key === "ArrowDown") {
+                const first =
+                  section.current?.querySelector<HTMLAnchorElement>("[data-search-result]");
+                if (first) {
+                  event.preventDefault();
+                  first.focus();
+                }
               }
-            }
-            if (event.key === "Escape" && rawQuery) {
-              event.preventDefault();
-              setRawQuery("");
-            }
-          }}
-        />
-        {rawQuery && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label="مسح البحث"
-            className="absolute end-1 top-1"
-            onClick={() => {
-              setRawQuery("");
-              input.current?.focus();
+              if (event.key === "Escape" && rawQuery) {
+                event.preventDefault();
+                setRawQuery("");
+              }
             }}
-          >
-            <X />
-          </Button>
+          />
+          {rawQuery && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="مسح البحث"
+              className="absolute end-1 top-1"
+              onClick={() => {
+                setRawQuery("");
+                input.current?.focus();
+              }}
+            >
+              <X />
+            </Button>
+          )}
+        </form>
+        {options.products && (
+          <BarcodeScanner
+            onDetected={(code) => {
+              setFilter("products");
+              setRawQuery(code);
+              return true;
+            }}
+            focusAfterScan={() => input.current?.focus()}
+          />
         )}
-      </form>
+      </div>
       <div role="group" aria-label="تصفية نتائج البحث" className="flex flex-wrap gap-2">
         {([["all", "الكل"], ...SEARCH_CATEGORIES] as const).map(([key, label]) => {
           if (key !== "all" && !allowed[key]) return null;
@@ -276,29 +294,57 @@ export function DashboardSearch({
                   )}
                 </div>
                 <ul className="divide-y rounded-md border">
-                  {matches.slice(0, filter === "all" ? 5 : 20).map((result) => (
-                    <li key={`${result.kind}:${result.id}`}>
-                      <Link
-                        {...destination(result, documentsAllowed)}
-                        data-search-result=""
-                        className="flex min-h-12 items-center gap-3 rounded-md px-3 py-2 text-start hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                      >
-                        <Icon aria-hidden="true" className="size-4 shrink-0 text-primary" />
-                        <span className="min-w-0 flex-1 break-words">
-                          <span className="block font-medium">{result.title}</span>
-                          {result.detail && (
-                            <span className="block text-xs text-muted-foreground">
-                              {result.detail}
+                  {matches.slice(0, filter === "all" ? 5 : 20).map((result) => {
+                    const product =
+                      result.kind === "product" ? productsById.get(result.id) : undefined;
+                    return (
+                      <li key={`${result.kind}:${result.id}`}>
+                        <Link
+                          {...destination(result, documentsAllowed)}
+                          data-search-result=""
+                          onClick={onNavigate}
+                          className="flex min-h-12 items-center gap-3 rounded-md px-3 py-2 text-start hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        >
+                          {product?.image_url ? (
+                            <img
+                              src={product.image_url}
+                              alt=""
+                              className="size-10 shrink-0 rounded object-cover"
+                            />
+                          ) : (
+                            <Icon aria-hidden="true" className="size-4 shrink-0 text-primary" />
+                          )}
+                          <span className="min-w-0 flex-1 break-words">
+                            <span className="block font-medium">{result.title}</span>
+                            {result.detail && (
+                              <span className="block text-xs text-muted-foreground">
+                                {result.detail}
+                              </span>
+                            )}
+                            {product && canField("quantity") && qty && warehouses.length > 0 && (
+                              <span className="block text-xs text-muted-foreground">
+                                {warehouses
+                                  .map(
+                                    (warehouse) =>
+                                      `${warehouse.name}: ${qty(product.id, warehouse.id)}`,
+                                  )
+                                  .join(" · ")}
+                              </span>
+                            )}
+                          </span>
+                          {product && canField("price") && (
+                            <span className="text-sm font-bold tabular-nums">
+                              {Number(product.price)}
                             </span>
                           )}
-                        </span>
-                        <ArrowUpLeft
-                          aria-hidden="true"
-                          className="size-4 shrink-0 text-muted-foreground"
-                        />
-                      </Link>
-                    </li>
-                  ))}
+                          <ArrowUpLeft
+                            aria-hidden="true"
+                            className="size-4 shrink-0 text-muted-foreground"
+                          />
+                        </Link>
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             );

@@ -14,15 +14,15 @@ export function SalesDocumentHeader({
 }) {
   const Icon = mode === "quick" ? Zap : FileText;
   return (
-    <header className="space-y-5 border-b pb-5">
+    <header className="space-y-3 rounded-xl border bg-card p-3 shadow-card sm:p-4">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="flex size-12 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <Icon className="size-6" />
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+            <Icon className="size-5" />
           </div>
           <div>
             <div className="text-sm font-bold text-muted-foreground">المبيعات</div>
-            <h1 className="text-2xl font-bold">
+            <h1 className="text-xl font-bold sm:text-2xl">
               {mode === "quick" ? "المبيعات السريعة" : "فاتورة مبيعات مفصّلة"}
             </h1>
           </div>
