@@ -94,9 +94,9 @@ jobs:
         run: bun run build
       - name: Prepare Capacitor Android
         env:
-          ERP_ANDROID_URL: ${{ vars.ERP_ANDROID_URL }}
+          # Use the public production alias unless this repository specifies another origin.
+          ERP_ANDROID_URL: ${{ vars.ERP_ANDROID_URL || 'https://suhailsoft-erp2.vercel.app' }}
         run: |
-          test -n "$ERP_ANDROID_URL" || { echo "Set ERP_ANDROID_URL to the deployed HTTPS origin"; exit 1; }
           npx cap sync android
       - name: Build Debug APK
         run: |
