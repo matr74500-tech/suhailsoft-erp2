@@ -13,11 +13,11 @@ import {
  */
 
 const PRICE_TIERS = [
-  "price",
   "price_special",
-  "price_half",
-  "price_wholesale",
   "price_bulk",
+  "price_wholesale",
+  "price_half",
+  "price",
 ] as const;
 
 export type SaleLine = {

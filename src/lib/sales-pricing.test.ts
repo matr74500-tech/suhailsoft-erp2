@@ -5,7 +5,7 @@ import { salePaidAmount } from "@/lib/sales-documents";
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
 
 describe("sales pricing", () => {
-  it("uses the lowest positive configured tier as the minimum sale price", () => {
+  it("uses the special price as the minimum sale price floor", () => {
     const prices: Pick<
       import("@/integrations/supabase/types").Tables<"products">,
       PriceKey | "pack_capacity"
@@ -18,8 +18,8 @@ describe("sales pricing", () => {
       pack_capacity: 12,
     };
 
-    expect(getMinimumSalePrice(prices)).toBe(60);
-    expect(getMinimumSalePrice(prices, "درزن")).toBe(720);
+    expect(getMinimumSalePrice(prices)).toBe(80);
+    expect(getMinimumSalePrice(prices, "درزن")).toBe(960);
   });
 
   it("converts received YER into the invoice currency without capping overpayment", () => {

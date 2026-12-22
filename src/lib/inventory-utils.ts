@@ -48,10 +48,10 @@ export function logMovement(productId: string, type: string, qty: number, note: 
 
 export const PRICE_TIERS = [
   { key: "price_special", label: "سعر خاص" },
-  { key: "price", label: "تجزئة" },
-  { key: "price_half", label: "نصف جملة" },
-  { key: "price_wholesale", label: "جملة" },
   { key: "price_bulk", label: "جملة الجملة" },
+  { key: "price_wholesale", label: "جملة" },
+  { key: "price_half", label: "نصف جملة" },
+  { key: "price", label: "تجزئة" },
 ] as const;
 export type PriceKey = (typeof PRICE_TIERS)[number]["key"];
 
@@ -165,10 +165,9 @@ export function getMinimumSalePrice(
   product: Pick<Product, PriceKey | "pack_capacity">,
   unitName?: string,
 ): number {
-  const prices = PRICE_TIERS.map(({ key }) => Number(product[key])).filter(
-    (price) => Number.isFinite(price) && price > 0,
-  );
-  return prices.length ? Math.min(...prices) * (unitName ? unitFactor(product, unitName) : 1) : 0;
+  const specialPrice = Number(product.price_special);
+  const minPrice = Number.isFinite(specialPrice) && specialPrice > 0 ? specialPrice : 0;
+  return minPrice * (unitName ? unitFactor(product, unitName) : 1);
 }
 
 export type ExpiryStatus = "expired" | "soon" | "ok" | "none";

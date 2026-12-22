@@ -594,7 +594,7 @@ function SalesScreen() {
     (p: Product, delta = 1, tier: PriceKey = defaultTier, whId?: string) => {
       const itemPrice = Number(getPriceByKey(p, tier) ?? p.price ?? 0);
       if (itemPrice < getMinimumSalePrice(p)) {
-        toast.error(`لا يمكن أن يقل السعر عن أقل سعر مسجل للصنف ${p.name}`);
+        toast.error(`لا يمكن أن يقل السعر عن سعر الخاص للصنف ${p.name}`);
         return false;
       }
       const lineWh =
@@ -1783,7 +1783,7 @@ function SalesScreen() {
                             price < getMinimumSalePrice(item.product, item.unitName)
                           ) {
                             toast.error(
-                              `لا يمكن أن يقل السعر عن أقل سعر مسجل للصنف ${item.product.name}`,
+                              `لا يمكن أن يقل السعر عن سعر الخاص للصنف ${item.product.name}`,
                             );
                             return;
                           }
@@ -2271,7 +2271,7 @@ function SalesScreen() {
                                 price < getMinimumSalePrice(item.product, item.unitName)
                               ) {
                                 toast.error(
-                                  `لا يمكن أن يقل السعر عن أقل سعر مسجل للصنف ${item.product.name}`,
+                                  `لا يمكن أن يقل السعر عن سعر الخاص للصنف ${item.product.name}`,
                                 );
                                 return;
                               }
