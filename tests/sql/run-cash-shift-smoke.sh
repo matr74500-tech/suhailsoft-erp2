@@ -93,6 +93,9 @@ db --single-transaction --file=drizzle/migrations/0054_allow_named_cash_excess.s
 db --single-transaction --file=drizzle/migrations/0055_allow_electronic_and_split_excess.sql
 db --file=tests/sql/sales-electronic-excess.sql
 db --file=tests/sql/sales-integrity.sql
+db --single-transaction --file=drizzle/migrations/0057_update_price_floor_to_special_price.sql
+db --single-transaction --file=drizzle/migrations/0057_update_price_floor_to_special_price.sql
+db --file=tests/sql/sales-special-price-floor.sql
 # Race two separate sessions for the last dozen. Both commands must finish.
 race_return() {
   db <<'SQL'
