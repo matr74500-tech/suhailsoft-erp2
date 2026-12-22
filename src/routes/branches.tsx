@@ -389,5 +389,3 @@ function BranchesPage() {
     </AppShell>
   );
 }
-
-export default BranchesPage;

@@ -232,9 +232,7 @@ function PurchaseOrdersPage() {
           .eq("id", saved.id)
           .maybeSingle();
         if (data?.status !== "ordered") {
-          toast.error(
-            `تعذر تأكيد الإرسال؛ راجع حالة المسودة قبل المحاولة مجددًا: ${error.message}`,
-          );
+          toast.error(`تعذر تأكيد الإرسال؛ راجع حالة المسودة قبل المحاولة مجددًا: ${error.message}`);
           await loadAll();
           return;
         }

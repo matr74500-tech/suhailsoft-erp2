@@ -76,7 +76,7 @@ export const Route = createFileRoute("/accounting/general-ledger")({
   component: GeneralLedgerPage,
 });
 
-export function GeneralLedgerPage() {
+function GeneralLedgerPage() {
   const { t } = useTranslation();
   const search = Route.useSearch();
   const navigate = useNavigate();

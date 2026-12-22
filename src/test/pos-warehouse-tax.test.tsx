@@ -107,7 +107,8 @@ vi.mock("@/integrations/supabase/client", () => ({
   },
 }));
 
-import { POSPage } from "@/routes/sales/pos";
+import { Route } from "@/routes/sales/pos";
+const POSPage = Route.options.component!;
 import { saleTotalYer, SalePostingOutcomeUnknownError } from "@/lib/sales-documents";
 
 describe("POS warehouse selection and tax", () => {

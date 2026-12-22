@@ -169,7 +169,7 @@ function escapeReceiptText(value: string): string {
   );
 }
 
-export function QuickSalePage() {
+function QuickSalePage() {
   const { session } = useAuth();
   return <QuickSaleScreen key={session?.user.id ?? "anonymous"} />;
 }

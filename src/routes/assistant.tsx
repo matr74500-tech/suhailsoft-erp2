@@ -52,5 +52,3 @@ function AssistantPage() {
     </AppShell>
   );
 }
-
-export default AssistantPage;

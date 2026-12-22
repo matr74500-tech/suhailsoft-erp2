@@ -54,23 +54,104 @@ function createSupabaseFetch(supabaseUrl: string, supabaseKey: string): typeof f
   };
 }
 
+function createUnconfiguredSupabaseClient(message: string) {
+  const errorResult = () =>
+    Promise.resolve({
+      data: null,
+      error: { message, code: "SUPABASE_UNCONFIGURED" },
+      count: null,
+      status: 503,
+      statusText: "Service Unavailable",
+    });
+
+  const makeQueryBuilder = (): Record<string, unknown> => {
+    const builder: Record<string, unknown> = {
+      then: (
+        onfulfilled?: ((value: unknown) => unknown) | null,
+        onrejected?: ((reason: unknown) => unknown) | null,
+      ) => errorResult().then(onfulfilled, onrejected),
+      catch: (onrejected?: ((reason: unknown) => unknown) | null) =>
+        errorResult().catch(onrejected),
+      finally: (onfinally?: (() => void) | null) => errorResult().finally(onfinally),
+    };
+    return new Proxy(builder, {
+      get(target, prop) {
+        if (prop in target) return target[prop as string];
+        return () => makeQueryBuilder();
+      },
+    });
+  };
+
+  const makeChannel = () => {
+    const channel: Record<string, unknown> = {};
+    channel["on"] = () => channel;
+    channel["subscribe"] = () => channel;
+    channel["unsubscribe"] = () => Promise.resolve("ok");
+    return channel;
+  };
+
+  const auth = {
+    getSession: () => Promise.resolve({ data: { session: null }, error: null }),
+    getUser: () => Promise.resolve({ data: { user: null }, error: null }),
+    onAuthStateChange: () => ({
+      data: {
+        subscription: {
+          unsubscribe: () => {},
+        },
+      },
+    }),
+    signInWithPassword: () =>
+      Promise.resolve({
+        data: { user: null, session: null },
+        error: Object.assign(new Error(message), { code: "supabase_unconfigured" }),
+      }),
+    signUp: () =>
+      Promise.resolve({
+        data: { user: null, session: null },
+        error: Object.assign(new Error(message), { code: "supabase_unconfigured" }),
+      }),
+    signOut: () => Promise.resolve({ error: null }),
+  };
+
+  return {
+    auth,
+    from: () => makeQueryBuilder(),
+    rpc: () => makeQueryBuilder(),
+    channel: () => makeChannel(),
+    removeChannel: () => Promise.resolve("ok"),
+    removeAllChannels: () => Promise.resolve([]),
+    getChannels: () => [],
+    storage: {
+      from: () => ({
+        upload: () => Promise.resolve({ data: null, error: new Error(message) }),
+        download: () => Promise.resolve({ data: null, error: new Error(message) }),
+        remove: () => Promise.resolve({ data: null, error: new Error(message) }),
+        list: () => Promise.resolve({ data: [], error: new Error(message) }),
+        getPublicUrl: () => ({ data: { publicUrl: "" } }),
+        createSignedUrl: () => Promise.resolve({ data: null, error: new Error(message) }),
+      }),
+    },
+  } as unknown as ReturnType<typeof createClient<Database>>;
+}
+
 function createSupabaseClient() {
   // Use import.meta.env for client-side (Vite build-time replacement)
   // Fall back to process.env for SSR (server-side rendering)
-  const SUPABASE_URL = import.meta.env["VITE_SUPABASE_URL"] || process.env["SUPABASE_URL"];
+  const serverEnv = typeof process !== "undefined" ? process.env : {};
+  const SUPABASE_URL = import.meta.env["VITE_SUPABASE_URL"] || serverEnv["SUPABASE_URL"];
   const SUPABASE_PUBLISHABLE_KEY =
     import.meta.env["VITE_SUPABASE_PUBLISHABLE_KEY"] ||
     import.meta.env["VITE_SUPABASE_ANON_KEY"] ||
-    process.env["SUPABASE_PUBLISHABLE_KEY"];
+    serverEnv["SUPABASE_PUBLISHABLE_KEY"];
 
   if (!SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY) {
     const missing = [
-      ...(!SUPABASE_URL ? ["SUPABASE_URL"] : []),
-      ...(!SUPABASE_PUBLISHABLE_KEY ? ["SUPABASE_PUBLISHABLE_KEY"] : []),
+      ...(!SUPABASE_URL ? ["VITE_SUPABASE_URL"] : []),
+      ...(!SUPABASE_PUBLISHABLE_KEY ? ["VITE_SUPABASE_PUBLISHABLE_KEY"] : []),
     ];
-    const message = `Missing Supabase environment variable(s): ${missing.join(", ")}. Connect Supabase in Lovable Cloud.`;
-    console.error(`[Supabase] ${message}`);
-    throw new Error(message);
+    const message = `Missing Supabase environment variable(s): ${missing.join(", ")}. Set them in .env to connect a live backend.`;
+    console.warn(`[Supabase] ${message}`);
+    return createUnconfiguredSupabaseClient(message);
   }
 
   const client = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {

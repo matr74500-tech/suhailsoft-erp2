@@ -452,6 +452,40 @@ export type Database = {
         };
         Relationships: [];
       };
+      branches: {
+        Row: {
+          address: string | null;
+          code: string;
+          created_at: string;
+          id: string;
+          is_active: boolean;
+          name: string;
+          phone: string | null;
+          updated_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          address?: string | null;
+          code: string;
+          created_at?: string;
+          id?: string;
+          is_active?: boolean;
+          name: string;
+          phone?: string | null;
+          updated_at?: string;
+        };
+        Update: {
+          address?: string | null;
+          code?: string;
+          created_at?: string;
+          id?: string;
+          is_active?: boolean;
+          name?: string;
+          phone?: string | null;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
       budgets: {
         Row: {
           account_id: string;
@@ -834,6 +868,7 @@ export type Database = {
           active: boolean;
           address: string;
           balance_yer: number;
+          branch_id: string | null;
           code: string | null;
           commercial_register: string;
           created_at: string;
@@ -857,6 +892,7 @@ export type Database = {
           active?: boolean;
           address?: string;
           balance_yer?: number;
+          branch_id?: string | null;
           code?: string | null;
           commercial_register?: string;
           created_at?: string;
@@ -879,6 +915,7 @@ export type Database = {
           active?: boolean;
           address?: string;
           balance_yer?: number;
+          branch_id?: string | null;
           code?: string | null;
           commercial_register?: string;
           created_at?: string;
@@ -898,6 +935,13 @@ export type Database = {
           updated_at?: string;
         };
         Relationships: [
+          {
+            foreignKeyName: "customers_branch_id_fkey";
+            columns: ["branch_id"];
+            isOneToOne: false;
+            referencedRelation: "branches";
+            referencedColumns: ["id"];
+          },
           {
             foreignKeyName: "customers_sales_rep_id_fkey";
             columns: ["sales_rep_id"];
@@ -1941,6 +1985,62 @@ export type Database = {
           },
         ];
       };
+      payment_allocations: {
+        Row: {
+          allocation_type: string;
+          amount: number;
+          created_at: string;
+          id: string;
+          invoice_id: string;
+          payment_method: string | null;
+          voucher_id: string | null;
+          wallet_id: string | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          allocation_type?: string;
+          amount: number;
+          created_at?: string;
+          id?: string;
+          invoice_id: string;
+          payment_method?: string | null;
+          voucher_id?: string | null;
+          wallet_id?: string | null;
+        };
+        Update: {
+          allocation_type?: string;
+          amount?: number;
+          created_at?: string;
+          id?: string;
+          invoice_id?: string;
+          payment_method?: string | null;
+          voucher_id?: string | null;
+          wallet_id?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "payment_allocations_invoice_id_fkey";
+            columns: ["invoice_id"];
+            isOneToOne: false;
+            referencedRelation: "sales_invoices";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "payment_allocations_voucher_id_fkey";
+            columns: ["voucher_id"];
+            isOneToOne: false;
+            referencedRelation: "vouchers";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "payment_allocations_wallet_id_fkey";
+            columns: ["wallet_id"];
+            isOneToOne: false;
+            referencedRelation: "wallets_";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       price_categories: {
         Row: {
           active: boolean;
@@ -2222,6 +2322,7 @@ export type Database = {
         Row: {
           attributes: NonNullable<Json>;
           barcode: string | null;
+          branch_id: string | null;
           category_id: string | null;
           code: string | null;
           cost: number;
@@ -2252,6 +2353,7 @@ export type Database = {
         Insert: {
           attributes?: NonNullable<Json>;
           barcode?: string | null;
+          branch_id?: string | null;
           category_id?: string | null;
           code?: string | null;
           cost?: number;
@@ -2281,6 +2383,7 @@ export type Database = {
         Update: {
           attributes?: NonNullable<Json>;
           barcode?: string | null;
+          branch_id?: string | null;
           category_id?: string | null;
           code?: string | null;
           cost?: number;
@@ -2309,6 +2412,13 @@ export type Database = {
         };
         Relationships: [
           {
+            foreignKeyName: "products_branch_id_fkey";
+            columns: ["branch_id"];
+            isOneToOne: false;
+            referencedRelation: "branches";
+            referencedColumns: ["id"];
+          },
+          {
             foreignKeyName: "products_category_id_fkey";
             columns: ["category_id"];
             isOneToOne: false;
@@ -2326,6 +2436,7 @@ export type Database = {
       };
       profiles: {
         Row: {
+          branch_id: string | null;
           created_at: string;
           full_name: string | null;
           id: string;
@@ -2334,6 +2445,7 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          branch_id?: string | null;
           created_at?: string;
           full_name?: string | null;
           id: string;
@@ -2341,13 +2453,22 @@ export type Database = {
           username: string;
         };
         Update: {
+          branch_id?: string | null;
           created_at?: string;
           full_name?: string | null;
           id?: string;
           sale_warehouse_preference?: Json | null;
           username?: string;
         };
-        Relationships: [];
+        Relationships: [
+          {
+            foreignKeyName: "profiles_branch_id_fkey";
+            columns: ["branch_id"];
+            isOneToOne: false;
+            referencedRelation: "branches";
+            referencedColumns: ["id"];
+          },
+        ];
       };
       projects: {
         Row: {
@@ -2714,6 +2835,40 @@ export type Database = {
           },
         ];
       };
+      reconciliation_runs: {
+        Row: {
+          details: Json | null;
+          discrepancies_count: number;
+          id: string;
+          run_at: string;
+          run_by: string | null;
+          scope: string;
+          status: string;
+          total_discrepancy_amount: number;
+        };
+        ComputedFields: never;
+        Insert: {
+          details?: Json | null;
+          discrepancies_count?: number;
+          id?: string;
+          run_at?: string;
+          run_by?: string | null;
+          scope: string;
+          status?: string;
+          total_discrepancy_amount?: number;
+        };
+        Update: {
+          details?: Json | null;
+          discrepancies_count?: number;
+          id?: string;
+          run_at?: string;
+          run_by?: string | null;
+          scope?: string;
+          status?: string;
+          total_discrepancy_amount?: number;
+        };
+        Relationships: [];
+      };
       recurring_journal_lines: {
         Row: {
           account_id: string;
@@ -2875,6 +3030,7 @@ export type Database = {
       };
       reorder_requests: {
         Row: {
+          branch_id: string | null;
           created_at: string;
           id: string;
           product_id: string;
@@ -2885,6 +3041,7 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          branch_id?: string | null;
           created_at?: string;
           id?: string;
           product_id: string;
@@ -2894,6 +3051,7 @@ export type Database = {
           warehouse_id: string;
         };
         Update: {
+          branch_id?: string | null;
           created_at?: string;
           id?: string;
           product_id?: string;
@@ -2903,6 +3061,13 @@ export type Database = {
           warehouse_id?: string;
         };
         Relationships: [
+          {
+            foreignKeyName: "reorder_requests_branch_id_fkey";
+            columns: ["branch_id"];
+            isOneToOne: false;
+            referencedRelation: "branches";
+            referencedColumns: ["id"];
+          },
           {
             foreignKeyName: "reorder_requests_product_id_fkey";
             columns: ["product_id"];
@@ -3035,6 +3200,7 @@ export type Database = {
         Row: {
           affects_drawer: boolean;
           backdate_reason: string | null;
+          branch_id: string | null;
           created_at: string;
           created_by: string | null;
           currency_code: string;
@@ -3046,6 +3212,7 @@ export type Database = {
           due_date: string | null;
           exchange_rate_to_yer: number;
           id: string;
+          idempotency_key: string | null;
           invoice_date: string | null;
           is_backdated: boolean;
           notes: string | null;
@@ -3066,6 +3233,7 @@ export type Database = {
         Insert: {
           affects_drawer?: boolean;
           backdate_reason?: string | null;
+          branch_id?: string | null;
           created_at?: string;
           created_by?: string | null;
           currency_code: string;
@@ -3077,6 +3245,7 @@ export type Database = {
           due_date?: string | null;
           exchange_rate_to_yer: number;
           id?: string;
+          idempotency_key?: string | null;
           invoice_date?: string | null;
           is_backdated?: boolean;
           notes?: string | null;
@@ -3096,6 +3265,7 @@ export type Database = {
         Update: {
           affects_drawer?: boolean;
           backdate_reason?: string | null;
+          branch_id?: string | null;
           created_at?: string;
           created_by?: string | null;
           currency_code?: string;
@@ -3107,6 +3277,7 @@ export type Database = {
           due_date?: string | null;
           exchange_rate_to_yer?: number;
           id?: string;
+          idempotency_key?: string | null;
           invoice_date?: string | null;
           is_backdated?: boolean;
           notes?: string | null;
@@ -3124,6 +3295,13 @@ export type Database = {
           warehouse_id?: string;
         };
         Relationships: [
+          {
+            foreignKeyName: "sales_invoices_branch_id_fkey";
+            columns: ["branch_id"];
+            isOneToOne: false;
+            referencedRelation: "branches";
+            referencedColumns: ["id"];
+          },
           {
             foreignKeyName: "sales_invoices_currency_code_fkey";
             columns: ["currency_code"];
@@ -3819,6 +3997,7 @@ export type Database = {
       };
       stock: {
         Row: {
+          branch_id: string | null;
           product_id: string;
           quantity: number;
           updated_at: string;
@@ -3826,18 +4005,27 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          branch_id?: string | null;
           product_id: string;
           quantity?: number;
           updated_at?: string;
           warehouse_id: string;
         };
         Update: {
+          branch_id?: string | null;
           product_id?: string;
           quantity?: number;
           updated_at?: string;
           warehouse_id?: string;
         };
         Relationships: [
+          {
+            foreignKeyName: "stock_branch_id_fkey";
+            columns: ["branch_id"];
+            isOneToOne: false;
+            referencedRelation: "branches";
+            referencedColumns: ["id"];
+          },
           {
             foreignKeyName: "stock_product_id_fkey";
             columns: ["product_id"];
@@ -3890,6 +4078,7 @@ export type Database = {
       };
       stock_movements: {
         Row: {
+          branch_id: string | null;
           created_at: string;
           id: string;
           kind: string;
@@ -3902,6 +4091,7 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          branch_id?: string | null;
           created_at?: string;
           id?: string;
           kind: string;
@@ -3913,6 +4103,7 @@ export type Database = {
           warehouse_id: string;
         };
         Update: {
+          branch_id?: string | null;
           created_at?: string;
           id?: string;
           kind?: string;
@@ -3924,6 +4115,13 @@ export type Database = {
           warehouse_id?: string;
         };
         Relationships: [
+          {
+            foreignKeyName: "stock_movements_branch_id_fkey";
+            columns: ["branch_id"];
+            isOneToOne: false;
+            referencedRelation: "branches";
+            referencedColumns: ["id"];
+          },
           {
             foreignKeyName: "stock_movements_product_id_fkey";
             columns: ["product_id"];
@@ -4413,6 +4611,7 @@ export type Database = {
           document_date: string;
           exchange_rate_to_yer: number;
           id: string;
+          idempotency_key: string | null;
           is_backdated: boolean;
           kind: string;
           notes: string | null;
@@ -4422,6 +4621,8 @@ export type Database = {
           payment_method: string;
           posted_at: string | null;
           status: string;
+          supplier_id: string | null;
+          wallet_id: string | null;
         };
         ComputedFields: never;
         Insert: {
@@ -4437,6 +4638,7 @@ export type Database = {
           document_date?: string;
           exchange_rate_to_yer: number;
           id?: string;
+          idempotency_key?: string | null;
           is_backdated?: boolean;
           kind: string;
           notes?: string | null;
@@ -4446,6 +4648,8 @@ export type Database = {
           payment_method?: string;
           posted_at?: string | null;
           status?: string;
+          supplier_id?: string | null;
+          wallet_id?: string | null;
         };
         Update: {
           affects_drawer?: boolean;
@@ -4460,6 +4664,7 @@ export type Database = {
           document_date?: string;
           exchange_rate_to_yer?: number;
           id?: string;
+          idempotency_key?: string | null;
           is_backdated?: boolean;
           kind?: string;
           notes?: string | null;
@@ -4469,6 +4674,8 @@ export type Database = {
           payment_method?: string;
           posted_at?: string | null;
           status?: string;
+          supplier_id?: string | null;
+          wallet_id?: string | null;
         };
         Relationships: [
           {
@@ -4485,26 +4692,84 @@ export type Database = {
             referencedRelation: "customers";
             referencedColumns: ["id"];
           },
+          {
+            foreignKeyName: "vouchers_supplier_id_fkey";
+            columns: ["supplier_id"];
+            isOneToOne: false;
+            referencedRelation: "suppliers";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "vouchers_wallet_id_fkey";
+            columns: ["wallet_id"];
+            isOneToOne: false;
+            referencedRelation: "wallets_";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      wallets_: {
+        Row: {
+          account_id: string;
+          created_at: string;
+          id: string;
+          is_active: boolean;
+          name: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          account_id?: string;
+          created_at?: string;
+          id?: string;
+          is_active?: boolean;
+          name: string;
+        };
+        Update: {
+          account_id?: string;
+          created_at?: string;
+          id?: string;
+          is_active?: boolean;
+          name?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "wallets__account_id_fkey";
+            columns: ["account_id"];
+            isOneToOne: false;
+            referencedRelation: "accounts";
+            referencedColumns: ["id"];
+          },
         ];
       };
       warehouses: {
         Row: {
+          branch_id: string | null;
           created_at: string;
           id: string;
           name: string;
         };
         ComputedFields: never;
         Insert: {
+          branch_id?: string | null;
           created_at?: string;
           id?: string;
           name: string;
         };
         Update: {
+          branch_id?: string | null;
           created_at?: string;
           id?: string;
           name?: string;
         };
-        Relationships: [];
+        Relationships: [
+          {
+            foreignKeyName: "warehouses_branch_id_fkey";
+            columns: ["branch_id"];
+            isOneToOne: false;
+            referencedRelation: "branches";
+            referencedColumns: ["id"];
+          },
+        ];
       };
     };
     Views: {
@@ -4575,6 +4840,28 @@ export type Database = {
         };
         ComputedFields: never;
         Relationships: [];
+      };
+      wallets_with_balance: {
+        Row: {
+          account_code: string | null;
+          account_id: string | null;
+          account_name: string | null;
+          created_at: string | null;
+          current_balance: number | null;
+          id: string | null;
+          is_active: boolean | null;
+          name: string | null;
+        };
+        ComputedFields: never;
+        Relationships: [
+          {
+            foreignKeyName: "wallets__account_id_fkey";
+            columns: ["account_id"];
+            isOneToOne: false;
+            referencedRelation: "accounts";
+            referencedColumns: ["id"];
+          },
+        ];
       };
     };
     Functions: {
@@ -4681,6 +4968,15 @@ export type Database = {
       copy_user_ui_settings: {
         Args: { _from_user: string; _to_user: string };
         Returns: undefined;
+      };
+      create_wallet_settlement: {
+        Args: {
+          p_amount: number;
+          p_description?: string;
+          p_direction: string;
+          p_wallet_id: string;
+        };
+        Returns: string;
       };
       delete_general_expense: { Args: { _id: string }; Returns: undefined };
       delete_sales_representative: { Args: { _id: string }; Returns: undefined };
@@ -4794,6 +5090,14 @@ export type Database = {
         Args: { _id: string; _operation_id: string };
         Returns: undefined;
       };
+      post_sale_with_payments: {
+        Args: {
+          _id: string;
+          _operation_id?: string | null;
+          _payments: Json;
+        };
+        Returns: undefined;
+      };
       post_voucher: { Args: { _id: string }; Returns: undefined };
       post_voucher_offline: {
         Args: { _id: string; _operation_id?: string };
@@ -4801,6 +5105,35 @@ export type Database = {
       };
       receive_purchase_order: { Args: { _id: string }; Returns: string };
       receive_reorder: { Args: { _id: string }; Returns: undefined };
+      reconcile_customer_balances: {
+        Args: Record<PropertyKey, never>;
+        Returns: {
+          computed_balance: number;
+          customer_id: string;
+          customer_name: string;
+          discrepancy: number;
+          stored_balance: number;
+        }[];
+      };
+      reconcile_stock_balances: {
+        Args: { p_warehouse?: string | null };
+        Returns: {
+          computed_quantity: number;
+          discrepancy: number;
+          product_id: string;
+          product_name: string;
+          stored_quantity: number;
+          warehouse_id: string;
+        }[];
+      };
+      reconcile_wallet_daily: {
+        Args: {
+          p_actual: number;
+          p_business_date?: string;
+          p_wallet_id: string;
+        };
+        Returns: string | null;
+      };
       record_general_expense: {
         Args: {
           _amount: number;
@@ -4834,6 +5167,10 @@ export type Database = {
       };
       remove_home_shortcut: { Args: { _id: string }; Returns: undefined };
       restore_customer: { Args: { _id: string }; Returns: undefined };
+      run_reconciliation: {
+        Args: { p_scope?: string };
+        Returns: string;
+      };
       save_barcode_label_settings: {
         Args: {
           _custom_price: number;

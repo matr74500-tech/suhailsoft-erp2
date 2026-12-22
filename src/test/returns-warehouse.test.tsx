@@ -155,7 +155,8 @@ vi.mock("@/integrations/supabase/client", () => ({
   },
 }));
 
-import { ReturnsPage } from "@/routes/returns";
+import { Route } from "@/routes/returns";
+const ReturnsPage = Route.options.component!;
 
 async function openReturn() {
   render(<ReturnsPage />);

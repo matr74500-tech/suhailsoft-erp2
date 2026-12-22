@@ -17,7 +17,7 @@ import { AuthProvider } from "@/lib/auth";
 import { registerServiceWorker } from "@/lib/pwa-register";
 import { Toaster } from "@/components/ui/sonner";
 import { useUiTheme } from "@/hooks/use-ui-theme";
-import { I18nProvider } from "@/lib/i18n";
+import { I18nProvider } from "@/lib/i18n-provider";
 import { SystemTimezoneBootstrap } from "@/lib/dates";
 
 function NotFoundComponent() {

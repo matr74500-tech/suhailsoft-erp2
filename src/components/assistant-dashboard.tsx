@@ -324,8 +324,7 @@ export function AssistantDashboard() {
 
       {overviewError && (
         <p role="alert" className="rounded-md border border-destructive p-3 text-destructive">
-          تعذّر تحديث بيانات المساعد: {overviewError}. قد تكون البيانات المعروضة قديمة؛ أعد
-          المحاولة.
+          تعذّر تحديث بيانات المساعد: {overviewError}. قد تكون البيانات المعروضة قديمة؛ أعد المحاولة.
         </p>
       )}
 

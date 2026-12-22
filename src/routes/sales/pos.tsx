@@ -189,7 +189,7 @@ function calculateLineTax(price: number, quantity: number, discount: number, rat
   return Math.round(Math.max(0, price * quantity - discount) * (rate / 100) * 100) / 100;
 }
 
-export function POSPage() {
+function POSPage() {
   const { session } = useAuth();
   return <POSScreen key={session?.user.id ?? "anonymous"} />;
 }

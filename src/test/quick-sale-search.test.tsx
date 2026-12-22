@@ -131,7 +131,8 @@ vi.mock("@/integrations/supabase/client", () => ({
   },
 }));
 
-import { QuickSalePage } from "@/routes/sales/quick";
+import { Route } from "@/routes/sales/quick";
+const QuickSalePage = Route.options.component!;
 import { saleTotalYer, SalePostingOutcomeUnknownError } from "@/lib/sales-documents";
 
 async function openPage() {
@@ -324,9 +325,7 @@ describe("quick sale checkout", () => {
         </>,
       );
       fireEvent.click(screen.getByRole("button", { name: "رفع أولوية الأولوية" }));
-      fireEvent.click(
-        screen.getByRole("checkbox", { name: "اختيار المستودع تلقائيًا حسب الرصيد" }),
-      );
+      fireEvent.click(screen.getByRole("checkbox", { name: "اختيار المستودع تلقائيًا حسب الرصيد" }));
       const product = within(screen.getByLabelText("نتائج بحث الأصناف")).getByRole("button", {
         name: /علبة حليب/,
       });

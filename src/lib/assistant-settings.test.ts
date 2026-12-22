@@ -25,9 +25,9 @@ describe("assistant settings guides", () => {
   });
 
   it("distinguishes WhatsApp notification templates from the establishment logo", async () => {
-    expect(
-      (await answerAssistantQuestion("كيف أعدّل إشعارات واتساب؟", admin)).destination?.to,
-    ).toBe("/settings/whatsapp-notifications");
+    expect((await answerAssistantQuestion("كيف أعدّل إشعارات واتساب؟", admin)).destination?.to).toBe(
+      "/settings/whatsapp-notifications",
+    );
     expect((await answerAssistantQuestion("كيف أعدّل شعار المنشأة؟", admin)).destination?.to).toBe(
       "/settings_establishment",
     );

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "@/lib/i18n";
+import { I18nProvider } from "@/lib/i18n-provider";
 import type { ReactNode } from "react";
 import { APP_NAV, ADMIN_ONLY } from "./app-navigation";
 import { sectionForPath } from "@/lib/app-sections";

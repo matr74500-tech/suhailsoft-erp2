@@ -1,189 +1,54 @@
 # PENDING DATABASE CHANGES
 
-## ⚠️ DO NOT EXECUTE DIRECTLY ON PRODUCTION
+> **مُحدّث بعد التطبيق والتحقق المباشر** على القاعدة الحية `lewfrrzbhwhpsuuhtdow.supabase.co` (`public` schema).
+> للتصنيف الكامل لكل ملفات SQL (82 ملفًا دون حذف أي ملف أو دالة)، راجع [`db/MIGRATIONS_INDEX.md`](./db/MIGRATIONS_INDEX.md).
 
-## Apply via migration files after review
+## ✅ الترحيلات المطبّقة والمؤكّدة في القاعدة الحية
 
-## 📊 STATUS (مُحدّث)
+تم تطبيق الترحيلات الآمنة التالية (كل ترحيل داخل transaction منفصل) مع تحديث schema cache عبر `NOTIFY pgrst, 'reload schema'`:
 
-| العنصر                                                                                                        | الحالة   | التفاصيل                                            |
-| ------------------------------------------------------------------------------------------------------------- | -------- | --------------------------------------------------- |
-| `conversion_factor` في `sales_items`                                                                          | ✅ مطبق  | موجود في القاعدة الحية                              |
-| `sale_line_snapshots` table                                                                                   | ✅ مطبق  | موجود مع سياسة RLS                                  |
-| `sale_warehouse_preference` في `profiles`                                                                     | ✅ مطبق  | عمود jsonb موجود                                    |
-| `general_ledger` RLS policy                                                                                   | ✅ مطبق  | سياسة القراءة موجودة                                |
-| `auto_journal` function                                                                                       | ✅ مضاف  | تم إنشاؤه من ترحيل 0031                             |
-| `ensure_fiscal_period` function                                                                               | ✅ مضاف  | تم إنشاؤه من ترحيل 0031                             |
-| `journal_unit_cost` function                                                                                  | ✅ مضاف  | تم إنشاؤه من ترحيل 0031                             |
-| جداول أوامر الخدمة (`service_types`, `service_orders`, `service_order_materials`, `service_order_operations`) | ✅ مطبقة | ترحيل 20261219160000 적용됨                         |
-| دالة `post_return` مع تصحيح `conversion_factor`                                                               | ✅ مطبقة | تحتوي على `v_base_qty` و `v_factor`                 |
-| `types.ts` جدول `service_order_operations`                                                                    | ✅ محدث  | أُضيف التعريف                                       |
-| `service-orders.ts` نوع `ServiceOrderOperation`                                                               | ✅ محدث  | أُضيف النوع                                         |
-| `supabase/config.toml` project_id                                                                             | ✅ مصحح  | `lewfrrzbhwhpsuuhtdow`                              |
-| سياسات RLS على `products` و `units` (ترحيل 0056)                                                              | ✅ مضاف  | إزالة سياسات USING: true واستبدالها بـ employee_can |
+| الترحيل                                                                | الحالة  | أبرز العناصر المؤكّدة حيًّا                                                                                                                                               |
+| ---------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `db/migrations/008_multi_branch_support.sql`                           | ✅ مطبّق | جدول `branches` (مع الفرع الافتراضي `MAIN`)، 8 أعمدة `branch_id`، فهارسها، وسياسات RLS                                                                                 |
+| `drizzle/migrations/20261221220000_customer_notification_settings.sql` | ✅ مطبّق | توسيع قيد `share_settings_document_type_check` وإنشاء `save_customer_notification_settings(_channels)`                                                                 |
+| `drizzle/migrations/20261221231000_notification_preferences.sql`       | ✅ مطبّق | جدول `notification_preferences` وسياسة RLS ودالة `dashboard_receipt_collections`                                                                                       |
+| `drizzle/migrations/20261221232000_loyalty_program.sql`                | ✅ مطبّق | جداول `loyalty_program` (`enabled=false` افتراضيًا)، `loyalty_rewards`، `loyalty_ledger`، `loyalty_draft_rewards` والدوال والمشغلات                                     |
+| `drizzle/migrations/20261221233000_trial_balance_posted_only.sql`      | ✅ مطبّق | تحديث `v_trial_balance` وإنشاء `trial_balances` بقيد `FILTER (WHERE je.id IS NOT NULL)` ومنح القراءة لـ `authenticated` و`service_role` فقط                            |
+| `drizzle/migrations/20261221235500_atomic_sales_documents.sql`         | ✅ مطبّق | أعمدة `converted_invoice_id` وحقول البنود (`unit_name`, `line_discount_yer`, `note`) ودالتا `save_companion_sales_document` و`convert_companion_sales_document`        |
+| `drizzle/migrations/20261221235600_purchase_order_draft_client_id.sql` | ✅ مطبّق | تحديث `save_purchase_order_draft_offline` لقبول معرّف العميل عبر `ON CONFLICT (id) DO NOTHING`                                                                          |
+| جزء `products` فقط من `0056_harden_rls_products_units.sql`             | ✅ مطبّق | إزالة `Allow anon insert/update on products` و`Allow authenticated insert/update on products` وتقييد `read products` بصفحات التشغيل؛ بقي ملف `0056` دون تشغيل مباشر    |
+| `drizzle/migrations/0058_harden_units_select_consuming_pages.sql`      | ✅ مطبّق | تقييد `units_select` على صفحات التشغيل (`sales, inventory, purchases, returns, stocktake, prices, settings, dashboard, reports`) مع إبقاء سياسات كتابة المديرين كما هي |
 
----
+### مؤكّدة سابقًا عبر SQL / REST
 
-## SAFE_PARTS - can be applied now (idempotent, no guard dependencies)
-
-### 1. conversion_factor column
-
-```sql
-ALTER TABLE public.sales_items ADD COLUMN IF NOT EXISTS conversion_factor numeric CHECK (conversion_factor > 0);
-COMMENT ON COLUMN public.sales_items.conversion_factor IS 'Base units per sold unit at posting';
-```
-
-### 2. sale_line_snapshots table
-
-```sql
-CREATE TABLE IF NOT EXISTS public.sale_line_snapshots (
-  line_id uuid PRIMARY KEY REFERENCES public.sales_items(id) ON DELETE CASCADE,
-  unit_cost numeric NOT NULL,
-  shelf text
-);
-ALTER TABLE public.sale_line_snapshots ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.sale_line_snapshots FROM PUBLIC, anon, authenticated;
-GRANT SELECT (line_id, shelf) ON public.sale_line_snapshots TO authenticated;
-DROP POLICY IF EXISTS sale_shelf_read ON public.sale_line_snapshots;
-CREATE POLICY sale_shelf_read ON public.sale_line_snapshots FOR SELECT TO authenticated USING (
-  public.employee_can(auth.uid(),'fields','shelf') AND
-  public.employee_can(auth.uid(),'fields','quantity') AND
-  EXISTS (SELECT 1 FROM public.sales_items i WHERE i.id=line_id)
-);
-```
-
-### 3. sale_warehouse_preference
-
-```sql
-ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS sale_warehouse_preference jsonb;
-```
-
-### 4. general_ledger RLS
-
-```sql
-ALTER TABLE public.general_ledger ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "read general ledger" ON public.general_ledger;
-CREATE POLICY "read general ledger" ON public.general_ledger FOR SELECT TO authenticated  USING (
-  (select public.employee_can((select auth.uid()), 'pages', 'accounting'))
-);
-```
+- `db/migrations/001`–`006` (بما فيها صف `('post_sale_with_payments', true)` في `public.offline_rpc_allowlist`).
+- `db/migrations/20261218_01_reconciliation_engine.sql` و`20261218_02_idempotency_keys.sql`.
+- `drizzle/migrations/0031` (`journal_unit_cost(_product, _unit)`), `0035`, `0037`, `0042`, `0051`, `20261219160000_service_orders.sql`.
+- `src/integrations/supabase/types.ts`: محدَّث بالإضافة فقط ليشمل المحافظ والمطابقة و`branches` وأعمدة `branch_id`.
 
 ---
 
-## PATCH_POST_RETURN - fix stock quantity bug (drzen → habba)
+## ✅ حالة RLS بعد التشديد (مُختبَرة عبر `ROLLBACK` دون تعديل بيانات)
 
-### Patch applied to `public.post_return(...)` function
+- **`public.general_ledger`**: محمي بالفعل؛ السياسة `manage general ledger` (`ALL / true`) مقتصرة على الدور **`service_role`** فقط (وليست مفتوحة لـ `anon` أو `authenticated`)، وسياسة القراءة `read general ledger` مقيّدة بـ `employee_can(..., 'pages', 'accounting')`.
+- **`public.products`**: أُغلقت ثغرة الكتابة والقراءة المفتوحة لـ `anon` و`authenticated` مع إبقاء سياسات الكتابة/الحذف المقيدة (`stock managers write/update products` و`admin delete products`).
+- **`public.units`**: أُزيل `OR true` من `units_select` وأصبحت متاحة لصفحات التشغيل الفعلية، مع إبقاء سياسات كتابة المديرين (`managers write units_ins/upd/del`) كما هي.
+- **نتائج الاختبار**:
+  - `anon`: `products=0`، `units=0`، `general_ledger=0`، وكل محاولات `INSERT` مرفوضة بـ `42501`.
+  - كاشير عادي (`alafryt616@gmail.com` بدون `settings.manage` أو `accounting`): يرى الوحدات الخمس كاملة (`units=5`) والأصناف (`products=677`, `visible_products=677`) والفواتير (`39`) والمرتجعات (`2`) والمخزون (`2031`)، ويُحجب عنه `general_ledger` (`0`) وكل الكتابات في `products`/`units`.
+  - مستخدم مقيّد بصفحة `cash` فقط: `products=0` و`units=0`.
 
-**Problem**: When returning 1 crate (12 beads), stock.quantity was increasing by 1 instead of 12.
-
-**Solution**: Add `v_base_qty` calculation before stock operations in the return item loop.
-
-**Patch structure** (`DO $patch$` block to insert into existing function):
-
-```sql
-DO $patch$DECLARE
-  -- New variable for base quantity with conversion factor
-  v_factor numeric := 1;
-  v_base_qty numeric;
-BEGIN
-  -- Inside the loop processing each return item, before stock insertion:
-  -- Read conversion_factor from sales_items if column exists
-  IF EXISTS (SELECT 1 FROM information_schema.columns
-             WHERE table_name = 'sales_items' AND column_name = 'conversion_factor') THEN
-    SELECT coalesce(si.conversion_factor, 1) INTO v_factor
-    FROM public.sales_items si
-    WHERE si.id = line_id OR si.invoice_id = _invoice_id AND si.product_id = v_product;
-  ELSE
-    -- Fallback to product_units factor
-    SELECT coalesce(u.factor, 1) INTO v_factor
-    FROM public.product_units u
-    WHERE u.product_id = v_product AND u.unit_name = si.unit_name
-    LIMIT 1;
-  END IF;
-
-  v_base_qty := v_qty * v_factor;
-
-  -- Use v_base_qty instead of v_qty in all stock operations:
-  INSERT INTO public.stock (product_id, warehouse_id, quantity, updated_at)
-    VALUES (v_product, v_wh, v_base_qty, now())
-    ON CONFLICT (product_id, warehouse_id) DO UPDATE SET quantity = public.stock.quantity + excluded.quantity, updated_at = now();
-
-  INSERT INTO public.stock_movements (product_id, warehouse_id, kind, quantity, user_id, note)
-    VALUES (v_product, v_wh, 'return_in', v_base_qty, auth.uid(), 'مرتجع');
-
-  -- For return_out (scrap/supplier_return), also use v_base_qty:
-  IF v_disposition = 'scrap' THEN
-    UPDATE public.stock SET quantity = quantity - v_base_qty, updated_at = now()
-      WHERE product_id=v_product AND warehouse_id=v_wh;
-    INSERT INTO public.stock_movements (product_id, warehouse_id, kind, quantity, user_id, note)
-      VALUES (v_product, v_wh, 'return_out', -v_base_qty, auth.uid(), 'إتلاف مرتجع');
-  ELSIF v_disposition = 'supplier_return' THEN
-    UPDATE public.stock SET quantity = quantity - v_base_qty, updated_at = now()
-      WHERE product_id=v_product AND warehouse_id=v_wh;
-    INSERT INTO public.stock_movements (product_id, warehouse_id, kind, quantity, user_id, note)
-      VALUES (v_product, v_wh, 'return_out', -v_base_qty, auth.uid(), 'إرجاع للمورد');
-  END IF;
-END $patch$;
-```
-
-**⚠️ Guards ( mandatory )**:
-
-- ✅ **Keep atomic check**: `IF v_returned + v_qty > v_sold THEN RAISE EXCEPTION 'كمية المرتجع تتجاوز الكمية المباعة'` - **لا يلمس**
-- ✅ **Keep post_sale** - فيه conversion_factor أصلاً
-- ✅ **لا تستبدل الدالة بالكامل** - استخدم CREATE OR REPLACE لنسخة معدّلةcontaining OpenCode + إضافة v_base_qty فقط
+_(ملاحظة جانبية: الصلاحيات الجدولية SQL `GRANT` ما تزال ممنوحة لـ `anon`/`authenticated` على `products`/`units`/`general_ledger`، لكن RLS هي التي تحدّ الوصول فعليًا.)_
 
 ---
 
-## NOT APPLICABLE (will not execute)
+## ⛔ ملفات محظورة / لم تُنفَّذ مباشرةً
 
-### ❌ Will not execute:
-
-- `erp-staging.sql` - halted until `journal_unit_cost`, `trg_journal_return`, `trg_journal_supplier_return` created
-- Creating `journal_unit_cost` function - missing from database
-- Creating `trg_journal_return` trigger - missing from database
-- Creating `trg_journal_supplier_return` trigger - missing from database
-- Merging `coderabbit/improve-project-quality` branch - deferred
-- Modifying `post_sale` function - contains original conversion_factor logic
-- Any new features - stopped until base stabilized
-
----
-
-## PENDING_verification
-
-### 1. conversion_factor in sales_items: **لا** (العمود غير موجود حالياً)
-
-- الحالة: column absent → سيضاف عبر migration SAFE_PARTS
-- الإجراء: سيAdded in next migration file
-
-### 2. product_units عمود unit_name: **نعم** ( موجود )
-
-- الحالة: عمود `unit_name` text exists في table product_units
-- الإجراء: يمكن استخدام fallback في patch إذا falt conversion_factor
-
-### 3. post_return current state: **review** (from preflight)
-
-- الحالة: md5 لا يطابق الهاشين المتوقعين (modified/customized)
-- الإجراء: سيتم تطبيق patch selective فقط (لا استبدال كامل)
-
----
-
-## اختبار فيتست المقترح (Suggested Vitest)
-
-```typescript
-// stock-return-quantity.test.ts
-import { supabase } from "@/integrations/supabase/client";
-
-describe("Return stock quantity fix", () => {
-  test("1 crate (12 beads) returned → stock.quantity decreases by 12", async () => {
-    // Setup: Create 1 crate with 12 beads, record initial stock
-    // Action: Return 1 crate via post_return
-    // Assert: stock.quantity should decrease by 12, not 1
-  });
-
-  test("1 bead returned → stock.quantity increases by 1", async () => {
-    // Setup: Create 1 bead record
-    // Action: Return 1 bead via post_return
-    // Assert: stock.quantity should increase by 1
-  });
-});
-```
+- `drizzle/migrations/0040_account_mappings.sql` (`DROP TABLE public.account_mappings` — الجدول يحتوي 18 صفًا).
+- `drizzle/migrations/0041_general_ledger.sql` (مراجعة `employee_permissions` أولًا).
+- `drizzle/migrations/0056_harden_rls_products_units.sql` (لم يُشغّل مباشرةً؛ طُبّق جزء `products` فقط، واستُبدل جزء `units` بترحيل `0058`).
+- `db/manual-migrations/20261219_sales_payment_compatibility.sql` (يتعارض مع `0053`–`0055`).
+- `supabase/migrations/20261217155220_post_return_conversion_factor.sql` (غير صالح للتشغيل المنفرد).
+- `supabase/migrations/20261217164704_journal_unit_cost_triggers.sql` (أخطاء صياغة `\$\$` وتوقيع متعارض مع `0031`).
+- `supabase/migrations/20261218150000_post_return_sale_conversion_factor.sql` (أخطاء صياغة متعددة).
+- `drizzle/migrations/meta/_journal.json`: متوقف عند `idx: 33` (27 ملفًا غير مسجّل فيه — لم يُعدّل يدويًا لتجنّب تلفيق بصمات).

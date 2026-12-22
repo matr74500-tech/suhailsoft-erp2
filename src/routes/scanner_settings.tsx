@@ -175,8 +175,7 @@ function ScannerSettingsPage() {
                 </header>
                 {!activePage && (
                   <p className="text-xs text-muted-foreground">
-                    لا تتضمن هذه الشاشة أداة مسح مباشرة حاليًا؛ تُحفظ إعداداتها للاستخدام عند
-                    تفعيلها.
+                    لا تتضمن هذه الشاشة أداة مسح مباشرة حاليًا؛ تُحفظ إعداداتها للاستخدام عند تفعيلها.
                   </p>
                 )}
                 <div className="space-y-1">

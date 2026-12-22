@@ -176,7 +176,7 @@ const PRICE_TIER_LABELS: Record<PriceKey, string> = {
   price_special: "خاص",
 };
 
-export function SalesInvoicePage() {
+function SalesInvoicePage() {
   const { session } = useAuth();
   return <SalesInvoiceScreen key={session?.user.id ?? "anonymous"} />;
 }

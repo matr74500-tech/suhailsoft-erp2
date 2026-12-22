@@ -393,5 +393,3 @@ function getSettingDescription(type: NotificationType): string {
   };
   return descriptions[type];
 }
-
-export default NotificationsPage;

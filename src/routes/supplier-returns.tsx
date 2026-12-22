@@ -60,7 +60,7 @@ function fmtDate(value: string | null): string {
   }
 }
 
-export function SupplierReturnsPage() {
+function SupplierReturnsPage() {
   const { canAction, session } = useAuth();
   const { products, warehouses } = useInventory();
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);

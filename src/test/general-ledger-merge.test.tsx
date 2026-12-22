@@ -19,7 +19,10 @@ const ctxValue = {
   t: (k: string) => ar[k] ?? k,
 };
 vi.mock("@tanstack/react-router", () => ({
-  createFileRoute: () => () => ({ useSearch: () => fixture.search }),
+  createFileRoute: () => (options: { component?: unknown }) => ({
+    options,
+    useSearch: () => fixture.search,
+  }),
   useNavigate: () => vi.fn(),
 }));
 vi.mock("@/components/AppShell", () => ({
@@ -72,7 +75,8 @@ vi.mock("@/integrations/supabase/client", () => ({
     },
   },
 }));
-import { GeneralLedgerPage } from "@/routes/accounting/general-ledger";
+import { Route } from "@/routes/accounting/general-ledger";
+const GeneralLedgerPage = Route.options.component!;
 
 beforeEach(() => {
   fixture.search = { page: 2, from: "", to: "", account: "", account_type: "" };

@@ -98,7 +98,7 @@ function fmtDate(value: string | null): string {
   }
 }
 
-export function ReturnsPage() {
+function ReturnsPage() {
   const { canAction, canField, session } = useAuth();
   const showShelves = canField("shelf") && canField("quantity");
   const [shelves, setShelves] = useState(new Map<string, string>());

@@ -112,7 +112,8 @@ vi.mock("@/integrations/supabase/client", () => ({
   },
 }));
 
-import { SalesInvoicePage } from "@/routes/sales/invoice";
+import { Route } from "@/routes/sales/invoice";
+const SalesInvoicePage = Route.options.component!;
 import { SalePostingOutcomeUnknownError } from "@/lib/sales-documents";
 
 async function addItem() {

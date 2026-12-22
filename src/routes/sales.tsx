@@ -1281,6 +1281,7 @@ function SalesScreen() {
           ...items,
           {
             id: pending.customerId,
+            branch_id: null,
             code: null,
             email: "",
             tax_number: "",
@@ -1367,6 +1368,7 @@ function SalesScreen() {
         ...items.filter((item) => item.id !== savedCustomerId),
         {
           id: savedCustomerId,
+          branch_id: null,
           code: null,
           email: "",
           tax_number: "",
@@ -1943,8 +1945,8 @@ function SalesScreen() {
                       </p>
                     )}
                     <p className="text-xs text-muted-foreground">
-                      ستظهر قيمة الفاتورة فقط في مستند العميل، وتُسجل الزيادة كدخل إضافي. للمسح
-                      أثناء إدخال المبلغ اضبط الماسح على F8 قبل الباركود و Enter بعده.
+                      ستظهر قيمة الفاتورة فقط في مستند العميل، وتُسجل الزيادة كدخل إضافي. للمسح أثناء
+                      إدخال المبلغ اضبط الماسح على F8 قبل الباركود و Enter بعده.
                     </p>
                   </div>
                 )}
