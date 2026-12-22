@@ -20,6 +20,7 @@ const fixture = vi.hoisted(() => ({
       code: "C1",
       unit: "حبة",
       price: 10,
+      price_wholesale: 8,
       warehouse_id: "w1",
       shelf: "افتراضي",
     },
@@ -32,7 +33,7 @@ const fixture = vi.hoisted(() => ({
     { product_id: "p1", warehouse_id: "w1", shelf: "رف أ", quantity: 2 },
     { product_id: "p1", warehouse_id: "w2", shelf: "رف <ب>", quantity: 3 },
   ],
-  units: [],
+  units: [{ id: "unit-1", name: "نص شدة" }],
   rates: [{ currency_code: "YER", rate_to_yer: 1 }],
   customers: [],
 }));
@@ -192,6 +193,29 @@ describe("invoice shelf preview", () => {
       expect(fixture.save).toHaveBeenCalledWith(
         expect.objectContaining({
           lines: [expect.objectContaining({ quantity: 2, unitPriceYer: 20, lineDiscountYer: 10 })],
+        }),
+      ),
+    );
+  });
+
+  it("saves the package price when changing tiers after selecting a sale unit", async () => {
+    await addItem();
+    fireEvent.keyDown(screen.getByLabelText("وحدة الصنف منتج <خطير>"), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("option", { name: "نص شدة" }));
+    fireEvent.keyDown(screen.getByLabelText("شريحة سعر الصنف منتج <خطير>"), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("option", { name: "جملة" }));
+    fireEvent.click(screen.getByRole("button", { name: "حفظ مسودة" }));
+
+    await waitFor(() =>
+      expect(fixture.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          lines: [
+            expect.objectContaining({
+              unitName: "نص شدة",
+              tier: "price_wholesale",
+              unitPriceYer: 40,
+            }),
+          ],
         }),
       ),
     );

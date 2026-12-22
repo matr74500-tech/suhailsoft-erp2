@@ -23,7 +23,7 @@ export type WhatsAppEventType =
 /** قالب رسالة افتراضي لكل نوع حدث (بالعربية) */
 export const DEFAULT_TEMPLATES: Record<WhatsAppEventType, string> = {
   sale_posted:
-    "مرحباً {{customerName}}، thank you for your purchase!\nفاتورتك رقم {{invoiceNumber}} قد تم اعتمادها.\nالمجموع: {{total}} ر.ي\nتاريخ: {{date}}\nشكراً لتعاملكم مع {{shopName}}",
+    "مرحباً {{customerName}}، شكرًا لشرائك!\nفاتورتك رقم {{invoiceNumber}} قد تم اعتمادها.\nالمجموع: {{total}} ر.ي\nتاريخ: {{date}}\nشكراً لتعاملكم مع {{shopName}}",
   sale_returned:
     "مرحباً {{customerName}}، تم اعتماد مرتجع بيع رقم {{returnNumber}}.\nالمبلغ المسترد: {{total}} ر.ي\nتاريخ: {{date}}\n{{shopName}}",
   sale_cancelled:
@@ -51,52 +51,31 @@ export type WhatsAppSendResult =
 
 /**
  * جلب إعدادات إشعارات واتساب من جدول share_settings.
- * يتم تخزين الإعدادات ك JSONB في حقل whatsapp_notifications внутри سجلات share_settings.
+ * تُحفظ القوالب ضمن سجل خاص في إعدادات المشاركة.
  */
 export async function getWhatsAppSettings(): Promise<WhatsAppNotificationSettings> {
-  try {
-    const { data } = await supabase
-      .from("share_settings")
-      .select("share_methods")
-      .eq("document_type", "whatsapp_notifications")
-      .maybeSingle();
+  const { data, error } = await supabase
+    .from("share_settings")
+    .select("share_methods")
+    .eq("document_type", "whatsapp_notifications")
+    .maybeSingle();
+  if (error) throw error;
 
-    const raw = data?.share_methods as unknown as WhatsAppNotificationSettings | null;
-    if (!raw) {
-      // الإعدادات الافتراضية: सभी الأحداث مفعلة بالقوالب الافتراضية
-      const defaults: WhatsAppNotificationSettings = {} as WhatsAppNotificationSettings;
-      for (const event of Object.keys(DEFAULT_TEMPLATES) as WhatsAppEventType[]) {
-        defaults[event] = { enabled: true, template: DEFAULT_TEMPLATES[event] };
-      }
-      return defaults;
-    }
-    return raw;
-  } catch {
-    const defaults: WhatsAppNotificationSettings = {} as WhatsAppNotificationSettings;
-    for (const event of Object.keys(DEFAULT_TEMPLATES) as WhatsAppEventType[]) {
-      defaults[event] = { enabled: true, template: DEFAULT_TEMPLATES[event] };
-    }
-    return defaults;
+  const raw = data?.share_methods as Partial<WhatsAppNotificationSettings> | null;
+  const settings = {} as WhatsAppNotificationSettings;
+  for (const event of Object.keys(DEFAULT_TEMPLATES) as WhatsAppEventType[]) {
+    settings[event] = {
+      enabled: raw?.[event]?.enabled ?? true,
+      template: raw?.[event]?.template ?? DEFAULT_TEMPLATES[event],
+    };
   }
+  return settings;
 }
 
-/**
- * حفظ إعدادات إشعارات واتساب في جدول share_settings.
- */
 export async function saveWhatsAppSettings(settings: WhatsAppNotificationSettings): Promise<void> {
-  const { error } = await supabase
-    .from("share_settings")
-    .upsert({
-      document_type: "whatsapp_notifications",
-      auto_share: true,
-      share_methods: settings,
-      default_message: "إشعارات العملاء عبر واتساب",
-      require_confirmation: false,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
-    .select();
-
+  const { error } = await supabase.rpc("save_customer_notification_settings", {
+    _channels: { whatsapp_notifications: settings },
+  });
   if (error) throw error;
 }
 

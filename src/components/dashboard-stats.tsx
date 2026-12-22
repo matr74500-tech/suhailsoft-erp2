@@ -1,3 +1,5 @@
+import { useAuth } from "@/lib/use-auth";
+import { pageForPath } from "@/lib/permissions";
 /**
  * dashboard-stats.tsx
  * مكون بطاقات الإحصاءات (KPI Cards) للوحة التحكم المتقدمة.
@@ -48,6 +50,8 @@ export function StatCard({
   linkLabel,
   trend,
 }: StatCardProps) {
+  const { canPage } = useAuth();
+  const canOpen = linkTo && canPage(pageForPath(linkTo));
   return (
     <Card className="rounded-xl border border-border bg-card shadow-[var(--shadow-card)]">
       <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
@@ -71,7 +75,7 @@ export function StatCard({
           </div>
         )}
       </CardContent>
-      {linkTo && (
+      {canOpen && linkTo && (
         <CardFooter>
           <Button size="sm" asChild variant="outline">
             <Link to={linkTo}>{linkLabel}</Link>
@@ -83,132 +87,152 @@ export function StatCard({
 }
 
 export function DashboardStats({ kpis }: { kpis: DashboardKPIs }) {
+  const { canPage, canField } = useAuth();
+  const sales = canPage("sales");
+  const customers = canPage("customers");
+  const inventory = canPage("inventory");
   return (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       {/* مبيعات اليوم */}
-      <StatCard
-        title="مبيعات اليوم"
-        value={formatMoney(kpis.todaySales.totalSales)}
-        subtitle={
-          kpis.todaySales.totalInvoices > 0
-            ? `${formatCount(kpis.todaySales.totalInvoices)} فاتورة • متوسط ${formatMoney(kpis.todaySales.avgInvoiceValue)}`
-            : "لا توجد مبيعات اليوم"
-        }
-        icon={DollarSign}
-        tone="bg-success-soft text-success"
-        linkTo="/sales"
-        linkLabel="عرض المبيعات"
-        trend={
-          kpis.todaySales.totalInvoices > 0
-            ? {
-                label: "اليوم",
-                value: `${formatCount(kpis.todaySales.totalInvoices)} فاتورة`,
-                positive: true,
-              }
-            : undefined
-        }
-      />
+      {sales && (
+        <StatCard
+          title="مبيعات اليوم"
+          value={formatMoney(kpis.todaySales.totalSales)}
+          subtitle={
+            kpis.todaySales.totalInvoices > 0
+              ? `${formatCount(kpis.todaySales.totalInvoices)} فاتورة • متوسط ${formatMoney(kpis.todaySales.avgInvoiceValue)}`
+              : "لا توجد مبيعات اليوم"
+          }
+          icon={DollarSign}
+          tone="bg-success-soft text-success"
+          linkTo="/sales"
+          linkLabel="عرض المبيعات"
+          trend={
+            kpis.todaySales.totalInvoices > 0
+              ? {
+                  label: "اليوم",
+                  value: `${formatCount(kpis.todaySales.totalInvoices)} فاتورة`,
+                  positive: true,
+                }
+              : undefined
+          }
+        />
+      )}
 
       {/* مبيعات الأسبوع */}
-      <StatCard
-        title="مبيعات الأسبوع"
-        value={formatMoney(kpis.weekSales.totalSales)}
-        subtitle={
-          kpis.weekSales.totalInvoices > 0
-            ? `${formatCount(kpis.weekSales.totalInvoices)} فاتورة • متوسط ${formatMoney(kpis.weekSales.avgInvoiceValue)}`
-            : "لا توجد مبيعات هذا الأسبوع"
-        }
-        icon={ShoppingCart}
-        tone="bg-info-soft text-info"
-        linkTo="/sales"
-        linkLabel="عرض المبيعات"
-      />
+      {sales && (
+        <StatCard
+          title="مبيعات الأسبوع"
+          value={formatMoney(kpis.weekSales.totalSales)}
+          subtitle={
+            kpis.weekSales.totalInvoices > 0
+              ? `${formatCount(kpis.weekSales.totalInvoices)} فاتورة • متوسط ${formatMoney(kpis.weekSales.avgInvoiceValue)}`
+              : "لا توجد مبيعات هذا الأسبوع"
+          }
+          icon={ShoppingCart}
+          tone="bg-info-soft text-info"
+          linkTo="/sales"
+          linkLabel="عرض المبيعات"
+        />
+      )}
 
       {/* مبيعات الشهر */}
-      <StatCard
-        title="مبيعات الشهر"
-        value={formatMoney(kpis.monthSales.totalSales)}
-        subtitle={
-          kpis.monthSales.totalInvoices > 0
-            ? `${formatCount(kpis.monthSales.totalInvoices)} فاتورة • متوسط ${formatMoney(kpis.monthSales.avgInvoiceValue)}`
-            : "لا توجد مبيعات هذا الشهر"
-        }
-        icon={FileText}
-        tone="bg-info-soft text-info"
-        linkTo="/reports"
-        linkLabel="عرض التقارير"
-      />
+      {sales && (
+        <StatCard
+          title="مبيعات الشهر"
+          value={formatMoney(kpis.monthSales.totalSales)}
+          subtitle={
+            kpis.monthSales.totalInvoices > 0
+              ? `${formatCount(kpis.monthSales.totalInvoices)} فاتورة • متوسط ${formatMoney(kpis.monthSales.avgInvoiceValue)}`
+              : "لا توجد مبيعات هذا الشهر"
+          }
+          icon={FileText}
+          tone="bg-info-soft text-info"
+          linkTo="/reports"
+          linkLabel="عرض التقارير"
+        />
+      )}
 
       {/* الأصناف الناقصة */}
-      <StatCard
-        title="الأصناف الناقصة"
-        value={formatCount(kpis.lowStockCount)}
-        subtitle="تحتاج إعادة طلب"
-        icon={AlertCircle}
-        tone={
-          kpis.lowStockCount > 0
-            ? "bg-warning-soft text-warning-foreground"
-            : "bg-success-soft text-success"
-        }
-        linkTo="/alerts"
-        linkLabel="مراجعة التنبيهات"
-      />
+      {inventory && canField("quantity") && canField("reorder_level") && (
+        <StatCard
+          title="الأصناف الناقصة"
+          value={formatCount(kpis.lowStockCount)}
+          subtitle="تحتاج إعادة طلب"
+          icon={AlertCircle}
+          tone={
+            kpis.lowStockCount > 0
+              ? "bg-warning-soft text-warning-foreground"
+              : "bg-success-soft text-success"
+          }
+          linkTo="/alerts"
+          linkLabel="مراجعة التنبيهات"
+        />
+      )}
 
       {/* العملاء المتأخرون */}
-      <StatCard
-        title="العملاء المتأخرون"
-        value={formatCount(kpis.overdueCustomersCount)}
-        subtitle="في السداد"
-        icon={Clock}
-        tone={
-          kpis.overdueCustomersCount > 0
-            ? "bg-destructive/10 text-destructive"
-            : "bg-success-soft text-success"
-        }
-        linkTo="/assistant"
-        linkLabel="فتح المساعد"
-      />
+      {customers && sales && (
+        <StatCard
+          title="استحقاقات للمراجعة"
+          value={formatCount(kpis.overdueCustomersCount)}
+          subtitle="تحقق من التسويات"
+          icon={Clock}
+          tone={
+            kpis.overdueCustomersCount > 0
+              ? "bg-destructive/10 text-destructive"
+              : "bg-success-soft text-success"
+          }
+          linkTo="/assistant"
+          linkLabel="فتح المساعد"
+        />
+      )}
 
       {/* إجمالي الأصناف */}
-      <StatCard
-        title="إجمالي الأصناف"
-        value={formatCount(kpis.totalProducts)}
-        subtitle="في الكتالوج"
-        icon={Package}
-        tone="bg-secondary text-primary"
-        linkTo="/inventory"
-        linkLabel="عرض الأصناف"
-      />
+      {inventory && (
+        <StatCard
+          title="إجمالي الأصناف"
+          value={formatCount(kpis.totalProducts)}
+          subtitle="في الكتالوج"
+          icon={Package}
+          tone="bg-secondary text-primary"
+          linkTo="/inventory"
+          linkLabel="عرض الأصناف"
+        />
+      )}
 
       {/* طلبات التوريد المعلقة */}
-      <StatCard
-        title="طلبات التوريد"
-        value={formatCount(kpis.pendingReorders)}
-        subtitle="معلقة"
-        icon={Truck}
-        tone={
-          kpis.pendingReorders > 0
-            ? "bg-warning-soft text-warning-foreground"
-            : "bg-success-soft text-success"
-        }
-        linkTo="/reorders"
-        linkLabel="مراجعة التوريد"
-      />
+      {canPage("reorders") && (
+        <StatCard
+          title="طلبات التوريد"
+          value={formatCount(kpis.pendingReorders)}
+          subtitle="معلقة"
+          icon={Truck}
+          tone={
+            kpis.pendingReorders > 0
+              ? "bg-warning-soft text-warning-foreground"
+              : "bg-success-soft text-success"
+          }
+          linkTo="/reorders"
+          linkLabel="مراجعة التوريد"
+        />
+      )}
 
       {/* إجمالي العملاء */}
-      <StatCard
-        title="إجمالي العملاء"
-        value={formatCount(kpis.totalCustomers)}
-        subtitle={
-          kpis.newCustomersToday > 0
-            ? `${formatCount(kpis.newCustomersToday)} جديد اليوم`
-            : "لا يوجد عملاء جدد اليوم"
-        }
-        icon={Users}
-        tone="bg-secondary text-primary"
-        linkTo="/customers"
-        linkLabel="عرض العملاء"
-      />
+      {customers && (
+        <StatCard
+          title="إجمالي العملاء"
+          value={formatCount(kpis.totalCustomers)}
+          subtitle={
+            kpis.newCustomersToday > 0
+              ? `${formatCount(kpis.newCustomersToday)} جديد اليوم`
+              : "لا يوجد عملاء جدد اليوم"
+          }
+          icon={Users}
+          tone="bg-secondary text-primary"
+          linkTo="/customers"
+          linkLabel="عرض العملاء"
+        />
+      )}
     </div>
   );
 }

@@ -37,7 +37,8 @@ import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/use-auth";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
-import { enqueueRpc } from "@/lib/offline/rpc-queue";
+import { getRpcQueue, sendOrQueueRpc } from "@/lib/offline/rpc-queue";
+import { postSaleDocument } from "@/lib/sales-documents";
 import { formatMoney } from "@/lib/money";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -192,9 +193,15 @@ function DocumentsReview({
   documentId?: string | undefined;
   initialTab?: DocTab | undefined;
 }) {
-  const { canAction } = useAuth();
+  const { canAction, session } = useAuth();
+  const user = session?.user;
   const [tab, setTab] = useState<DocTab>(initialTab ?? "sales");
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [posting, setPosting] = useState(false);
+  const postingRef = useRef(false);
+  const queryRef = useRef(0);
+  const voucherOperations = useRef(new Map<string, string>());
   const [exportingPdf, setExportingPdf] = useState(false);
   const [data, setData] = useState<Record<DocTab, DocumentRow[]>>({
     sales: [],
@@ -221,7 +228,6 @@ function DocumentsReview({
   const [sortDesc, setSortDesc] = useState(true);
 
   const [selectedRows, setSelectedRows] = useState<Set<string>>(new Set());
-  const [selectAll, setSelectAll] = useState(false);
 
   const [visibleColumns, setVisibleColumns] = useState<Record<DocTab, string[]>>({
     sales: ["number", "display_number", "document_date", "customer_name", "status", "total_yer"],
@@ -236,6 +242,8 @@ function DocumentsReview({
   // Fetch data from server with pagination, sorting, filtering
   const fetchData = useCallback(
     async (tabName: DocTab) => {
+      const request = ++queryRef.current;
+      setLoadError(null);
       setLoading(true);
       try {
         const from = page * pageSize;
@@ -253,20 +261,31 @@ function DocumentsReview({
         let query = baseQuery.order(sortBy, { ascending: !sortDesc }).range(from, to);
 
         if (documentId && tabName === initialTab) query = query.eq("id", documentId);
+        if (onlyBackdated) query = query.eq("is_backdated", true);
         if (statusFilter !== "all") query = query.eq("status", statusFilter);
         if (dateFrom)
           query = query.gte(dateMode === "doc" ? "document_date" : "created_at", dateFrom);
-        if (dateTo) query = query.lte(dateMode === "doc" ? "document_date" : "created_at", dateTo);
+        if (dateTo) {
+          if (dateMode === "doc") query = query.lte("document_date", dateTo);
+          else {
+            const nextDay = new Date(`${dateTo}T00:00:00Z`);
+            nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+            query = query.lt("created_at", nextDay.toISOString());
+          }
+        }
         if (search.trim()) {
           const q = search.trim();
-          if (tabName === "sales" || tabName === "returns") {
-            query = query.or(`customer_name.ilike.%${q}%,notes.ilike.%${q}%,number.ilike.%${q}%`);
-          } else {
-            query = query.or(`payee.ilike.%${q}%,notes.ilike.%${q}%,number.ilike.%${q}%`);
-          }
+          const pattern = JSON.stringify(`%${q.replaceAll("%", "\\%").replaceAll("_", "\\_")}%`);
+          const party = tabName === "sales" || tabName === "returns" ? "customer_name" : "payee";
+          const number =
+            /^\d+$/.test(q) && Number.isSafeInteger(Number(q)) ? `,number.eq.${q}` : "";
+          query = query.or(
+            `${party}.ilike.${pattern},notes.ilike.${pattern},display_number.ilike.${pattern}${number}`,
+          );
         }
 
         const { data: rows, error, count } = await query;
+        if (request !== queryRef.current) return;
         if (error) throw error;
 
         // Transform data to match expected shape with computed fields
@@ -274,7 +293,7 @@ function DocumentsReview({
           ...row,
           display_number: row.display_number ?? row.number?.toString() ?? "",
           document_date: row.document_date ?? row.created_at?.slice(0, 10) ?? "",
-          is_backdated: false,
+          is_backdated: Boolean(row.is_backdated),
           customer_name:
             (row as unknown as { customer_name?: string | null }).customer_name ??
             (row as unknown as { payee?: string | null }).payee ??
@@ -284,9 +303,13 @@ function DocumentsReview({
         setData((prev) => ({ ...prev, [tabName]: transformedRows }));
         setTotalCount((prev) => ({ ...prev, [tabName]: count ?? 0 }));
       } catch (e: unknown) {
-        toast.error(errorMessage(e) || "تعذر التحميل");
+        if (request === queryRef.current) {
+          setData((prev) => ({ ...prev, [tabName]: [] }));
+          setTotalCount((prev) => ({ ...prev, [tabName]: 0 }));
+          setLoadError(errorMessage(e) || "تعذر التحميل");
+        }
       } finally {
-        setLoading(false);
+        if (request === queryRef.current) setLoading(false);
       }
     },
     [
@@ -299,6 +322,7 @@ function DocumentsReview({
       dateTo,
       dateMode,
       statusFilter,
+      onlyBackdated,
       sortBy,
       sortDesc,
     ],
@@ -307,17 +331,24 @@ function DocumentsReview({
   useEffect(() => {
     fetchData(tab);
     setSelectedRows(new Set());
-    setSelectAll(false);
   }, [fetchData, tab]);
 
   const currentData = useMemo(() => data[tab] ?? [], [data, tab]);
   const currentCount = totalCount[tab] ?? 0;
-  const totalPages = Math.ceil(currentCount / pageSize);
+  const totalPages = Math.max(1, Math.ceil(currentCount / pageSize));
 
   const summary = useMemo(() => {
     return {
       count: currentCount,
-      total: currentData.reduce((s, r) => s + Number(r["total_yer"] ?? r["amount"] ?? 0), 0),
+      total: currentData.reduce(
+        (sum, row) =>
+          sum +
+          Number(
+            row["total_yer"] ??
+              Number(row["amount"] ?? 0) * Number(row["exchange_rate_to_yer"] ?? 1),
+          ),
+        0,
+      ),
       drafts: currentData.filter((r) => r["status"] === "draft").length,
       posted: currentData.filter((r) => r["status"] === "posted").length,
     };
@@ -333,53 +364,119 @@ function DocumentsReview({
     });
   };
 
-  const toggleAll = () => {
-    if (selectAll) {
-      setSelectedRows(new Set());
-      setSelectAll(false);
-    } else {
-      setSelectedRows(new Set(currentData.map((r) => r.id)));
-      setSelectAll(true);
-    }
-  };
-
-  const isSelected = (id: string) => selectedRows.has(id);
+  const selectAll = currentData.length > 0 && currentData.every((row) => selectedRows.has(row.id));
+  const clearSelection = () => setSelectedRows(new Set());
+  const toggleAll = () =>
+    selectAll ? clearSelection() : setSelectedRows(new Set(currentData.map((row) => row.id)));
   const anySelected = selectedRows.size > 0;
+  const canBulkPost =
+    Boolean(user?.id) &&
+    (tab === "sales" ? canAction("sales.post") : tab !== "returns" && canAction("cash.manage")) &&
+    currentData.some((row) => selectedRows.has(row.id) && row["status"] === "draft");
 
-  // Bulk actions
   const bulkPost = async () => {
-    if (!anySelected) return;
-    for (const id of selectedRows) {
-      try {
-        if (tab === "sales" || tab === "returns") {
-          await enqueueRpc({
-            id: crypto.randomUUID(),
-            name: "post_sale_offline",
-            args: { _id: id, _operation_id: crypto.randomUUID() },
-          });
-        } else {
-          await enqueueRpc({
-            id: crypto.randomUUID(),
-            name: "post_voucher_offline",
-            args: { _id: id, _operation_id: crypto.randomUUID() },
-          });
+    if (!canBulkPost || !user?.id || postingRef.current) return;
+    postingRef.current = true;
+    setPosting(true);
+    const drafts = currentData.filter(
+      (row) => selectedRows.has(row.id) && row["status"] === "draft",
+    );
+    const skipped = selectedRows.size - drafts.length;
+    let posted = 0;
+    let queued = 0;
+    const failed = new Set<string>();
+    try {
+      for (const row of drafts) {
+        try {
+          if (tab === "sales") {
+            const result = await postSaleDocument(row.id, undefined, user.id);
+            if (result === "posted") posted++;
+            else queued++;
+          } else {
+            const sameVoucher = (await getRpcQueue()).find(
+              (entry) => entry.name === "post_voucher_offline" && entry.args["_id"] === row.id,
+            );
+            if (sameVoucher) {
+              if (
+                sameVoucher.ownerId !== user.id ||
+                sameVoucher.status === "manual" ||
+                sameVoucher.conflict
+              )
+                throw new Error("راجع طلب ترحيل السند في المزامنة");
+              queued++;
+              continue;
+            }
+            const operationId = voucherOperations.current.get(row.id) ?? crypto.randomUUID();
+            voucherOperations.current.set(row.id, operationId);
+            const args = { _id: row.id, _operation_id: operationId };
+            const result = await sendOrQueueRpc(
+              { id: operationId, name: "post_voucher_offline", args },
+              () => supabase.rpc("post_voucher_offline", args),
+            );
+            if (result === "sent") posted++;
+            else queued++;
+            voucherOperations.current.delete(row.id);
+          }
+        } catch (error) {
+          failed.add(row.id);
+          toast.error(
+            `تعذر ترحيل المستند ${String(row["display_number"])}: ${errorMessage(error)}`,
+          );
         }
-      } catch (e: unknown) {
-        toast.error(`فشل ترحيل ${id}: ${errorMessage(e)}`);
       }
+      if (posted) toast.success(`أكد الخادم ترحيل ${posted} مستند`);
+      if (queued) toast.info(`${queued} مستند بانتظار المزامنة`);
+      if (skipped) toast.info(`تم تجاوز ${skipped} مستند ليس مسودة`);
+      setSelectedRows(failed);
+      await fetchData(tab);
+    } finally {
+      postingRef.current = false;
+      setPosting(false);
     }
-    toast.success(`تم ترحيل ${selectedRows.size} مستند`);
-    fetchData(tab);
-    setSelectedRows(new Set());
-    setSelectAll(false);
   };
 
   const bulkPrint = () => {
-    const ids = Array.from(selectedRows);
-    ids.forEach((id) => {
-      const win = window.open(`/print/${tab}/${id}`, "_blank");
-      if (win) setTimeout(() => win.close(), 2000);
-    });
+    const rows = currentData.filter((row) => selectedRows.has(row.id));
+    if (!rows.length) return;
+    const popup = window.open("", "_blank");
+    if (!popup) {
+      toast.error("اسمح بفتح نافذة الطباعة ثم أعد المحاولة");
+      return;
+    }
+    popup.opener = null;
+    const doc = popup.document;
+    doc.title = "كشف المستندات المحددة";
+    doc.documentElement.dir = "rtl";
+    doc.documentElement.lang = "ar";
+    const style = doc.createElement("style");
+    style.textContent =
+      "body{font:16px system-ui;padding:24px}table{border-collapse:collapse;width:100%}th,td{text-align:start;border:1px solid #777;padding:8px}tr{break-inside:avoid}";
+    doc.head.append(style);
+    const heading = doc.createElement("h1");
+    heading.textContent = doc.title;
+    doc.body.append(heading);
+    const table = doc.createElement("table");
+    const header = table.createTHead().insertRow();
+    for (const name of ["الرقم", "التاريخ", "الطرف", "الحالة", "المبلغ"]) {
+      const cell = doc.createElement("th");
+      cell.textContent = name;
+      header.append(cell);
+    }
+    const body = table.createTBody();
+    for (const row of rows) {
+      const record = body.insertRow();
+      for (const value of [
+        row["display_number"],
+        row["document_date"],
+        row["customer_name"],
+        STATUS_BADGE[String(row["status"])] ?? row["status"],
+        `${formatMoney(Number(row["total_yer"] ?? row["amount"] ?? 0))} ${row["total_yer"] != null ? "ر.ي" : String(row["currency_code"] ?? "")}`,
+      ])
+        record.insertCell().textContent = String(value ?? "—");
+    }
+    doc.body.append(table);
+    popup.focus();
+    popup.print();
   };
 
   const exportCSV = () => {
@@ -458,7 +555,9 @@ function DocumentsReview({
     const val = row[colKey];
     switch (colKey) {
       case "select":
-        return <Checkbox checked={isSelected(row.id)} onCheckedChange={(e) => toggleRow(row.id)} />;
+        return (
+          <Checkbox checked={selectedRows.has(row.id)} onCheckedChange={(e) => toggleRow(row.id)} />
+        );
       case "status":
         return (
           <Badge variant={STATUS_BADGE[typeof val === "string" ? val : ""] || "secondary"}>
@@ -567,13 +666,17 @@ function DocumentsReview({
           </Card>
           <Card>
             <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground">الإجمالي</CardTitle>
+              <CardTitle className="text-sm font-medium text-muted-foreground">
+                إجمالي الصفحة (ر.ي)
+              </CardTitle>
             </CardHeader>
             <CardContent className="text-2xl font-bold">{formatMoney(summary.total)}</CardContent>
           </Card>
           <Card>
             <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground">مسودات</CardTitle>
+              <CardTitle className="text-sm font-medium text-muted-foreground">
+                مسودات الصفحة
+              </CardTitle>
             </CardHeader>
             <CardContent className="text-2xl font-bold text-amber-600">
               {summary.drafts}
@@ -581,7 +684,9 @@ function DocumentsReview({
           </Card>
           <Card>
             <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground">مرحلة</CardTitle>
+              <CardTitle className="text-sm font-medium text-muted-foreground">
+                مرحّلة في الصفحة
+              </CardTitle>
             </CardHeader>
             <CardContent className="text-2xl font-bold text-green-600">
               {summary.posted}
@@ -598,6 +703,24 @@ function DocumentsReview({
               </Link>
             </Button>
           </div>
+        )}
+
+        {loadError && (
+          <p
+            role="alert"
+            className="rounded-lg border border-destructive/30 p-3 text-sm text-destructive"
+          >
+            تعذر تحميل المستندات: {loadError}
+          </p>
+        )}
+        {tab === "returns" && (
+          <p className="text-sm text-muted-foreground">
+            تُعتمد المرتجعات مع تفاصيل الأصناف من{" "}
+            <Link to="/returns" className="text-primary underline">
+              شاشة المرتجعات
+            </Link>
+            .
+          </p>
         )}
 
         {/* Filters */}
@@ -727,6 +850,8 @@ function DocumentsReview({
               selectAll={selectAll}
               anySelected={anySelected}
               onBulkPost={bulkPost}
+              postingDisabled={posting || loading || !canBulkPost}
+              onClearSelection={clearSelection}
               onBulkPrint={bulkPrint}
             />
           </TabsContent>
@@ -746,6 +871,8 @@ function DocumentsReview({
               selectAll={selectAll}
               anySelected={anySelected}
               onBulkPost={bulkPost}
+              postingDisabled={posting || loading || !canBulkPost}
+              onClearSelection={clearSelection}
               onBulkPrint={bulkPrint}
             />
           </TabsContent>
@@ -765,6 +892,8 @@ function DocumentsReview({
               selectAll={selectAll}
               anySelected={anySelected}
               onBulkPost={bulkPost}
+              postingDisabled={posting || loading || !canBulkPost}
+              onClearSelection={clearSelection}
               onBulkPrint={bulkPrint}
             />
           </TabsContent>
@@ -784,6 +913,8 @@ function DocumentsReview({
               selectAll={selectAll}
               anySelected={anySelected}
               onBulkPost={bulkPost}
+              postingDisabled={posting || loading || !canBulkPost}
+              onClearSelection={clearSelection}
               onBulkPrint={bulkPrint}
             />
           </TabsContent>
@@ -834,8 +965,8 @@ function DocumentsReview({
         {anySelected && (
           <div className="fixed bottom-4 right-4 left-4 md:left-auto md:right-4 md:w-auto z-50 animate-slide-up bg-card border shadow-lg p-3 rounded-xl flex flex-wrap items-center gap-2">
             <span className="font-medium">محدد: {selectedRows.size}</span>
-            <Button onClick={bulkPost} disabled={loading}>
-              <CheckCheck className="size-4 ml-1" /> ترحيل المحدد
+            <Button onClick={bulkPost} disabled={posting || loading || !canBulkPost}>
+              <CheckCheck className="size-4 ml-1" /> ترحيل المسودات المحددة
             </Button>
             <Button variant="outline" onClick={bulkPrint}>
               <Printer className="size-4 ml-1" /> طباعة المحدد
@@ -843,13 +974,7 @@ function DocumentsReview({
             <Button variant="outline" onClick={exportCSV}>
               <Download className="size-4 ml-1" /> تصدير CSV
             </Button>
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setSelectedRows(new Set());
-                setSelectAll(false);
-              }}
-            >
+            <Button variant="ghost" onClick={clearSelection}>
               <X className="size-4" /> إلغاء
             </Button>
           </div>
@@ -873,6 +998,8 @@ function DocumentTable({
   selectAll,
   anySelected,
   onBulkPost,
+  postingDisabled,
+  onClearSelection,
   onBulkPrint,
 }: {
   tab: DocTab;
@@ -888,6 +1015,8 @@ function DocumentTable({
   selectAll: boolean;
   anySelected: boolean;
   onBulkPost: () => void;
+  postingDisabled: boolean;
+  onClearSelection: () => void;
   onBulkPrint: () => void;
 }) {
   if (loading && rows.length === 0) {
@@ -913,13 +1042,13 @@ function DocumentTable({
         <div className="flex items-center gap-2">
           {anySelected && (
             <>
-              <Button size="sm" onClick={onBulkPost}>
+              <Button size="sm" onClick={onBulkPost} disabled={postingDisabled}>
                 <CheckCheck className="size-3 ml-1" /> ترحيل
               </Button>
               <Button size="sm" variant="outline" onClick={onBulkPrint}>
                 <Printer className="size-3 ml-1" /> طباعة
               </Button>
-              <Button size="sm" variant="ghost" onClick={onToggleAll}>
+              <Button size="sm" variant="ghost" onClick={onClearSelection}>
                 <X className="size-3 ml-1" /> إلغاء التحديد
               </Button>
             </>

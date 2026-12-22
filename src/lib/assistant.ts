@@ -20,6 +20,11 @@ import { formatNumber, formatCurrency } from "@/lib/arabic";
 import { buildWhatsAppUrl, type SharePayload } from "@/lib/share";
 import { errorMessage } from "./utils";
 import { toast } from "sonner";
+import { lowStockByWarehouse } from "./assistant-stock";
+import { loadVisibleProducts } from "./visible-products";
+import { addDaysISO, todayISO, toDateOnly, loadSystemTimezoneSetting } from "./dates";
+import { catalogPages } from "./catalog-pages";
+import { dueCustomersForReview } from "./assistant-due";
 
 /** أنواع مهام المساعد */
 export type AssistantTaskType =
@@ -75,7 +80,7 @@ export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
 };
 
 /** عميل متأخر في السداد */
-export type OverdueCustomer = {
+export type BalanceCustomer = {
   id: string;
   name: string;
   phone: string | null;
@@ -83,7 +88,11 @@ export type OverdueCustomer = {
   balanceYer: number;
   creditLimitYer: number;
   lastSaleAt: string | null;
+};
+
+export type OverdueCustomer = BalanceCustomer & {
   daysOverdue: number;
+  oldestDueDate: string;
 };
 
 /** صنف ناقص */
@@ -147,350 +156,422 @@ export type WeeklyReportSummary = {
   overdueCustomersCount: number;
 };
 
-/** جلب العملاء المتأخرين في السداد */
-export async function getOverdueCustomers(): Promise<OverdueCustomer[]> {
-  try {
-    const { data: customers, error } = await branchScoped((apply) =>
-      apply(
-        supabase
-          .from("customers")
-          .select("id, name, phone, email, balance_yer, credit_limit_yer, last_sale_at")
-          .eq("active", true)
-          .gt("balance_yer", 0)
-          .order("balance_yer", { ascending: false }),
+async function loadBalanceRows() {
+  const { data: customers } = await catalogPages(
+    (start, end) =>
+      branchScoped((apply) =>
+        apply(
+          supabase
+            .from("customers")
+            .select("id, name, phone, email, balance_yer, credit_limit_yer, last_sale_at", {
+              count: "exact",
+            })
+            .eq("active", true)
+            .gt("balance_yer", 0)
+            .order("id")
+            .range(start, end),
+        ),
       ),
-    );
+    (customer) => customer.id,
+  );
+  return customers;
+}
 
-    if (error) throw error;
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    return (customers ?? []).map((c) => {
-      const lastSale = c.last_sale_at ? new Date(c.last_sale_at) : null;
-      const daysOverdue = lastSale
-        ? Math.floor((today.getTime() - lastSale.getTime()) / (1000 * 60 * 60 * 24))
-        : 999;
-
-      return {
-        id: c.id,
-        name: c.name,
-        phone: c.phone ?? null,
-        email: c.email ?? null,
-        balanceYer: c.balance_yer,
-        creditLimitYer: c.credit_limit_yer,
-        lastSaleAt: c.last_sale_at,
-        daysOverdue: Math.max(0, daysOverdue),
-      };
-    });
+export async function getCustomerBalances(strict = false): Promise<BalanceCustomer[]> {
+  try {
+    const customers = await loadBalanceRows();
+    return customers
+      .map((customer) => ({
+        id: customer.id,
+        name: customer.name,
+        phone: customer.phone ?? null,
+        email: customer.email ?? null,
+        balanceYer: customer.balance_yer,
+        creditLimitYer: customer.credit_limit_yer,
+        lastSaleAt: customer.last_sale_at,
+      }))
+      .sort((a, b) => b.balanceYer - a.balanceYer);
   } catch (error) {
+    if (strict) throw error;
+    toast.error(`تعذر جلب أرصدة العملاء: ${errorMessage(error)}`);
+    return [];
+  }
+}
+
+/** جلب العملاء المتأخرين في السداد */
+export async function getOverdueCustomers(strict = false): Promise<OverdueCustomer[]> {
+  try {
+    const today = todayISO(await loadSystemTimezoneSetting());
+    const customers = await loadBalanceRows();
+    if (!customers.length) return [];
+    const { data: invoices } = await catalogPages(
+      (start, end) =>
+        branchScoped((apply) =>
+          apply(
+            supabase
+              .from("sales_invoices")
+              .select("id, customer_id, due_date, total_yer, paid_amount, exchange_rate_to_yer", {
+                count: "exact",
+              })
+              .eq("status", "posted")
+              .lt("due_date", today)
+              .order("id")
+              .range(start, end),
+          ),
+        ),
+      (invoice) => invoice.id,
+    );
+    return dueCustomersForReview(customers, invoices, today).sort(
+      (a, b) => b.daysOverdue - a.daysOverdue,
+    );
+  } catch (error) {
+    if (strict) throw error;
     toast.error(`تعذر جلب العملاء المتأخرين: ${errorMessage(error)}`);
     return [];
   }
 }
 
+async function loadAssistantStock() {
+  return catalogPages(
+    (start, end) =>
+      branchScoped((apply) =>
+        apply(
+          supabase
+            .from("stock")
+            .select("product_id, quantity, warehouse_id", { count: "exact" })
+            .order("product_id")
+            .order("warehouse_id")
+            .range(start, end),
+        ),
+      ),
+    (row) => JSON.stringify([row.product_id, row.warehouse_id]),
+  );
+}
+
+async function loadAssistantWarehouses() {
+  return catalogPages(
+    (start, end) =>
+      branchScoped((apply) =>
+        apply(
+          supabase
+            .from("warehouses")
+            .select("id, name", { count: "exact" })
+            .order("id")
+            .range(start, end),
+        ),
+      ),
+    (row) => row.id,
+  );
+}
+
 /** جلب الأصناف الناقصة (التي وصلت لمستوى إعادة الطلب) */
-export async function getLowStockItems(): Promise<LowStockItem[]> {
+export async function getLowStockItems(strict = false): Promise<LowStockItem[]> {
   try {
-    const { data: products, error: productsError } = await supabase
-      .rpc("visible_products")
-      .order("pgrst_scalar->>name");
+    const { data: visibleProducts } = await loadVisibleProducts();
 
-    if (productsError) throw productsError;
+    const { data: stock } = await loadAssistantStock();
 
-    const visibleProducts = (products as unknown as Tables<"products">[]) ?? [];
-
-    const { data: stock, error: stockError } = await branchScoped((apply) =>
-      apply(supabase.from("stock").select("product_id, quantity, warehouse_id")),
+    const { data: minimums } = await catalogPages(
+      (start, end) =>
+        supabase
+          .from("stock_minimums")
+          .select("product_id, min_qty, warehouse_id", { count: "exact" })
+          .order("product_id")
+          .order("warehouse_id")
+          .range(start, end),
+      (row) => JSON.stringify([row.product_id, row.warehouse_id]),
     );
 
-    if (stockError) throw stockError;
+    const { data: warehouses } = await loadAssistantWarehouses();
 
-    const { data: minimums, error: minimumsError } = await supabase
-      .from("stock_minimums")
-      .select("product_id, min_qty, warehouse_id");
-
-    if (minimumsError) throw minimumsError;
-
-    const { data: warehouses, error: warehousesError } = await branchScoped((apply) =>
-      apply(supabase.from("warehouses").select("id, name")),
-    );
-
-    if (warehousesError) throw warehousesError;
-
-    const warehouseMap = new Map((warehouses ?? []).map((w) => [w.id, w.name]));
-
-    const stockMap = new Map<string, { quantity: number; warehouse_id: string }>();
-    (stock ?? []).forEach((s) => {
-      stockMap.set(s.product_id, { quantity: s.quantity, warehouse_id: s.warehouse_id });
-    });
-
-    const minimumsMap = new Map<string, number>();
-    (minimums ?? []).forEach((m) => {
-      const key = `${m.product_id}:${m.warehouse_id}`;
-      const existing = minimumsMap.get(key) ?? 0;
-      minimumsMap.set(key, Math.max(existing, m.min_qty));
-    });
-
-    const lowStock: LowStockItem[] = [];
-
-    for (const product of visibleProducts) {
-      const productStock = stockMap.get(product.id);
-      if (!productStock) continue;
-
-      const warehouseId = productStock.warehouse_id;
-      const minKey = `${product.id}:${warehouseId}`;
-      const reorderLevel = minimumsMap.get(minKey) ?? product.reorder_level ?? 0;
-
-      if (productStock.quantity <= reorderLevel && reorderLevel > 0) {
-        lowStock.push({
-          id: product.id,
-          name: product.name,
-          code: product.code ?? null,
-          currentQty: productStock.quantity,
-          reorderLevel,
-          shortage: Math.max(0, reorderLevel - productStock.quantity),
-          warehouseId,
-          warehouseName: warehouseMap.get(warehouseId) ?? null,
-        });
-      }
-    }
-
-    return lowStock.sort((a, b) => b.shortage - a.shortage);
+    return lowStockByWarehouse(visibleProducts, stock ?? [], minimums ?? [], warehouses ?? []);
   } catch (error) {
+    if (strict) throw error;
     toast.error(`تعذر جلب الأصناف الناقصة: ${errorMessage(error)}`);
     return [];
   }
 }
 
 /** جلب الأصناف الراكدة (بدون حركة منذ فترة محددة) */
-export async function getStagnantItems(daysStagnant: number = 90): Promise<StagnantItem[]> {
+export async function getStagnantItems(
+  daysStagnant: number = 90,
+  strict = false,
+): Promise<StagnantItem[]> {
   try {
-    const cutoffDate = new Date();
-    cutoffDate.setDate(cutoffDate.getDate() - daysStagnant);
-    cutoffDate.setHours(0, 0, 0, 0);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
 
-    const { data: products, error: productsError } = await supabase
-      .rpc("visible_products")
-      .order("pgrst_scalar->>name");
+    const { data: visibleProducts } = await loadVisibleProducts();
 
-    if (productsError) throw productsError;
+    const { data: stock } = await loadAssistantStock();
 
-    const visibleProducts = (products as unknown as Tables<"products">[]) ?? [];
-
-    const { data: stock, error: stockError } = await branchScoped((apply) =>
-      apply(supabase.from("stock").select("product_id, quantity, warehouse_id")),
+    const { data: movements } = await catalogPages(
+      (start, end) =>
+        branchScoped((apply) =>
+          apply(
+            supabase
+              .from("stock_movements")
+              .select("id, product_id, warehouse_id, created_at", { count: "exact" })
+              .order("created_at", { ascending: false })
+              .order("id")
+              .range(start, end),
+          ),
+        ),
+      (row) => row.id,
     );
 
-    if (stockError) throw stockError;
-
-    const { data: movements, error: movementsError } = await branchScoped((apply) =>
-      apply(
-        supabase
-          .from("stock_movements")
-          .select("product_id, created_at")
-          .order("created_at", { ascending: false }),
-      ),
-    );
-
-    if (movementsError) throw movementsError;
-
-    const { data: warehouses, error: warehousesError } = await branchScoped((apply) =>
-      apply(supabase.from("warehouses").select("id, name")),
-    );
-
-    if (warehousesError) throw warehousesError;
+    const { data: warehouses } = await loadAssistantWarehouses();
 
     const warehouseMap = new Map((warehouses ?? []).map((w) => [w.id, w.name]));
 
-    const stockMap = new Map<string, { quantity: number; warehouse_id: string }>();
-    (stock ?? []).forEach((s) => {
-      stockMap.set(s.product_id, { quantity: s.quantity, warehouse_id: s.warehouse_id });
-    });
-
-    // latest movement per product
+    const productMap = new Map(visibleProducts.map((product) => [product.id, product]));
+    const key = (product: string, warehouse: string) => JSON.stringify([product, warehouse]);
     const latestMovementMap = new Map<string, string>();
-    (movements ?? []).forEach((m) => {
-      if (!latestMovementMap.has(m.product_id)) {
-        latestMovementMap.set(m.product_id, m.created_at);
-      }
+    (movements ?? []).forEach((movement) => {
+      const id = key(movement.product_id, movement.warehouse_id);
+      if (!latestMovementMap.has(id)) latestMovementMap.set(id, movement.created_at);
     });
-
     const stagnant: StagnantItem[] = [];
-
-    for (const product of visibleProducts) {
-      const productStock = stockMap.get(product.id);
-      if (!productStock) continue;
-
-      const lastMovement = latestMovementMap.get(product.id);
-      if (!lastMovement) continue; // no movement history at all
-
+    for (const row of stock ?? []) {
+      const product = productMap.get(row.product_id);
+      const lastMovement = latestMovementMap.get(key(row.product_id, row.warehouse_id));
+      if (!product || !lastMovement || !warehouseMap.has(row.warehouse_id)) continue;
       const movementDate = new Date(lastMovement);
-      const daysSince = Math.floor(
-        (cutoffDate.getTime() - movementDate.getTime()) / (1000 * 60 * 60 * 24),
-      );
-
-      if (daysSince >= daysStagnant) {
+      movementDate.setHours(0, 0, 0, 0);
+      const calendarDay = (date: Date) =>
+        Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+      const daysSince = Math.floor((calendarDay(today) - calendarDay(movementDate)) / 86400000);
+      if (daysSince >= daysStagnant)
         stagnant.push({
           id: product.id,
           name: product.name,
           code: product.code ?? null,
-          currentQty: productStock.quantity,
+          currentQty: row.quantity,
           lastMovementAt: lastMovement,
-          daysStagnant: Math.max(0, daysSince),
-          warehouseId: productStock.warehouse_id,
-          warehouseName: warehouseMap.get(productStock.warehouse_id) ?? null,
+          daysStagnant: daysSince,
+          warehouseId: row.warehouse_id,
+          warehouseName: warehouseMap.get(row.warehouse_id) ?? null,
         });
-      }
     }
 
     return stagnant.sort((a, b) => b.daysStagnant - a.daysStagnant);
   } catch (error) {
+    if (strict) throw error;
     toast.error(`تعذر جلب الأصناف الراكدة: ${errorMessage(error)}`);
     return [];
   }
 }
 
 /** جلب الأصناف القريبة من انتهاء الصلاحية */
-export async function getExpiringItems(daysUntilExpiry: number = 30): Promise<ExpiringItem[]> {
+export async function getExpiringItems(
+  daysUntilExpiry: number = 30,
+  strict = false,
+): Promise<ExpiringItem[]> {
   try {
-    const cutoffDate = new Date();
-    cutoffDate.setDate(cutoffDate.getDate() + daysUntilExpiry);
-    cutoffDate.setHours(0, 0, 0, 0);
-
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    const { data: products, error: productsError } = await supabase
-      .rpc("visible_products")
-      .order("pgrst_scalar->>name");
+    const { data: visibleProducts } = await loadVisibleProducts();
 
-    if (productsError) throw productsError;
+    const { data: stock } = await loadAssistantStock();
 
-    const visibleProducts = (products as unknown as Tables<"products">[]) ?? [];
-
-    const { data: stock, error: stockError } = await branchScoped((apply) =>
-      apply(supabase.from("stock").select("product_id, quantity, warehouse_id")),
-    );
-
-    if (stockError) throw stockError;
-
-    const { data: warehouses, error: warehousesError } = await branchScoped((apply) =>
-      apply(supabase.from("warehouses").select("id, name")),
-    );
-
-    if (warehousesError) throw warehousesError;
+    const { data: warehouses } = await loadAssistantWarehouses();
 
     const warehouseMap = new Map((warehouses ?? []).map((w) => [w.id, w.name]));
 
-    const stockMap = new Map<string, { quantity: number; warehouse_id: string }>();
-    (stock ?? []).forEach((s) => {
-      stockMap.set(s.product_id, { quantity: s.quantity, warehouse_id: s.warehouse_id });
-    });
-
+    const productsById = new Map(visibleProducts.map((product) => [product.id, product]));
     const expiring: ExpiringItem[] = [];
-
-    for (const product of visibleProducts) {
-      if (!product.expiry_date) continue;
-
+    for (const row of stock ?? []) {
+      const product = productsById.get(row.product_id);
+      if (!product?.expiry_date || !warehouseMap.has(row.warehouse_id)) continue;
       const expiryDate = new Date(product.expiry_date);
-      if (expiryDate <= today) continue; // already expired
-
-      const daysUntil = Math.floor(
-        (expiryDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24),
-      );
-
-      if (daysUntil <= daysUntilExpiry) {
-        const productStock = stockMap.get(product.id);
+      if (expiryDate <= today) continue;
+      const daysUntil = Math.floor((expiryDate.getTime() - today.getTime()) / 86400000);
+      if (daysUntil <= daysUntilExpiry)
         expiring.push({
           id: product.id,
           name: product.name,
           code: product.code ?? null,
           expiryDate: product.expiry_date,
           daysUntilExpiry: daysUntil,
-          currentQty: productStock ? productStock.quantity : 0,
-          warehouseId: productStock?.warehouse_id ?? "",
-          warehouseName: productStock
-            ? (warehouseMap.get(productStock.warehouse_id) ?? null)
-            : null,
+          currentQty: row.quantity,
+          warehouseId: row.warehouse_id,
+          warehouseName: warehouseMap.get(row.warehouse_id) ?? null,
         });
-      }
     }
 
+    // Preserve products without a stock row, marking their warehouse as unknown.
+    const withStock = new Set((stock ?? []).map((row) => row.product_id));
+    for (const product of visibleProducts) {
+      if (!product.expiry_date || withStock.has(product.id)) continue;
+      const expiryDate = new Date(product.expiry_date);
+      if (expiryDate <= today) continue;
+      const daysUntil = Math.floor((expiryDate.getTime() - today.getTime()) / 86400000);
+      if (daysUntil <= daysUntilExpiry)
+        expiring.push({
+          id: product.id,
+          name: product.name,
+          code: product.code ?? null,
+          expiryDate: product.expiry_date,
+          daysUntilExpiry: daysUntil,
+          currentQty: 0,
+          warehouseId: "",
+          warehouseName: null,
+        });
+    }
     return expiring.sort((a, b) => a.daysUntilExpiry - b.daysUntilExpiry);
   } catch (error) {
+    if (strict) throw error;
     toast.error(`تعذر جلب الأصناف القريبة من انتهاء الصلاحية: ${errorMessage(error)}`);
     return [];
   }
 }
 
-/** جلب ملخص التقرير اليومي */
-export async function getDailyReportSummary(date?: string): Promise<DailyReportSummary> {
-  try {
-    const targetDate = date || new Date().toISOString().slice(0, 10);
-    const startDate = `${targetDate}T00:00:00Z`;
-    const endDate = `${targetDate}T23:59:59Z`;
-
-    const { data: invoices, error: invoicesError } = await branchScoped((apply) =>
-      apply(
-        supabase
-          .from("sales_invoices")
-          .select("id, number, total_yer, customer_id, created_at")
-          .gte("created_at", startDate)
-          .lte("created_at", endDate)
-          .eq("status", "posted"),
+export async function loadReportInvoices(start: string, end: string) {
+  return catalogPages(
+    (offset, last) =>
+      branchScoped((apply) =>
+        apply(
+          supabase
+            .from("sales_invoices")
+            .select("id, total_yer, customer_id, customer_name, document_date", { count: "exact" })
+            .gte("document_date", start)
+            .lt("document_date", end)
+            .eq("status", "posted")
+            .order("id")
+            .range(offset, last),
+        ),
       ),
+    (row) => row.id,
+  );
+}
+
+/** Assistant totals use posted document dates without requiring item or customer detail. */
+export async function getAssistantSalesTotals(period: "day" | "week" | "month") {
+  const end = todayISO(await loadSystemTimezoneSetting());
+  const day = new Date(end + "T00:00:00Z").getUTCDay();
+  const start =
+    period === "week"
+      ? addDaysISO(end, -((day + 6) % 7))
+      : period === "month"
+        ? end.slice(0, 7) + "-01"
+        : end;
+  const { data: invoices } = await loadReportInvoices(start, addDaysISO(end, 1));
+  return {
+    start,
+    end,
+    total: invoices.reduce((sum, row) => sum + Number(row.total_yer), 0),
+    count: invoices.length,
+  };
+}
+
+/** Count movements rather than adding quantities from incompatible units. */
+export async function getAssistantStockActivity(period: "day" | "week" | "month") {
+  const timezone = await loadSystemTimezoneSetting();
+  const end = todayISO(timezone);
+  const weekday = new Date(end + "T00:00:00Z").getUTCDay();
+  const start =
+    period === "day"
+      ? end
+      : period === "week"
+        ? addDaysISO(end, -((weekday + 6) % 7))
+        : end.slice(0, 7) + "-01";
+  // Broaden the UTC query by one day on either side, then compare business dates.
+  const { data } = await catalogPages(
+    (offset, last) =>
+      branchScoped((apply) =>
+        apply(
+          supabase
+            .from("stock_movements")
+            .select("id, product_id, created_at, quantity", { count: "exact" })
+            .gte("created_at", addDaysISO(start, -1) + "T00:00:00Z")
+            .lt("created_at", addDaysISO(end, 2) + "T00:00:00Z")
+            .order("id")
+            .range(offset, last),
+        ),
+      ),
+    (row) => row.id,
+  );
+  const movementRows = data.filter((row) => {
+    const day = toDateOnly(row.created_at, timezone);
+    return day >= start && day <= end;
+  });
+  return {
+    start,
+    end,
+    count: movementRows.length,
+    products: new Set(movementRows.map((row) => row.product_id)).size,
+    inbound: movementRows.filter((row) => Number(row.quantity) > 0).length,
+    outbound: movementRows.filter((row) => Number(row.quantity) < 0).length,
+  };
+}
+
+export async function loadReportItems(invoiceIds: string[]) {
+  const result: Array<
+    Pick<
+      Tables<"sales_items">,
+      "id" | "product_id" | "quantity" | "unit_price_yer" | "conversion_factor"
+    >
+  > = [];
+  for (let i = 0; i < invoiceIds.length; i += 100) {
+    const ids = invoiceIds.slice(i, i + 100);
+    const { data } = await catalogPages(
+      (offset, last) =>
+        supabase
+          .from("sales_items")
+          .select("id, product_id, quantity, unit_price_yer, conversion_factor", { count: "exact" })
+          .in("invoice_id", ids)
+          .order("id")
+          .range(offset, last),
+      (row) => row.id,
     );
+    result.push(...data);
+  }
+  return result;
+}
 
-    if (invoicesError) throw invoicesError;
-
-    const postedInvoices = invoices ?? [];
+/** جلب ملخص التقرير اليومي */
+export async function getDailyReportSummary(
+  date?: string,
+  strict = false,
+): Promise<DailyReportSummary> {
+  try {
+    const targetDate = date || todayISO(await loadSystemTimezoneSetting());
+    const { data: postedInvoices } = await loadReportInvoices(
+      targetDate,
+      addDaysISO(targetDate, 1),
+    );
     const totalSales = postedInvoices.reduce((sum, inv) => sum + Number(inv.total_yer), 0);
     const totalInvoices = postedInvoices.length;
     const avgInvoiceValue = totalInvoices > 0 ? totalSales / totalInvoices : 0;
 
-    // new customers (first purchase today)
+    // Distinct customers who purchased during the period.
     const todayCustomerIds = new Set(postedInvoices.map((inv) => inv.customer_id).filter(Boolean));
     const newCustomers = todayCustomerIds.size;
 
     // low stock count
-    const lowStockItems = await getLowStockItems();
+    const lowStockItems = await getLowStockItems(strict);
 
     // overdue customers count
-    const overdueCustomers = await getOverdueCustomers();
+    const overdueCustomers = await getOverdueCustomers(strict);
 
     // top products
-    const { data: items, error: itemsError } = await supabase
-      .from("sales_items")
-      .select("product_id, quantity, unit_price_yer")
-      .in(
-        "invoice_id",
-        postedInvoices.map((inv) => inv.id),
-      );
-
-    if (itemsError) throw itemsError;
+    const items = await loadReportItems(postedInvoices.map((invoice) => invoice.id));
 
     const productMap = new Map<string, { name: string; qty: number; revenue: number }>();
     (items ?? []).forEach((item) => {
       const existing = productMap.get(item.product_id) ?? { name: "", qty: 0, revenue: 0 };
-      existing.qty += Number(item.quantity);
+      existing.qty += Number(item.quantity) * Number(item.conversion_factor ?? 1);
       existing.revenue += Number(item.quantity) * Number(item.unit_price_yer);
       productMap.set(item.product_id, existing);
     });
 
     // fetch product names
-    const productIds = Array.from(productMap.keys());
-    const { data: productNames, error: namesError } = await supabase
-      .from("products")
-      .select("id, name")
-      .in("id", productIds);
-
-    if (!namesError) {
-      (productNames ?? []).forEach((p) => {
-        const existing = productMap.get(p.id);
-        if (existing) existing.name = p.name;
-      });
-    }
+    const { data: productNames } = await loadVisibleProducts();
+    productNames.forEach((product) => {
+      const existing = productMap.get(product.id);
+      if (existing) existing.name = product.name;
+    });
 
     const topProducts = Array.from(productMap.entries())
       .map(([id, data]) => ({ id, ...data }))
@@ -509,6 +590,7 @@ export async function getDailyReportSummary(date?: string): Promise<DailyReportS
       topProducts,
     };
   } catch (error) {
+    if (strict) throw error;
     toast.error(`تعذر جلب التقرير اليومي: ${errorMessage(error)}`);
     return {
       date: date || new Date().toISOString().slice(0, 10),
@@ -524,60 +606,23 @@ export async function getDailyReportSummary(date?: string): Promise<DailyReportS
 }
 
 /** جلب ملخص التقرير الأسبوعي */
-export async function getWeeklyReportSummary(): Promise<WeeklyReportSummary> {
+export async function getWeeklyReportSummary(strict = false): Promise<WeeklyReportSummary> {
   try {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    // week start (Saturday in ar-SA locale context)
-    const dayOfWeek = today.getDay(); // 0 = Sunday
-    const daysToSubtract = dayOfWeek === 0 ? 6 : dayOfWeek - 1; // Saturday start
-    const weekStart = new Date(today);
-    weekStart.setDate(today.getDate() - daysToSubtract);
-    weekStart.setHours(0, 0, 0, 0);
-
-    const weekEnd = new Date(weekStart);
-    weekEnd.setDate(weekStart.getDate() + 6);
-    weekEnd.setHours(23, 59, 59, 999);
-
-    const startISO = weekStart.toISOString();
-    const endISO = weekEnd.toISOString();
-
-    const { data: invoices, error: invoicesError } = await supabase
-      .from("sales_invoices")
-      .select("id, number, total_yer, customer_id, created_at")
-      .gte("created_at", startISO)
-      .lte("created_at", endISO)
-      .eq("status", "posted");
-
-    if (invoicesError) throw invoicesError;
-
-    const postedInvoices = invoices ?? [];
+    const today = todayISO(await loadSystemTimezoneSetting());
+    const day = new Date(today + "T00:00:00Z").getUTCDay();
+    const weekStart = addDaysISO(today, -(day === 0 ? 6 : day - 1));
+    const weekEnd = addDaysISO(weekStart, 6);
+    const { data: postedInvoices } = await loadReportInvoices(weekStart, addDaysISO(weekEnd, 1));
     const totalSales = postedInvoices.reduce((sum, inv) => sum + Number(inv.total_yer), 0);
     const totalInvoices = postedInvoices.length;
     const avgDailySales = totalSales / 7;
-
-    // daily sales array
-    const dailySales: number[] = Array(7).fill(0);
-    postedInvoices.forEach((inv) => {
-      const invDate = new Date(inv.created_at);
-      const dayIndex = Math.floor(
-        (invDate.getTime() - weekStart.getTime()) / (1000 * 60 * 60 * 24),
-      );
-      if (dayIndex >= 0 && dayIndex < 7) {
-        const yer = inv.total_yer;
-        if (yer !== undefined) {
-          dailySales[dayIndex] = (dailySales[dayIndex] ?? 0) + Number(yer);
-        }
-      }
-    });
 
     // top customers
     const customerMap = new Map<string, { name: string; total: number }>();
     postedInvoices.forEach((inv) => {
       if (!inv.customer_id) return;
       const existing = customerMap.get(inv.customer_id) ?? {
-        name: "عميل",
+        name: inv.customer_name || "عميل",
         total: 0,
       };
       existing.total += Number(inv.total_yer);
@@ -591,36 +636,21 @@ export async function getWeeklyReportSummary(): Promise<WeeklyReportSummary> {
       .map(({ id, name, total }) => ({ name, total }));
 
     // top products
-    const { data: items, error: itemsError } = await supabase
-      .from("sales_items")
-      .select("product_id, quantity, unit_price_yer")
-      .in(
-        "invoice_id",
-        postedInvoices.map((inv) => inv.id),
-      );
-
-    if (itemsError) throw itemsError;
+    const items = await loadReportItems(postedInvoices.map((invoice) => invoice.id));
 
     const productMap = new Map<string, { name: string; qty: number; revenue: number }>();
     (items ?? []).forEach((item) => {
       const existing = productMap.get(item.product_id) ?? { name: "", qty: 0, revenue: 0 };
-      existing.qty += Number(item.quantity);
+      existing.qty += Number(item.quantity) * Number(item.conversion_factor ?? 1);
       existing.revenue += Number(item.quantity) * Number(item.unit_price_yer);
       productMap.set(item.product_id, existing);
     });
 
-    const productIds = Array.from(productMap.keys());
-    const { data: productNames, error: namesError } = await supabase
-      .from("products")
-      .select("id, name")
-      .in("id", productIds);
-
-    if (!namesError) {
-      (productNames ?? []).forEach((p) => {
-        const existing = productMap.get(p.id);
-        if (existing) existing.name = p.name;
-      });
-    }
+    const { data: productNames } = await loadVisibleProducts();
+    productNames.forEach((product) => {
+      const existing = productMap.get(product.id);
+      if (existing) existing.name = product.name;
+    });
 
     const topProducts = Array.from(productMap.entries())
       .map(([id, data]) => ({ id, ...data }))
@@ -628,12 +658,12 @@ export async function getWeeklyReportSummary(): Promise<WeeklyReportSummary> {
       .slice(0, 5)
       .map(({ id, name, qty, revenue }) => ({ name, qty, revenue }));
 
-    const lowStockItems = await getLowStockItems();
-    const overdueCustomers = await getOverdueCustomers();
+    const lowStockItems = await getLowStockItems(strict);
+    const overdueCustomers = await getOverdueCustomers(strict);
 
     return {
-      weekStart: weekStart.toISOString().slice(0, 10),
-      weekEnd: weekEnd.toISOString().slice(0, 10),
+      weekStart,
+      weekEnd,
       totalSales,
       totalInvoices,
       avgDailySales,
@@ -643,6 +673,7 @@ export async function getWeeklyReportSummary(): Promise<WeeklyReportSummary> {
       overdueCustomersCount: overdueCustomers.length,
     };
   } catch (error) {
+    if (strict) throw error;
     toast.error(`تعذر جلب التقرير الأسبوعي: ${errorMessage(error)}`);
     return {
       weekStart: "",
@@ -695,7 +726,6 @@ export function buildOverdueReminderMessage({
   customerName,
   shopName,
   balanceYer,
-  daysOverdue,
 }: {
   customerName: string;
   shopName: string;
@@ -705,9 +735,9 @@ export function buildOverdueReminderMessage({
   return [
     `مرحباً ${customerName}،`,
     `تذكير لطيف من ${shopName}:`,
-    `لديك رصيد مستحق بقيمة ${formatNumber(balanceYer)} ريال.`,
-    `مدة التأخير: ${daysOverdue} يوم.`,
-    `يرجى السداد في أقرب وقت ممكن أو التواصل معنا لترتيب السداد.`,
+    `نود مراجعة رصيدك المسجل البالغ ${formatNumber(balanceYer)} ريال.`,
+
+    `يرجى التواصل معنا للتحقق من الرصيد وترتيب السداد.`,
     `شكراً لتعاملكم معنا.`,
   ].join("\n");
 }
@@ -749,9 +779,9 @@ export function buildDailyReportText({
     `المبيعات الإجمالية: ${formatCurrency(summary.totalSales)}`,
     `عدد الفواتير: ${summary.totalInvoices}`,
     `متوسط قيمة الفاتورة: ${formatCurrency(summary.avgInvoiceValue)}`,
-    `العملاء الجدد: ${summary.newCustomers}`,
+    `العملاء الذين اشتروا: ${summary.newCustomers}`,
     `الأصناف الناقصة: ${summary.lowStockCount}`,
-    `العملاء المتأخرون: ${summary.overdueCustomersCount}`,
+    `استحقاقات للمراجعة: ${summary.overdueCustomersCount}`,
     "",
     "الأصناف الأكثر مبيعاً:",
     ...summary.topProducts.map(
@@ -777,7 +807,7 @@ export function buildWeeklyReportText({
     `عدد الفواتير: ${summary.totalInvoices}`,
     `متوسط المبيعات اليومية: ${formatCurrency(summary.avgDailySales)}`,
     `الأصناف الناقصة: ${summary.lowStockCount}`,
-    `العملاء المتأخرون: ${summary.overdueCustomersCount}`,
+    `استحقاقات للمراجعة: ${summary.overdueCustomersCount}`,
     "",
     "أفضل العملاء:",
     ...summary.topCustomers.map((c) => `- ${c.name}: ${formatCurrency(c.total)}`),

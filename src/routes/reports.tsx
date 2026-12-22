@@ -1,7 +1,15 @@
+import {
+  addDaysISO,
+  formatSystemDate,
+  toDateOnly,
+  useDefaultTodayDate,
+  useSystemTimezone,
+} from "@/lib/dates";
+import { branchScoped } from "@/lib/branch-scope";
+import { catalogPages } from "@/lib/catalog-pages";
+import { Button } from "@/components/ui/button";
 import { useEffect, useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { addDays, format } from "date-fns";
-import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -40,7 +48,10 @@ type CashTransaction = Tables<"cash_transactions">;
 function ReportsPage() {
   const { canAction } = useAuth();
   const { products } = useInventory();
-  const [businessDate, setBusinessDate] = useState(() => format(new Date(), "yyyy-MM-dd"));
+  const [businessDate, setBusinessDate] = useDefaultTodayDate();
+  const tz = useSystemTimezone();
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [movements, setMovements] = useState<Movement[]>([]);
   const [cashTransactions, setCashTransactions] = useState<CashTransaction[]>([]);
@@ -48,44 +59,87 @@ function ReportsPage() {
 
   useEffect(() => {
     let active = true;
-    const start = new Date(`${businessDate}T00:00:00`);
-    const end = addDays(start, 1);
-    async function loadReport() {
-      const [invoiceResult, movementResult, cashResult] = await Promise.all([
-        supabase
-          .from("sales_invoices")
-          .select("*")
-          .eq("status", "posted")
-          .gte("posted_at", start.toISOString())
-          .lt("posted_at", end.toISOString())
-          .order("posted_at", { ascending: false }),
-        supabase
-          .from("stock_movements")
-          .select("*")
-          .gte("created_at", start.toISOString())
-          .lt("created_at", end.toISOString())
-          .order("created_at", { ascending: false }),
-        supabase
-          .from("cash_transactions")
-          .select("*")
-          .gte("created_at", start.toISOString())
-          .lt("created_at", end.toISOString())
-          .order("created_at", { ascending: false }),
-      ]);
-      if (!active) return;
-      if (invoiceResult.error) {
-        setInvoices([]);
-        toast.error(`تعذر تحميل تقرير المبيعات: ${invoiceResult.error.message}`);
-      } else setInvoices(invoiceResult.data ?? []);
-      if (movementResult.error) {
-        setMovements([]);
-        toast.error(`تعذر تحميل حركة المخزون: ${movementResult.error.message}`);
-      } else setMovements(movementResult.data ?? []);
-      if (cashResult.error) {
-        setCashTransactions([]);
-        toast.error(`تعذر تحميل الحركة النقدية: ${cashResult.error.message}`);
-      } else setCashTransactions(cashResult.data ?? []);
+    let requestNumber = 0;
+    setInvoices([]);
+    setMovements([]);
+    setCashTransactions([]);
+    setFailed(false);
+    if (!businessDate) {
       setLoading(false);
+      return;
+    }
+    const start = addDaysISO(businessDate, -1) + "T00:00:00Z";
+    const end = addDaysISO(businessDate, 2) + "T00:00:00Z";
+    const inDay = (row: { created_at: string }) => toDateOnly(row.created_at, tz) === businessDate;
+
+    async function loadReport() {
+      const request = ++requestNumber;
+      try {
+        const [invoiceResult, movementResult, cashResult] = await Promise.all([
+          catalogPages(
+            (first, last) =>
+              branchScoped((apply) =>
+                apply(
+                  supabase
+                    .from("sales_invoices")
+                    .select("*", { count: "exact" })
+                    .eq("status", "posted")
+                    .eq("document_date", businessDate)
+                    .order("id")
+                    .range(first, last),
+                ),
+              ),
+            (row) => row.id,
+          ),
+          catalogPages(
+            (first, last) =>
+              branchScoped((apply) =>
+                apply(
+                  supabase
+                    .from("stock_movements")
+                    .select("*", { count: "exact" })
+                    .gte("created_at", start)
+                    .lt("created_at", end)
+                    .order("id")
+                    .range(first, last),
+                ),
+              ),
+            (row) => row.id,
+          ),
+          catalogPages(
+            (first, last) =>
+              supabase
+                .from("cash_transactions")
+                .select("*", { count: "exact" })
+                .gte("created_at", start)
+                .lt("created_at", end)
+                .order("id")
+                .range(first, last),
+            (row) => row.id,
+          ),
+        ]);
+        if (!active || request !== requestNumber) return;
+        setInvoices(
+          invoiceResult.data.sort((a, b) => String(b.posted_at).localeCompare(String(a.posted_at))),
+        );
+        setMovements(
+          movementResult.data
+            .filter(inDay)
+            .sort((a, b) => b.created_at.localeCompare(a.created_at)),
+        );
+        setCashTransactions(
+          cashResult.data.filter(inDay).sort((a, b) => b.created_at.localeCompare(a.created_at)),
+        );
+        setFailed(false);
+      } catch {
+        if (!active || request !== requestNumber) return;
+        setInvoices([]);
+        setMovements([]);
+        setCashTransactions([]);
+        setFailed(true);
+      } finally {
+        if (active && request === requestNumber) setLoading(false);
+      }
     }
 
     setLoading(true);
@@ -112,7 +166,7 @@ function ReportsPage() {
       active = false;
       void supabase.removeChannel(channel);
     };
-  }, [businessDate]);
+  }, [businessDate, retry, tz]);
 
   const totals = useMemo(
     () => ({
@@ -142,7 +196,7 @@ function ReportsPage() {
         المدفوع: Number(invoice.paid_amount),
         العملة: invoice.currency_code,
         "سعر الصرف": Number(invoice.exchange_rate_to_yer),
-        "تاريخ الإنشاء": invoice.posted_at,
+        "تاريخ المستند": invoice.document_date,
         "طريقة الدفع": invoice.payment_method,
       })),
       `تقرير-فواتير-${businessDate}.xlsx`,
@@ -167,7 +221,7 @@ function ReportsPage() {
         المبلغ: Number(transaction.amount),
         العملة: transaction.currency_code,
         "سعر الصرف": Number(transaction.rate_to_yer),
-        "تأثير درج الريال": transaction.affects_drawer,
+        "يؤثر على الصندوق": transaction.affects_drawer,
       })),
       `تقرير-نقدي-${businessDate}.xlsx`,
     );
@@ -185,18 +239,44 @@ function ReportsPage() {
               onChange={(event) => setBusinessDate(event.target.value)}
             />
           </div>
+          <p className="mt-3 text-xs text-muted-foreground">
+            تُجمّع الفواتير حسب تاريخ المستند، والحركة حسب توقيت النظام.
+          </p>
+          {failed && (
+            <div
+              role="alert"
+              className="mt-3 flex flex-wrap items-center gap-2 text-sm text-destructive"
+            >
+              تعذّر تحميل بيانات اليوم كاملة.{" "}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setRetry((previous) => previous + 1)}
+              >
+                إعادة المحاولة
+              </Button>
+            </div>
+          )}
           <div className="grid gap-3 sm:grid-cols-3 mt-4">
             <div className="rounded-lg bg-muted p-4">
               <div className="text-sm text-muted-foreground">إجمالي المبيعات (ر.ي)</div>
-              <strong className="text-xl">{totals.salesYer.toFixed(2)}</strong>
+              <strong className="text-xl">
+                {failed || loading || !businessDate ? "—" : totals.salesYer.toFixed(2)}
+              </strong>
             </div>
             <div className="rounded-lg bg-muted p-4">
               <div className="text-sm text-muted-foreground">المبالغ المدفوعة (ر.ي)</div>
-              <strong className="text-xl">{totals.paidYer.toFixed(2)}</strong>
+              <strong className="text-xl">
+                {failed || loading || !businessDate ? "—" : totals.paidYer.toFixed(2)}
+              </strong>
             </div>
             <div className="rounded-lg bg-muted p-4">
-              <div className="text-sm text-muted-foreground">صافي حركة درج الريال اليمني</div>
-              <strong className="text-xl">{totals.drawerYer.toFixed(2)}</strong>
+              <div className="text-sm text-muted-foreground">
+                صافي حركة الصندوق بعد التحويل إلى ر.ي
+              </div>
+              <strong className="text-xl">
+                {failed || loading || !businessDate ? "—" : totals.drawerYer.toFixed(2)}
+              </strong>
             </div>
           </div>
           <div className="mt-4 flex flex-wrap gap-2 no-print">
@@ -204,7 +284,7 @@ function ReportsPage() {
               type="button"
               className="rounded-lg bg-primary px-3 py-2 text-sm font-bold text-primary-foreground"
               onClick={exportCash}
-              disabled={!canAction("reports.view")}
+              disabled={!canAction("reports.view") || loading || failed || !businessDate}
             >
               تصدير Excel
             </button>
@@ -212,7 +292,7 @@ function ReportsPage() {
               type="button"
               className="rounded-lg border px-3 py-2 text-sm font-bold"
               onClick={() => window.print()}
-              disabled={!canAction("reports.view")}
+              disabled={!canAction("reports.view") || loading || failed || !businessDate}
             >
               طباعة PDF
             </button>
@@ -227,7 +307,7 @@ function ReportsPage() {
                 type="button"
                 className="rounded-lg bg-primary px-3 py-2 text-sm font-bold text-primary-foreground"
                 onClick={exportInvoices}
-                disabled={!canAction("reports.view")}
+                disabled={!canAction("reports.view") || loading || failed || !businessDate}
               >
                 تصدير Excel
               </button>
@@ -235,7 +315,7 @@ function ReportsPage() {
                 type="button"
                 className="rounded-lg border px-3 py-2 text-sm font-bold"
                 onClick={() => window.print()}
-                disabled={!canAction("reports.view")}
+                disabled={!canAction("reports.view") || loading || failed || !businessDate}
               >
                 طباعة PDF
               </button>
@@ -251,7 +331,7 @@ function ReportsPage() {
                     <strong>فاتورة #{invoice.number}</strong> ·{" "}
                     {invoice.customer_name || "عميل نقدي"}
                     <div className="text-xs text-muted-foreground">
-                      {invoice.posted_at ? new Date(invoice.posted_at).toLocaleString("ar") : ""} ·{" "}
+                      {invoice.posted_at ? formatSystemDate(invoice.posted_at, tz) : ""} ·{" "}
                       {invoice.payment_method}
                     </div>
                   </div>
@@ -261,7 +341,7 @@ function ReportsPage() {
                   </strong>
                 </div>
               ))}
-              {invoices.length === 0 && (
+              {!failed && invoices.length === 0 && (
                 <p className="p-8 text-center text-muted-foreground">
                   لا توجد فواتير مرحلة في هذا اليوم.
                 </p>
@@ -278,7 +358,7 @@ function ReportsPage() {
                 type="button"
                 className="rounded-lg bg-primary px-3 py-2 text-sm font-bold text-primary-foreground"
                 onClick={exportMovements}
-                disabled={!canAction("reports.view")}
+                disabled={!canAction("reports.view") || loading || failed || !businessDate}
               >
                 تصدير Excel
               </button>
@@ -286,7 +366,7 @@ function ReportsPage() {
                 type="button"
                 className="rounded-lg border px-3 py-2 text-sm font-bold"
                 onClick={() => window.print()}
-                disabled={!canAction("reports.view")}
+                disabled={!canAction("reports.view") || loading || failed || !businessDate}
               >
                 طباعة PDF
               </button>
@@ -299,13 +379,13 @@ function ReportsPage() {
                   <strong>{productNames.get(movement.product_id) ?? movement.product_id}</strong> ·{" "}
                   {movement.kind}
                   <div className="text-xs text-muted-foreground">
-                    {movement.note ?? ""} · {new Date(movement.created_at).toLocaleString("ar")}
+                    {movement.note ?? ""} · {formatSystemDate(movement.created_at, tz)}
                   </div>
                 </div>
                 <strong>{Number(movement.quantity).toFixed(2)}</strong>
               </div>
             ))}
-            {!loading && movements.length === 0 && (
+            {!loading && !failed && movements.length === 0 && (
               <p className="p-8 text-center text-muted-foreground">
                 لا توجد حركات مخزون في هذا اليوم.
               </p>

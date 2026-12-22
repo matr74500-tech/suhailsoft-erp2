@@ -92,59 +92,27 @@ export const NOTIFICATION_TYPE_ICONS: Record<NotificationType, string> = {
 
 /**
  * جلب إعدادات التنبيهات من جدول share_settings.
- * تُخزّن الإعدادات ك JSONB في حقل share_methods داخل سجلات share_settings
- * بقيم document_type = 'notification_settings'.
+ * تُخزَّن تفضيلات العرض لكل مستخدم.
  */
 export async function getNotificationSettings(): Promise<NotificationSettings> {
-  try {
-    const { data } = await supabase
-      .from("share_settings")
-      .select("share_methods")
-      .eq("document_type", "notification_settings")
-      .maybeSingle();
-
-    const raw = data?.share_methods as unknown as NotificationSettings | null;
-    if (!raw) {
-      return { ...DEFAULT_NOTIFICATION_SETTINGS };
-    }
-
-    // دمج الإعدادات المخزنة مع الإعدادات الافتراضية لضمان وجود جميع الأنواع
-    const merged: NotificationSettings = { ...DEFAULT_NOTIFICATION_SETTINGS };
-    for (const [key, value] of Object.entries(raw)) {
-      if (key in merged && value) {
-        merged[key as NotificationType] = {
-          enabled: value.enabled ?? true,
-        };
-      }
-    }
-    return merged;
-  } catch {
-    return { ...DEFAULT_NOTIFICATION_SETTINGS };
+  const { data, error } = await supabase.from("notification_preferences").select("kind,enabled");
+  if (error) throw error;
+  const settings = { ...DEFAULT_NOTIFICATION_SETTINGS };
+  for (const { kind, enabled } of data ?? []) {
+    if (Object.hasOwn(settings, kind)) settings[kind as NotificationType] = { enabled };
   }
+  return settings;
 }
 
-/**
- * حفظ إعدادات التنبيهات في جدول share_settings.
- */
 export async function saveNotificationSettings(
-  settings: NotificationSettings,
-): Promise<{ success: boolean; error?: string }> {
-  try {
-    const { error } = await supabase.rpc("save_share_settings", {
-      _document_type: "notification_settings",
-      _auto_share: false,
-      _require_confirmation: false,
-      _default_message: "",
-      _share_methods: settings,
-    });
-
-    if (error) throw error;
-    return { success: true };
-  } catch (error) {
-    const msg = errorMessage(error);
-    toast.error(`تعذر حفظ إعدادات التنبيهات: ${msg}`);
-    return { success: false, error: msg };
-  }
+  kind: NotificationType,
+  enabled: boolean,
+  userId: string,
+): Promise<void> {
+  const { error } = await supabase
+    .from("notification_preferences")
+    .upsert({ kind, enabled, user_id: userId }, { onConflict: "user_id,kind" });
+  if (error) throw error;
 }
 
 /**

@@ -13,6 +13,7 @@ vi.mock("@/lib/use-auth", () => ({
 vi.mock("@/components/AppShell", () => ({
   AppShell: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
+vi.mock("@/components/SettingsNav", () => ({ SettingsNav: () => null }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     from: () => ({

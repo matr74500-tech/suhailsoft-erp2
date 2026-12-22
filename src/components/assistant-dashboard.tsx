@@ -5,6 +5,11 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { Textarea } from "@/components/ui/textarea";
+import { AssistantChat } from "@/components/AssistantChat";
+import { buildWhatsAppUrl } from "@/lib/share";
+import { errorMessage } from "@/lib/utils";
 import {
   Card,
   CardContent,
@@ -31,7 +36,6 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
@@ -54,17 +58,19 @@ import {
 } from "lucide-react";
 import {
   getOverdueCustomers,
+  getCustomerBalances,
   getLowStockItems,
   getStagnantItems,
   getExpiringItems,
   getDailyReportSummary,
   getWeeklyReportSummary,
-  sendCustomerOfferWhatsApp,
-  sendOverdueReminderWhatsApp,
-  sendLowStockAlertWhatsApp,
+  buildCustomerOfferMessage,
+  buildOverdueReminderMessage,
+  buildLowStockAlertMessage,
   getShopName,
   getShopPhone,
   type OverdueCustomer,
+  type BalanceCustomer,
   type LowStockItem,
   type StagnantItem,
   type ExpiringItem,
@@ -74,11 +80,13 @@ import {
 import { toast } from "sonner";
 import { formatNumber, formatCurrency } from "@/lib/arabic";
 
-type AssistantTab = "overview" | "overdue" | "low-stock" | "stagnant" | "expiring" | "reports";
+type AssistantTab =
+  "overview" | "overdue" | "balances" | "low-stock" | "stagnant" | "expiring" | "reports";
 
 const TAB_LABELS: Record<AssistantTab, { label: string; icon: string }> = {
   overview: { label: "نظرة عامة", icon: "BarChart3" },
-  overdue: { label: "المتأخرون في السداد", icon: "AlertCircle" },
+  overdue: { label: "استحقاقات للمراجعة", icon: "AlertCircle" },
+  balances: { label: "أرصدة العملاء", icon: "Users" },
   "low-stock": { label: "الأصناف الناقصة", icon: "Warning" },
   stagnant: { label: "الأصناف الراكدة", icon: "Clock" },
   expiring: { label: "قريبة من الانتهاء", icon: "RotateCcw" },
@@ -88,9 +96,16 @@ const TAB_LABELS: Record<AssistantTab, { label: string; icon: string }> = {
 export function AssistantDashboard() {
   const [activeTab, setActiveTab] = useState<AssistantTab>("overview");
   const [loading, setLoading] = useState(false);
+  const [initialized, setInitialized] = useState(false);
   const [shopName, setShopName] = useState("");
+  const [overviewError, setOverviewError] = useState("");
+  const [reportsError, setReportsError] = useState("");
+  const [draftMessage, setDraftMessage] = useState("");
+  const [offerPercent, setOfferPercent] = useState("10");
+  const [draftPhone, setDraftPhone] = useState("");
 
   // Overview data
+  const [balanceCustomers, setBalanceCustomers] = useState<BalanceCustomer[]>([]);
   const [overdueCustomers, setOverdueCustomers] = useState<OverdueCustomer[]>([]);
   const [lowStockItems, setLowStockItems] = useState<LowStockItem[]>([]);
   const [stagnantItems, setStagnantItems] = useState<StagnantItem[]>([]);
@@ -108,33 +123,48 @@ export function AssistantDashboard() {
   // Send dialog state
   const [sendDialog, setSendDialog] = useState<{
     type: "offer" | "overdue" | "stock";
-    item: OverdueCustomer | LowStockItem | null;
+    item: BalanceCustomer | LowStockItem | null;
   } | null>(null);
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
     try {
-      const [overdue, lowStock, stagnant, expiring, shop] = await Promise.all([
-        getOverdueCustomers(),
-        getLowStockItems(),
-        getStagnantItems(stagnantDays),
-        getExpiringItems(expiringDays),
+      const [overdue, balances, lowStock, stagnant, expiring, shop] = await Promise.allSettled([
+        getOverdueCustomers(true),
+        getCustomerBalances(true),
+        getLowStockItems(true),
+        getStagnantItems(stagnantDays, true),
+        getExpiringItems(expiringDays, true),
         getShopName(),
       ]);
-      setOverdueCustomers(overdue);
-      setLowStockItems(lowStock);
-      setStagnantItems(stagnant);
-      setExpiringItems(expiring);
-      setShopName(shop);
+      if (overdue.status === "fulfilled") setOverdueCustomers(overdue.value);
+      if (balances.status === "fulfilled") setBalanceCustomers(balances.value);
+      if (lowStock.status === "fulfilled") setLowStockItems(lowStock.value);
+      if (stagnant.status === "fulfilled") setStagnantItems(stagnant.value);
+      if (expiring.status === "fulfilled") setExpiringItems(expiring.value);
+      if (shop.status === "fulfilled") setShopName(shop.value);
+      const failures = [overdue, balances, lowStock, stagnant, expiring].flatMap((result) =>
+        result.status === "rejected" ? [errorMessage(result.reason)] : [],
+      );
+      setOverviewError(failures.join("؛ "));
     } finally {
+      setInitialized(true);
       setLoading(false);
     }
   }, [stagnantDays, expiringDays]);
 
   const loadReports = useCallback(async () => {
-    const [daily, weekly] = await Promise.all([getDailyReportSummary(), getWeeklyReportSummary()]);
-    setDailyReport(daily);
-    setWeeklyReport(weekly as WeeklyReportSummary);
+    try {
+      const [daily, weekly] = await Promise.all([
+        getDailyReportSummary(undefined, true),
+        getWeeklyReportSummary(true),
+      ]);
+      setDailyReport(daily);
+      setWeeklyReport(weekly);
+      setReportsError("");
+    } catch (error) {
+      setReportsError(errorMessage(error));
+    }
   }, []);
 
   useEffect(() => {
@@ -158,98 +188,58 @@ export function AssistantDashboard() {
     );
   }, [overdueCustomers, overdueSearch]);
 
-  const handleSendOffer = (customer: OverdueCustomer) => {
+  const handleSendOffer = (customer: BalanceCustomer) => {
+    setOfferPercent("10");
+    setDraftPhone(customer.phone ?? "");
+    setDraftMessage(
+      buildCustomerOfferMessage({
+        customerName: customer.name,
+        shopName: shopName || "متجري",
+        discountPercent: 10,
+      }),
+    );
     setSendDialog({ type: "offer", item: customer });
   };
 
-  const handleSendOverdueReminder = (customer: OverdueCustomer) => {
+  const handleSendOverdueReminder = (customer: BalanceCustomer) => {
+    setDraftPhone(customer.phone ?? "");
+    setDraftMessage(
+      buildOverdueReminderMessage({
+        customerName: customer.name,
+        shopName: shopName || "متجري",
+        balanceYer: customer.balanceYer,
+        daysOverdue: 0,
+      }),
+    );
     setSendDialog({ type: "overdue", item: customer });
   };
 
-  const handleSendStockAlert = (item: LowStockItem) => {
+  const handleSendStockAlert = async (item: LowStockItem) => {
+    setDraftPhone((await getShopPhone()) ?? "");
+    setDraftMessage(
+      buildLowStockAlertMessage({
+        shopName: shopName || "متجري",
+        itemsCount: 1,
+        shortageItems: [{ name: item.name, shortage: item.shortage }],
+      }),
+    );
     setSendDialog({ type: "stock", item });
   };
 
-  const isOverdueCustomer = (
-    item: OverdueCustomer | LowStockItem | null,
-  ): item is OverdueCustomer => {
-    return item !== null && "balanceYer" in item;
-  };
-
-  const isLowStockItem = (item: OverdueCustomer | LowStockItem | null): item is LowStockItem => {
-    return item !== null && "shortage" in item;
-  };
-
-  const handleSendSelected = async () => {
-    if (!sendDialog) return;
-    const shop = shopName || "متجري";
-
+  const handleSendSelected = () => {
+    if (!draftPhone.trim() || !draftMessage.trim()) {
+      toast.error("أدخل رقم الهاتف ونص الرسالة");
+      return;
+    }
     try {
-      if (sendDialog.type === "offer" && sendDialog.item && isOverdueCustomer(sendDialog.item)) {
-        const customer = sendDialog.item;
-        if (!customer.phone) {
-          toast.error("لا يوجد رقم هاتف لهذا العميل");
-          return;
-        }
-        const result = await sendCustomerOfferWhatsApp({
-          phone: customer.phone,
-          customerName: customer.name,
-          shopName: shop,
-          discountPercent: 10,
-        });
-        if (result.success) {
-          window.open(result.url, "_blank");
-          toast.success(`تم فتح رابط واتساب لعرض خاص للعميل ${customer.name}`);
-        }
-      } else if (
-        sendDialog.type === "overdue" &&
-        sendDialog.item &&
-        isOverdueCustomer(sendDialog.item)
-      ) {
-        const customer = sendDialog.item;
-        if (!customer.phone) {
-          toast.error("لا يوجد رقم هاتف لهذا العميل");
-          return;
-        }
-        const result = await sendOverdueReminderWhatsApp({
-          phone: customer.phone,
-          customerName: customer.name,
-          shopName: shop,
-          balanceYer: customer.balanceYer,
-          daysOverdue: customer.daysOverdue,
-        });
-        if (result.success) {
-          window.open(result.url, "_blank");
-          toast.success(`تم فتح رابط واتساب لتذكير العميل ${customer.name}`);
-        }
-      } else if (
-        sendDialog.type === "stock" &&
-        sendDialog.item &&
-        isLowStockItem(sendDialog.item)
-      ) {
-        const item = sendDialog.item;
-        const shopPhone = await getShopPhone();
-        if (!shopPhone) {
-          toast.error("لا يوجد رقم هاتف للمتجر في الإعدادات");
-          return;
-        }
-        const result = await sendLowStockAlertWhatsApp({
-          phone: shopPhone,
-          shopName: shop,
-          itemsCount: 1,
-          shortageItems: [{ name: item.name, shortage: item.shortage }],
-        });
-        if (result.success) {
-          window.open(result.url, "_blank");
-          toast.success(`تم فتح رابط واتساب لتنبيه نقص الصنف ${item.name}`);
-        }
-      }
-    } finally {
+      window.open(buildWhatsAppUrl(draftMessage, draftPhone), "_blank", "noopener,noreferrer");
       setSendDialog(null);
+    } catch (error) {
+      toast.error(`تعذر فتح واتساب: ${errorMessage(error)}`);
     }
   };
 
-  if (loading) {
+  if (loading && !initialized) {
     return (
       <div className="flex h-[60vh] items-center justify-center">
         <div className="flex flex-col items-center gap-2 text-muted-foreground">
@@ -262,7 +252,7 @@ export function AssistantDashboard() {
 
   const stats = [
     {
-      label: "العملاء المتأخرون",
+      label: "عملاء للمراجعة",
       value: overdueCustomers.length,
       icon: AlertCircle,
       color: "text-destructive",
@@ -325,16 +315,98 @@ export function AssistantDashboard() {
             </CardHeader>
             <CardContent>
               <div className="text-2xl font-bold tabular-nums dir-ltr">
-                {formatNumber(stat.value)}
+                {overviewError ? "—" : formatNumber(stat.value)}
               </div>
             </CardContent>
           </Card>
         ))}
       </div>
 
+      {overviewError && (
+        <p role="alert" className="rounded-md border border-destructive p-3 text-destructive">
+          تعذّر تحديث بيانات المساعد: {overviewError}. قد تكون البيانات المعروضة قديمة؛ أعد
+          المحاولة.
+        </p>
+      )}
+
+      <Dialog
+        open={sendDialog !== null}
+        onOpenChange={(open) => {
+          if (!open) setSendDialog(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>مراجعة رسالة واتساب</DialogTitle>
+            <DialogDescription>راجع الرقم والرسالة قبل فتح واتساب.</DialogDescription>
+          </DialogHeader>
+          <Label htmlFor="assistant-phone">رقم الهاتف</Label>
+          <Input
+            id="assistant-phone"
+            value={draftPhone}
+            onChange={(event) => setDraftPhone(event.target.value)}
+          />
+          {sendDialog?.type === "offer" && sendDialog.item && "balanceYer" in sendDialog.item && (
+            <div className="space-y-2">
+              <Label htmlFor="assistant-discount">نسبة الخصم %</Label>
+              <div className="flex gap-2">
+                <Input
+                  id="assistant-discount"
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={offerPercent}
+                  onChange={(event) => setOfferPercent(event.target.value)}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    const discount = Number(offerPercent);
+                    if (
+                      offerPercent.trim() === "" ||
+                      !Number.isFinite(discount) ||
+                      discount < 0 ||
+                      discount > 100
+                    ) {
+                      toast.error("أدخل نسبة بين 0 و100");
+                      return;
+                    }
+                    const customer = sendDialog.item as BalanceCustomer;
+                    setDraftMessage(
+                      buildCustomerOfferMessage({
+                        customerName: customer.name,
+                        shopName: shopName || "متجري",
+                        discountPercent: discount,
+                      }),
+                    );
+                  }}
+                >
+                  تحديث نص العرض
+                </Button>
+              </div>
+            </div>
+          )}
+          <Label htmlFor="assistant-message">الرسالة</Label>
+          <Textarea
+            id="assistant-message"
+            rows={7}
+            value={draftMessage}
+            onChange={(event) => setDraftMessage(event.target.value)}
+          />
+          <DialogFooter>
+            <Button type="button" onClick={handleSendSelected}>
+              فتح واتساب
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AssistantChat />
+
       {/* Tabs */}
       <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as AssistantTab)}>
-        <TabsList className="grid w-full grid-cols-6">
+        <TabsList className="grid h-auto w-full grid-cols-2 sm:grid-cols-3 lg:grid-cols-7">
           {(Object.keys(TAB_LABELS) as AssistantTab[]).map((tab) => {
             const labelInfo = TAB_LABELS[tab];
             const isActive = activeTab === tab;
@@ -358,7 +430,7 @@ export function AssistantDashboard() {
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {stats.map((stat) => {
               const countMap: Record<string, number> = {
-                "العملاء المتأخرون": overdueCustomers.length,
+                "عملاء للمراجعة": overdueCustomers.length,
                 "الأصناف الناقصة": lowStockItems.length,
                 "الأصناف الراكدة": stagnantItems.length,
                 "قريبة من الانتهاء": expiringItems.length,
@@ -371,7 +443,7 @@ export function AssistantDashboard() {
                   </CardHeader>
                   <CardContent>
                     <div className="text-3xl font-bold tabular-nums dir-ltr">
-                      {formatNumber(countMap[stat.label] ?? 0)}
+                      {overviewError ? "—" : formatNumber(countMap[stat.label] ?? 0)}
                     </div>
                   </CardContent>
                   <CardFooter>
@@ -379,7 +451,7 @@ export function AssistantDashboard() {
                       size="sm"
                       onClick={() => {
                         const tabMap: Record<string, AssistantTab> = {
-                          "العملاء المتأخرون": "overdue",
+                          "عملاء للمراجعة": "overdue",
                           "الأصناف الناقصة": "low-stock",
                           "الأصناف الراكدة": "stagnant",
                           "قريبة من الانتهاء": "expiring",
@@ -411,7 +483,7 @@ export function AssistantDashboard() {
                         <tr className="text-right text-muted-foreground border-b">
                           <th className="p-2">العميل</th>
                           <th className="p-2 dir-ltr tabular-nums">الرصيد</th>
-                          <th className="p-2 dir-ltr tabular-nums">أيام التأخير</th>
+                          <th className="p-2 dir-ltr tabular-nums">أيام منذ الاستحقاق</th>
                           <th className="p-2">الإجراء</th>
                         </tr>
                       </thead>
@@ -473,7 +545,10 @@ export function AssistantDashboard() {
                       </thead>
                       <tbody>
                         {lowStockItems.slice(0, 5).map((item) => (
-                          <tr key={item.id} className="border-b last:border-0">
+                          <tr
+                            key={`${item.id}:${item.warehouseId}`}
+                            className="border-b last:border-0"
+                          >
                             <td className="p-2">
                               <div className="font-medium">{item.name}</div>
                               <div className="text-xs text-muted-foreground">
@@ -493,7 +568,7 @@ export function AssistantDashboard() {
                               <Button
                                 size="sm"
                                 variant="outline"
-                                onClick={() => handleSendStockAlert(item)}
+                                onClick={() => void handleSendStockAlert(item)}
                               >
                                 إرسال تنبيه
                               </Button>
@@ -516,6 +591,11 @@ export function AssistantDashboard() {
 
         {/* Overdue Customers Tab */}
         <TabsContent value="overdue" className="space-y-4">
+          <p className="rounded-md bg-muted p-3 text-sm">
+            تعرض القائمة فواتير تجاوز تاريخ استحقاقها وكانت غير مكتملة السداد عند البيع. رصيد العميل
+            المعروض إجمالي رصيده؛ قد تكون التحصيلات والمرتجعات اللاحقة غير مرتبطة بالفاتورة. راجع
+            التسويات قبل الإرسال. الفواتير دون تاريخ استحقاق لا تظهر هنا.
+          </p>
           <div className="flex items-center justify-between">
             <div className="relative flex-1 min-w-56">
               <Phone className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
@@ -526,7 +606,7 @@ export function AssistantDashboard() {
                 className="pr-9"
               />
             </div>
-            <Badge variant="secondary">{filteredOverdue.length} عميل متأخر</Badge>
+            <Badge variant="secondary">{filteredOverdue.length} عميل للمراجعة</Badge>
           </div>
 
           <div className="overflow-x-auto">
@@ -534,10 +614,10 @@ export function AssistantDashboard() {
               <thead>
                 <tr className="text-right text-muted-foreground border-b">
                   <th className="p-2">العميل</th>
-                  <th className="p-2 dir-ltr tabular-nums">الرصيد المستحق</th>
+                  <th className="p-2 dir-ltr tabular-nums">إجمالي رصيد العميل</th>
                   <th className="p-2 dir-ltr tabular-nums">سقف المديونية</th>
-                  <th className="p-2 dir-ltr tabular-nums">أيام التأخير</th>
-                  <th className="p-2">آخر عملية بيع</th>
+                  <th className="p-2 dir-ltr tabular-nums">أيام منذ الاستحقاق</th>
+                  <th className="p-2">أقدم استحقاق</th>
                   <th className="p-2">الهاتف</th>
                   <th className="p-2">الإجراء</th>
                 </tr>
@@ -553,13 +633,14 @@ export function AssistantDashboard() {
                       {formatCurrency(customer.creditLimitYer)}
                     </td>
                     <td className="p-2 dir-ltr tabular-nums">{customer.daysOverdue} يوم</td>
-                    <td className="p-2 text-xs text-muted-foreground">
-                      {customer.lastSaleAt ?? "—"}
-                    </td>
+                    <td className="p-2 text-xs text-muted-foreground">{customer.oldestDueDate}</td>
                     <td className="p-2 text-xs text-muted-foreground">{customer.phone ?? "—"}</td>
                     <td className="p-2">
                       <Button size="sm" onClick={() => handleSendOverdueReminder(customer)}>
                         إرسال تذكير واتساب
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => handleSendOffer(customer)}>
+                        إعداد عرض
                       </Button>
                     </td>
                   </tr>
@@ -567,7 +648,56 @@ export function AssistantDashboard() {
                 {filteredOverdue.length === 0 && (
                   <tr>
                     <td colSpan={7} className="p-8 text-center text-muted-foreground">
-                      لا توجد عملاء متأخرين في السداد
+                      لا توجد فواتير تجاوزت استحقاقها للمراجعة
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="balances" className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            أرصدة العملاء الموجبة، بما فيها الأرصدة التي لا يتوفر لها تاريخ استحقاق. راجع كشف العميل
+            قبل إرسال أي تذكير.
+          </p>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-right border-b">
+                  <th className="p-2">العميل</th>
+                  <th className="p-2">إجمالي الرصيد</th>
+                  <th className="p-2">آخر بيع</th>
+                  <th className="p-2">الإجراءات</th>
+                </tr>
+              </thead>
+              <tbody>
+                {balanceCustomers.map((customer) => (
+                  <tr key={customer.id} className="border-b">
+                    <td className="p-2">{customer.name}</td>
+                    <td className="p-2">{formatCurrency(customer.balanceYer)}</td>
+                    <td className="p-2">{customer.lastSaleAt ?? "—"}</td>
+                    <td className="p-2">
+                      <div className="flex flex-wrap gap-1">
+                        <Button size="sm" onClick={() => handleSendOverdueReminder(customer)}>
+                          إعداد تذكير
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleSendOffer(customer)}
+                        >
+                          إعداد عرض
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+                {balanceCustomers.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="p-8 text-center">
+                      {overviewError ? "تعذّر التحقق من الأرصدة" : "لا توجد أرصدة موجبة"}
                     </td>
                   </tr>
                 )}
@@ -592,7 +722,7 @@ export function AssistantDashboard() {
               </thead>
               <tbody>
                 {lowStockItems.map((item) => (
-                  <tr key={item.id} className="border-b last:border-0">
+                  <tr key={`${item.id}:${item.warehouseId}`} className="border-b last:border-0">
                     <td className="p-2 font-medium">{item.name}</td>
                     <td className="p-2 dir-ltr tabular-nums">{formatNumber(item.currentQty)}</td>
                     <td className="p-2 dir-ltr tabular-nums">{formatNumber(item.reorderLevel)}</td>
@@ -603,7 +733,7 @@ export function AssistantDashboard() {
                       {item.warehouseName ?? "—"}
                     </td>
                     <td className="p-2">
-                      <Button size="sm" onClick={() => handleSendStockAlert(item)}>
+                      <Button size="sm" onClick={() => void handleSendStockAlert(item)}>
                         إرسال تنبيه واتساب
                       </Button>
                     </td>
@@ -624,12 +754,11 @@ export function AssistantDashboard() {
         {/* Stagnant Stock Tab */}
         <TabsContent value="stagnant" className="space-y-4">
           <div className="flex items-center justify-between mb-3">
-            <Label>عدد الأيام التي consideran بعدها الصنف راكداً:</Label>
+            <Label>عدد الأيام التي يعتبر بعدها الصنف راكداً:</Label>
             <Select
               value={String(stagnantDays)}
               onValueChange={(v) => {
                 setStagnantDays(Number(v));
-                void loadOverview();
               }}
             >
               <SelectTrigger className="w-24">
@@ -658,7 +787,7 @@ export function AssistantDashboard() {
               </thead>
               <tbody>
                 {stagnantItems.map((item) => (
-                  <tr key={item.id} className="border-b last:border-0">
+                  <tr key={`${item.id}:${item.warehouseId}`} className="border-b last:border-0">
                     <td className="p-2 font-medium">{item.name}</td>
                     <td className="p-2 dir-ltr tabular-nums">{formatNumber(item.currentQty)}</td>
                     <td className="p-2 dir-ltr tabular-nums text-warning font-medium">
@@ -671,8 +800,10 @@ export function AssistantDashboard() {
                       {item.warehouseName ?? "—"}
                     </td>
                     <td className="p-2">
-                      <Button size="sm" variant="outline">
-                        مراجعة الصنف
+                      <Button size="sm" variant="outline" asChild>
+                        <Link to="/inventory" search={{ q: item.code || item.name }}>
+                          مراجعة الصنف
+                        </Link>
                       </Button>
                     </td>
                   </tr>
@@ -697,7 +828,6 @@ export function AssistantDashboard() {
               value={String(expiringDays)}
               onValueChange={(v) => {
                 setExpiringDays(Number(v));
-                void loadOverview();
               }}
             >
               <SelectTrigger className="w-24">
@@ -718,7 +848,7 @@ export function AssistantDashboard() {
                 <tr className="text-right text-muted-foreground border-b">
                   <th className="p-2">الصنف</th>
                   <th className="p-2">تاريخ انتهاء الصلاحية</th>
-                  <th className="p-2 dir-ltr tabular-nums">أيام剩余</th>
+                  <th className="p-2 dir-ltr tabular-nums">الأيام المتبقية</th>
                   <th className="p-2 dir-ltr tabular-nums">الكمية الحالية</th>
                   <th className="p-2">المستودع</th>
                   <th className="p-2">الإجراء</th>
@@ -726,7 +856,7 @@ export function AssistantDashboard() {
               </thead>
               <tbody>
                 {expiringItems.map((item) => (
-                  <tr key={item.id} className="border-b last:border-0">
+                  <tr key={`${item.id}:${item.warehouseId}`} className="border-b last:border-0">
                     <td className="p-2 font-medium">{item.name}</td>
                     <td className="p-2 text-sm text-muted-foreground">{item.expiryDate ?? "—"}</td>
                     <td className="p-2 dir-ltr tabular-nums text-destructive font-medium">
@@ -737,8 +867,10 @@ export function AssistantDashboard() {
                       {item.warehouseName ?? "—"}
                     </td>
                     <td className="p-2">
-                      <Button size="sm" variant="outline">
-                        مراجعة الصنف
+                      <Button size="sm" variant="outline" asChild>
+                        <Link to="/inventory" search={{ q: item.code || item.name }}>
+                          مراجعة الصنف
+                        </Link>
                       </Button>
                     </td>
                   </tr>
@@ -757,11 +889,16 @@ export function AssistantDashboard() {
 
         {/* Reports Tab */}
         <TabsContent value="reports" className="space-y-6">
+          {reportsError && (
+            <p role="alert" className="rounded-md border border-destructive p-3 text-destructive">
+              تعذّر تحديث التقارير: {reportsError}. قد تكون البيانات المعروضة قديمة.
+            </p>
+          )}
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <Card>
               <CardHeader>
                 <CardTitle>مبيعات اليوم</CardTitle>
-                <CardDescription>ملخص المبيعات للفترة الحالية</CardDescription>
+                <CardDescription>حسب تاريخ المستند والفرع المحدد</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 {dailyReport ? (
@@ -785,7 +922,9 @@ export function AssistantDashboard() {
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-sm text-muted-foreground">العملاء الجدد</span>
+                      <span className="text-sm text-muted-foreground">
+                        العملاء الذين اشتروا اليوم
+                      </span>
                       <span className="font-bold dir-ltr tabular-nums">
                         {formatNumber(dailyReport.newCustomers)}
                       </span>
@@ -807,7 +946,7 @@ export function AssistantDashboard() {
             <Card>
               <CardHeader>
                 <CardTitle>الأسبوع الحالي</CardTitle>
-                <CardDescription>ملخص المبيعات الأسبوعي</CardDescription>
+                <CardDescription>حسب تاريخ المستند؛ من الاثنين إلى الأحد</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 {weeklyReport && Array.isArray(weeklyReport) === false ? (
@@ -860,8 +999,8 @@ export function AssistantDashboard() {
                 <thead>
                   <tr className="text-right text-muted-foreground border-b">
                     <th className="p-2">الصنف</th>
-                    <th className="p-2 dir-ltr tabular-nums">الكمية</th>
-                    <th className="p-2 dir-ltr tabular-nums">الإيرادات</th>
+                    <th className="p-2 dir-ltr tabular-nums">الكمية بالوحدة الأساسية</th>
+                    <th className="p-2 dir-ltr tabular-nums">قيمة البيع قبل الخصم والضريبة</th>
                   </tr>
                 </thead>
                 <tbody>

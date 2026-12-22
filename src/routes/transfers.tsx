@@ -1,5 +1,6 @@
+import { errorMessage } from "@/lib/utils";
 import { useAuth } from "@/lib/use-auth";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { ArrowLeftRight, Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -8,7 +9,7 @@ import { useInventory } from "@/hooks/use-inventory";
 import { supabase } from "@/integrations/supabase/client";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
+import { sendOrQueueRpc } from "@/lib/offline/rpc-queue";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -42,6 +43,14 @@ function TransfersPage() {
   const [toShelf, setToShelf] = useState("");
   const [amount, setAmount] = useState("");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const [lastTransfer, setLastTransfer] = useState("");
+  const sourceShelves = shelfStock.filter(
+    (row) => row.warehouse_id === from && row.product_id === product && row.quantity > 0,
+  );
+  const source = warehouses.find((row) => row.id === from);
+  const destination = warehouses.find((row) => row.id === to);
+  const selectedProduct = products.find((row) => row.id === product);
   const assignedAtSource = shelfStock
     .filter((row) => row.product_id === product && row.warehouse_id === from)
     .reduce((sum, row) => sum + Number(row.quantity), 0);
@@ -58,8 +67,15 @@ function TransfersPage() {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!canAction("transfers.post")) return;
-    if (!product || !from || !to || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
+    if (busyRef.current || !canAction("transfers.post") || !canField("quantity")) return;
+    const amountToSend = Number(amount);
+    if (
+      !selectedProduct ||
+      !source ||
+      !destination ||
+      !Number.isFinite(amountToSend) ||
+      amountToSend <= 0
+    ) {
       toast.error("أكمل بيانات الصنف والمستودعات والكمية");
       return;
     }
@@ -67,6 +83,11 @@ function TransfersPage() {
       toast.error("اختر رفًا مختلفًا أو مستودعًا مختلفًا");
       return;
     }
+    if (amountToSend > availableAtSource) {
+      toast.error("الكمية تتجاوز الرصيد المتاح في موقع المصدر");
+      return;
+    }
+    busyRef.current = true;
     setBusy(true);
     try {
       const operationId = crypto.randomUUID();
@@ -77,40 +98,22 @@ function TransfersPage() {
         _from_shelf: fromShelf.trim(),
         _to_wh: to,
         _to_shelf: toShelf.trim(),
-        _qty: Number(amount),
+        _qty: amountToSend,
       };
-      if (!navigator.onLine) {
-        await enqueueRpc({ id: operationId, name: "transfer_shelf_stock_offline", args });
-        toast.success("تم حفظ التحويل محليًا للمزامنة عند عودة الاتصال");
-        setAmount("");
-        return;
-      }
-      let error: { message: string } | null = null;
-      try {
-        ({ error } = await supabase.rpc("transfer_shelf_stock_offline", args));
-      } catch (networkError) {
-        if (isTransientNetworkError(networkError)) {
-          await enqueueRpc({ id: operationId, name: "transfer_shelf_stock_offline", args });
-          toast.success("انقطع الاتصال؛ حُفظ التحويل محليًا للمزامنة");
-          setAmount("");
-          return;
-        }
-        throw networkError;
-      }
-      if (error) {
-        if (/network|fetch|offline|failed/i.test(error.message)) {
-          await enqueueRpc({ id: operationId, name: "transfer_shelf_stock_offline", args });
-          toast.success("تعذر الاتصال؛ حُفظ التحويل محليًا للمزامنة");
-          setAmount("");
-          return;
-        }
-        throw error;
-      }
-      toast.success("تم تحويل الكمية بين الرفوف");
+      const result = await sendOrQueueRpc(
+        { id: operationId, name: "transfer_shelf_stock_offline", args },
+        () => supabase.rpc("transfer_shelf_stock_offline", args),
+      );
+      const status = result === "queued" ? "حُفظ التحويل للمزامنة" : "تم تحويل الكمية";
+      setLastTransfer(
+        `${status}: ${amountToSend} ${selectedProduct.unit} من ${source.name} إلى ${destination.name}`,
+      );
+      toast.success(status);
       setAmount("");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "تعذر تنفيذ التحويل");
+      toast.error(errorMessage(error));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -124,7 +127,10 @@ function TransfersPage() {
 
   return (
     <AppShell title="التحويلات المخزنية" roles={["storekeeper"]}>
-      <form onSubmit={submit} className="rounded-xl bg-card shadow-card p-6 grid gap-4 max-w-xl">
+      <form
+        onSubmit={submit}
+        className="rounded-xl bg-card shadow-card p-4 sm:p-6 grid gap-4 max-w-xl"
+      >
         <p className="text-sm text-muted-foreground">
           يمكنك نقل الكمية بين رفوف المستودع نفسه أو بين مستودعين. اترك الرف فارغًا لاستخدام الكمية
           غير الموزعة على رف.
@@ -139,7 +145,7 @@ function TransfersPage() {
               setToShelf("");
             }}
           >
-            <SelectTrigger>
+            <SelectTrigger aria-label="الصنف المراد تحويله">
               <SelectValue placeholder="اختر الصنف" />
             </SelectTrigger>
             <SelectContent>
@@ -151,7 +157,7 @@ function TransfersPage() {
             </SelectContent>
           </Select>
         </div>
-        <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2">
+        <div className="grid sm:grid-cols-[1fr_auto_1fr] items-end gap-2">
           <div className="space-y-1">
             <Label>من</Label>
             <Select
@@ -161,7 +167,7 @@ function TransfersPage() {
                 setFromShelf("");
               }}
             >
-              <SelectTrigger>
+              <SelectTrigger aria-label="مستودع المصدر">
                 <SelectValue placeholder="المصدر" />
               </SelectTrigger>
               <SelectContent>
@@ -173,11 +179,17 @@ function TransfersPage() {
               </SelectContent>
             </Select>
           </div>
-          <ArrowLeftRight className="size-5 mb-2.5 text-muted-foreground" />
+          <ArrowLeftRight className="hidden size-5 mb-2.5 text-muted-foreground sm:block" />
           <div className="space-y-1">
             <Label>إلى</Label>
-            <Select value={to} onValueChange={setTo}>
-              <SelectTrigger>
+            <Select
+              value={to}
+              onValueChange={(value) => {
+                setTo(value);
+                setToShelf("");
+              }}
+            >
+              <SelectTrigger aria-label="مستودع الوجهة">
                 <SelectValue placeholder="الوجهة" />
               </SelectTrigger>
               <SelectContent>
@@ -192,12 +204,21 @@ function TransfersPage() {
         </div>
         <div className="grid sm:grid-cols-2 gap-3">
           <div className="space-y-1">
-            <Label>رف المصدر</Label>
+            <Label htmlFor="transfer-origin-shelf">رف المصدر</Label>
             <Input
+              id="transfer-origin-shelf"
+              list={canField("shelf") ? "transfer-source-shelves" : undefined}
               value={fromShelf}
               onChange={(e) => setFromShelf(e.target.value)}
               placeholder="اتركه فارغًا للكمية غير الموزعة"
             />
+            {canField("shelf") && (
+              <datalist id="transfer-source-shelves">
+                {sourceShelves.map((row) => (
+                  <option key={row.shelf} value={row.shelf} />
+                ))}
+              </datalist>
+            )}
           </div>
           <div className="space-y-1">
             <Label>رف الوجهة</Label>
@@ -216,16 +237,24 @@ function TransfersPage() {
           </p>
         )}
         <div className="space-y-1">
-          <Label>الكمية</Label>
+          <Label htmlFor="transfer-amount">
+            الكمية {selectedProduct ? `(${selectedProduct.unit})` : ""}
+          </Label>
           <Input
+            id="transfer-amount"
             type="number"
-            min="0.01"
+            min="0"
             step="any"
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
             required
           />
         </div>
+        {lastTransfer && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {lastTransfer}
+          </p>
+        )}
         <Button
           type="submit"
           disabled={
@@ -234,7 +263,9 @@ function TransfersPage() {
             busy ||
             !product ||
             !from ||
-            !to
+            !to ||
+            Number(amount) <= 0 ||
+            Number(amount) > availableAtSource
           }
         >
           {busy && <Loader2 className="size-4 animate-spin" />} تنفيذ التحويل

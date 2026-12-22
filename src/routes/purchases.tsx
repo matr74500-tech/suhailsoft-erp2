@@ -1,3 +1,5 @@
+import { useScannerSettings } from "@/hooks/use-scanner-settings";
+import { formatSystemDate, useSystemTimezone } from "@/lib/dates";
 import { useAuth } from "@/lib/use-auth";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -94,32 +96,45 @@ function PurchasesPage() {
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<Tables<"purchase_invoices">[]>([]);
   const [historyMore, setHistoryMore] = useState(false);
-  const [historyBusy, setHistoryBusy] = useState(false);
+  const [historyBusy, setHistoryBusy] = useState(true);
+  const [historyWarehouse, setHistoryWarehouse] = useState("all");
+  const [historyError, setHistoryError] = useState(false);
+  const requestId = useRef(0);
+  const tz = useSystemTimezone();
   const [dialogOpen, setDialogOpen] = useState(false);
   const postingRef = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const warehouse = wh || warehouses[0]?.id || "";
+  const warehouse = warehouses.some((item) => item.id === wh) ? wh : (warehouses[0]?.id ?? "");
 
   const loadHistory = useCallback(
     async (signal?: AbortSignal, offset = 0) => {
-      if (offset > 0) setHistoryBusy(true);
+      const requestNumber = ++requestId.current;
+      setHistoryBusy(true);
+      setHistoryError(false);
+      if (!offset) {
+        setHistory([]);
+        setHistoryMore(false);
+      }
       const request = supabase
         .from("purchase_invoices")
         .select("*")
         .order("created_at", { ascending: false })
+        .order("id")
         .range(offset, offset + 9);
       if (invoiceId) request.eq("id", invoiceId);
+      else if (historyWarehouse !== "all") request.eq("warehouse_id", historyWarehouse);
       const { data, error } = await (signal ? request.abortSignal(signal) : request);
-      if (signal?.aborted) return;
+      if (signal?.aborted || requestNumber !== requestId.current) return;
       setHistoryBusy(false);
       if (error) {
+        setHistoryError(true);
         toast.error(`تعذر تحميل سجل المشتريات: ${error.message}`);
         return;
       }
       setHistory((prev) => (offset === 0 ? (data ?? []) : [...prev, ...(data ?? [])]));
       setHistoryMore((data?.length ?? 0) === 10);
     },
-    [invoiceId],
+    [invoiceId, historyWarehouse],
   );
   useEffect(() => {
     const abort = new AbortController();
@@ -144,7 +159,15 @@ function PurchasesPage() {
     });
     setQ("");
   }
+  const scanMode = useScannerSettings("/purchases");
+
   function onCode(code: string) {
+    const mode = scanMode();
+    if (mode === "handled") return;
+    if (mode === "search") {
+      setQ(code);
+      return;
+    }
     const p = findByCode(products, code);
     if (p) addProduct(p);
     else {
@@ -266,7 +289,7 @@ ${priceChanges.join("\n")}`);
           <div>
             <h1 className="text-xl font-bold tracking-tight">فاتورة مشتريات جديدة</h1>
             <p className="text-xs text-muted-foreground">
-              أضف الأصناف بالمسح أو البحث أو استيراد ملف Excel، ثم trحيل الفاتورة لتحديث المخزون.
+              أضف الأصناف بالمسح أو البحث أو استيراد ملف Excel، ثم رحّل الفاتورة لتحديث المخزون.
             </p>
           </div>
           <div className="flex flex-wrap gap-2 sm:flex-nowrap">
@@ -554,7 +577,7 @@ ${priceChanges.join("\n")}`);
 
         {/* History */}
         <div id="purchase-history" className="mt-6 scroll-mt-24">
-          <div className="flex items-center justify-between mb-3">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-bold text-sm">
               {invoiceId ? "فاتورة المشتريات المحددة" : "آخر الفواتير"}
             </h2>
@@ -564,6 +587,21 @@ ${priceChanges.join("\n")}`);
                   عرض آخر الفواتير
                 </Link>
               </Button>
+            )}
+            {!invoiceId && (
+              <Select value={historyWarehouse} onValueChange={setHistoryWarehouse}>
+                <SelectTrigger aria-label="مستودع سجل المشتريات" className="w-full sm:w-52">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">كل المستودعات</SelectItem>
+                  {warehouses.map((item) => (
+                    <SelectItem key={item.id} value={item.id}>
+                      {item.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             )}
             <div className="flex items-center gap-2">
               <Button
@@ -579,14 +617,23 @@ ${priceChanges.join("\n")}`);
                 )}
                 {historyMore ? "عرض المزيد" : "لا مزيد"}
               </Button>
-              <Button variant="outline" size="sm" onClick={() => void loadHistory()}>
+              <Button
+                variant="outline"
+                size="sm"
+                aria-label="تحديث سجل المشتريات"
+                onClick={() => void loadHistory()}
+                disabled={historyBusy}
+              >
                 <RotateCcw className="size-4 ml-2" />
               </Button>
             </div>
           </div>
           <div className="rounded-xl bg-card shadow-card divide-y text-sm">
             {history.map((h) => (
-              <div key={h.id} className="flex gap-3 p-3 hover:bg-muted/50 transition-colors">
+              <div
+                key={h.id}
+                className="flex flex-wrap items-center gap-3 p-3 hover:bg-muted/50 transition-colors"
+              >
                 <Badge variant="outline" className="text-xs px-2 py-1 shrink-0">
                   #{h.number}
                 </Badge>
@@ -600,15 +647,27 @@ ${priceChanges.join("\n")}`);
                   {formatMoney(Number(h.total))}
                 </div>
                 <span className="text-xs text-muted-foreground">
-                  {new Date(h.created_at).toLocaleDateString("ar")}
+                  {formatSystemDate(h.created_at, tz, "date")}
                 </span>
               </div>
             ))}
-            {!history.length && (
+            {historyBusy && !history.length && (
+              <p className="p-6 text-center text-muted-foreground" role="status">
+                جارٍ تحميل سجل المشتريات…
+              </p>
+            )}
+            {historyError && (
+              <p role="alert" className="p-4 text-destructive">
+                تعذّر تحميل سجل المشتريات؛ أعد المحاولة من زر التحديث.
+              </p>
+            )}
+            {!historyBusy && !historyError && !history.length && (
               <div className="p-6 text-center text-muted-foreground flex flex-col items-center gap-2">
                 <Receipt className="size-12 opacity-30" />
                 <p>
-                  {invoiceId ? "لم تظهر فاتورة المشتريات المحددة" : "لا توجد فواتير مشتريات بعد"}
+                  {invoiceId
+                    ? "لم تظهر فاتورة المشتريات المحددة"
+                    : "لا توجد فواتير مشتريات ضمن هذا العرض"}
                 </p>
               </div>
             )}

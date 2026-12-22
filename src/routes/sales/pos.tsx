@@ -1,3 +1,10 @@
+import { useScannerSettings } from "@/hooks/use-scanner-settings";
+import {
+  canIncreaseSaleReservation,
+  firstUnavailableSaleItem,
+  reservedSaleQuantity,
+} from "@/lib/sale-warehouse";
+import { resolveSaleSettings, useSaleSettings } from "@/hooks/use-sale-settings";
 import { useSaleWarehouse } from "@/hooks/use-sale-warehouse";
 import { unitFactor as warehouseUnitFactor } from "@/lib/product-units";
 import { useActiveSaleOwner } from "@/hooks/use-active-sale-owner";
@@ -77,7 +84,6 @@ import type { Tables } from "@/integrations/supabase/types";
 import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
 import { getPrivateSnapshot, savePrivateSnapshot } from "@/lib/offline/inventory-cache";
 import { getWhatsAppSettings, notifySalePosted } from "@/lib/whatsapp-notifications";
-import { calculatePointsEarned, getTierMultiplier, DEFAULT_LOYALTY_SETTINGS } from "@/lib/loyalty";
 import { getEmailSMSSettings, notifySalePostedEmailSMS } from "@/lib/email-sms-notifications";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -201,7 +207,7 @@ function POSScreen() {
   const [warehouseChoice, setWarehouseChoice] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const customerLookup = useSalesCustomers();
-  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
+  const [customerChoice, setSelectedCustomer] = useState<Customer | null | undefined>();
   const [paymentMethod, setPaymentMethod] = useState<string>("cash");
   const [walletOptions, setWalletOptions] = useState<{ id: string; name: string }[]>([]);
   const [splitMode, setSplitMode] = useState(false);
@@ -222,6 +228,11 @@ function POSScreen() {
     customer: Customer | null;
     createdAt: string;
     taxRate: number;
+    warehouseId?: string;
+    paymentMethod?: string;
+    splitMode?: boolean;
+    splits?: SplitPayment[];
+    received?: number | null;
   }>(session?.user.id, "pos");
   const [showHoldDialog, setShowHoldDialog] = useState(false);
   const [showCustomerDialog, setShowCustomerDialog] = useState(false);
@@ -270,16 +281,28 @@ function POSScreen() {
       }),
     );
   }, [products, taxRate]);
-  const selectedWarehouse = warehouses.some((warehouse) => warehouse.id === warehouseChoice)
-    ? warehouseChoice
-    : (warehouses[0]?.id ?? "");
-  const { automatic: autoWarehouse, pick: pickWarehouse } = useSaleWarehouse(
+  const configuredSale = useSaleSettings(session?.user.id);
+  const {
+    customer: selectedCustomer,
+    warehouse: selectedWarehouse,
+    requiresCustomer,
+    requiresWarehouse,
+  } = resolveSaleSettings(
+    configuredSale,
+    "quick",
+    customerLookup.customers,
+    warehouses,
+    customerChoice,
+    warehouseChoice,
+  );
+  const { automatic, pick: pickWarehouse } = useSaleWarehouse(
     session?.user.id,
     canField("quantity"),
     warehouses,
     qty,
     cart,
   );
+  const autoWarehouse = automatic && !requiresWarehouse;
   useEffect(() => {
     const update = () => setOfflineMode(!navigator.onLine);
     update();
@@ -366,12 +389,17 @@ function POSScreen() {
       return false;
     }
     const stock = qty(product.id, warehouseId);
-    const reserved = cart
-      .filter((item) => item.product.id === product.id && item.warehouseId === warehouseId)
-      .reduce((sum, item) => sum + item.qty + item.bonusQty, 0);
-    if (!autoWarehouse && stock < reserved + quantity) {
+    const reserved = reservedSaleQuantity(cart, product.id, warehouseId);
+    if (
+      !Number.isFinite(quantity) ||
+      quantity <= 0 ||
+      (canField("quantity") &&
+        reserved + quantity * warehouseUnitFactor(product, product.unit) > stock)
+    ) {
       toast.error(
-        `مخزون غير كافٍ لـ ${product.name}${canField("quantity") ? ` (متاح: ${stock})` : ""}`,
+        stock <= 0
+          ? `غير متوفر في المخزن المحدد: ${product.name}`
+          : "الكمية تتجاوز مخزون هذا المستودع",
       );
       return false;
     }
@@ -386,15 +414,12 @@ function POSScreen() {
         i.product.id === product.id &&
         i.price === price &&
         i.warehouseId === warehouseId &&
-        (!autoWarehouse || i.unitName === product.unit),
+        i.unitName === product.unit &&
+        i.tier === tier,
     );
     const existing = cart[existingIndex];
     if (existing) {
       const newQty = existing.qty + quantity;
-      if (!autoWarehouse && newQty > stock) {
-        toast.error("الكمية تتجاوز المخزون");
-        return false;
-      }
       setCart((c) =>
         c.map((item, idx) =>
           idx === existingIndex
@@ -438,9 +463,11 @@ function POSScreen() {
       c.map((item) => {
         if (item.id !== id) return item;
         const newQty = Math.max(1, item.qty + delta);
-        const stock = qty(item.product.id, item.warehouseId);
-        if (newQty > stock) {
-          toast.error("الكمية تتجاوز المخزون");
+        if (
+          canField("quantity") &&
+          !canIncreaseSaleReservation(item, { ...item, qty: newQty }, c, qty)
+        ) {
+          toast.error("الكمية تتجاوز مخزون هذا المستودع");
           return item;
         }
         return {
@@ -478,7 +505,21 @@ function POSScreen() {
       customer: selectedCustomer,
       createdAt: new Date().toISOString(),
     };
-    if (!setHeldCarts([{ ...held, taxRate }, ...heldCarts])) return;
+    if (
+      !setHeldCarts([
+        {
+          ...held,
+          taxRate,
+          warehouseId: selectedWarehouse,
+          paymentMethod,
+          splitMode,
+          splits: splitPayments,
+          received: enteredAmount,
+        },
+        ...heldCarts,
+      ])
+    )
+      return;
     setSplitMode(false);
     setSplitPayments([]);
     setPaymentMethod("cash");
@@ -498,6 +539,7 @@ function POSScreen() {
     const catalog = new Map(products.map((p) => [p.id, p]));
     if (
       (held.customer && !customer) ||
+      (held.warehouseId && !warehouses.some((warehouse) => warehouse.id === held.warehouseId)) ||
       held.cart.some(
         (line) =>
           !catalog.has(line.product.id) || !warehouses.some((w) => w.id === line.warehouseId),
@@ -509,7 +551,11 @@ function POSScreen() {
     if (!setHeldCarts(heldCarts.filter((h) => h.id !== held.id))) return false;
     setCart(held.cart.map((line) => ({ ...line, product: catalog.get(line.product.id)! })));
     setTaxRate(held.taxRate);
-    setWarehouseChoice(held.cart[0]?.warehouseId ?? "");
+    setWarehouseChoice(held.warehouseId || held.cart[0]?.warehouseId || "");
+    setPaymentMethod(held.paymentMethod ?? "cash");
+    setSplitMode(Boolean(held.splitMode));
+    setSplitPayments(held.splits ?? []);
+    setReceivedAmount(held.received ?? null);
     setSelectedCustomer(customer);
 
     toast.success("تم استرجاع الفاتورة المعلقة");
@@ -570,6 +616,10 @@ function POSScreen() {
       toast.error("السلة فارغة");
       return;
     }
+    if (requiresCustomer && !selectedCustomer) {
+      toast.error("اختر العميل وفق إعدادات البيع");
+      return;
+    }
     if (!selectedWarehouse) {
       toast.error("اختر مستودع");
       return;
@@ -588,6 +638,15 @@ function POSScreen() {
       if (!confirm("لا يوجد عميل محدد. المتابعة كعميل نقدي؟")) return;
     }
 
+    if (canField("quantity")) {
+      const item = firstUnavailableSaleItem(cart, qty);
+      if (item) {
+        toast.error(
+          `رصيد المستودع لا يكفي للصنف ${item.product.name}. راجع الكمية والوحدة قبل الترحيل.`,
+        );
+        return;
+      }
+    }
     postingRef.current = true;
     setIsPosting(true);
     try {
@@ -674,16 +733,6 @@ function POSScreen() {
           } catch {
             // الإرسال عبر واتساب اختياري ولا يجب أن يفشل عملية البيع
           }
-          // كسب نقاط الولاء للعميل بعد نجاح البيع
-          try {
-            if (selectedCustomer?.id && totals.total > 0) {
-              const pointsEarned = calculatePointsEarned(totals.total, DEFAULT_LOYALTY_SETTINGS, 1);
-              // في الإصدار المستقبلي، يتم حفظ النقاط في جدول customer_loyalty
-              // ويتم جلب مستوى العميل لحساب مضاعف النقاط
-            }
-          } catch {
-            // نقاط الولاء اختيارية ولا يجب أن تفشل عملية البيع
-          }
           // إرسال إشعارات البريد الإلكتروني و SMS للعميل بعد نجاح البيع
           try {
             if (selectedCustomer?.id) {
@@ -765,7 +814,7 @@ function POSScreen() {
         }
       }
       setCart([]);
-      setSelectedCustomer(null);
+      setSelectedCustomer(undefined);
       setReceivedAmount(null);
       setShowPayment(false);
       setPaymentMethod("cash");
@@ -827,7 +876,15 @@ function POSScreen() {
     win.document.close();
   }
 
+  const scanMode = useScannerSettings("/sales");
+
   function handleBarcodeScan(code: string) {
+    const mode = scanMode();
+    if (mode === "handled") return false;
+    if (mode === "search") {
+      setSearchQuery(code);
+      return false;
+    }
     const product = findByCode(products, code);
     let focusAmount = false;
     if (product) {

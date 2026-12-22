@@ -93,7 +93,7 @@ export const Route = createFileRoute("/notifications")({
 });
 
 function NotificationsPage() {
-  const { canPage } = useAuth();
+  const { canPage, session } = useAuth();
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [settings, setSettings] = useState<Record<NotificationType, { enabled: boolean }>>(
     DEFAULT_NOTIFICATION_SETTINGS,
@@ -101,6 +101,7 @@ function NotificationsPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [preferencesReady, setPreferencesReady] = useState(false);
 
   const canViewNotifications = canPage("notifications");
 
@@ -109,10 +110,11 @@ function NotificationsPage() {
     try {
       const [notifs, settingsData] = await Promise.all([
         fetchNotifications({ limit: 100 }),
-        getNotificationSettings(),
+        getNotificationSettings().catch(() => null),
       ]);
       setNotifications(notifs);
-      setSettings(settingsData);
+      setSettings(settingsData ?? DEFAULT_NOTIFICATION_SETTINGS);
+      setPreferencesReady(Boolean(settingsData));
     } finally {
       setLoading(false);
     }
@@ -124,7 +126,10 @@ function NotificationsPage() {
     }
   }, [loadNotifications, canViewNotifications]);
 
-  const unreadCount = notifications.filter((n) => n.status === "unread").length;
+  const visibleNotifications = notifications.filter(
+    (entry) => settings[entry.type]?.enabled !== false,
+  );
+  const unreadCount = visibleNotifications.filter((n) => n.status === "unread").length;
 
   const handleMarkAsRead = async (notification: NotificationItem) => {
     if (notification.status === "read") return;
@@ -165,24 +170,15 @@ function NotificationsPage() {
   };
 
   const handleToggleSetting = async (type: NotificationType) => {
-    const newEnabled = !settings[type]?.enabled;
-    setSettings((prev) => ({
-      ...prev,
-      [type]: { enabled: newEnabled },
-    }));
+    if (saving || !preferencesReady || !session?.user.id) return;
+    const enabled = !settings[type]?.enabled;
     setSaving(true);
     try {
-      const result = await saveNotificationSettings(settings);
-      if (!result.success) {
-        // revert on failure
-        setSettings((prev) => ({
-          ...prev,
-          [type]: { enabled: !newEnabled },
-        }));
-        toast.error(result.error || "تعذر حفظ الإعداد");
-      } else {
-        toast.success("تم حفظ الإعداد");
-      }
+      await saveNotificationSettings(type, enabled, session.user.id);
+      setSettings((prev) => ({ ...prev, [type]: { enabled } }));
+      toast.success("تم حفظ الإعداد");
+    } catch {
+      toast.error("تعذّر حفظ تفضيل التنبيه. أعد المحاولة.");
     } finally {
       setSaving(false);
     }
@@ -255,8 +251,13 @@ function NotificationsPage() {
         <section aria-label="إعدادات أنواع التنبيهات">
           <h2 className="text-lg font-bold mb-4">إعدادات أنواع التنبيهات</h2>
           <p className="text-sm text-muted-foreground mb-4">
-            اختر أنواع التنبيهات التي تريد تفعيلها أو إيقافها.
+            اختر أنواع التنبيهات التي تظهر في حسابك.
           </p>
+          {!preferencesReady && (
+            <p role="status" className="text-sm text-muted-foreground">
+              تعذّر تحميل التفضيلات. حدّث الصفحة للمحاولة مجددًا.
+            </p>
+          )}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {(Object.keys(DEFAULT_NOTIFICATION_SETTINGS) as NotificationType[]).map((type) => (
               <Card key={type} className="border border-border">
@@ -282,7 +283,7 @@ function NotificationsPage() {
                     size="sm"
                     variant="outline"
                     onClick={() => void handleToggleSetting(type)}
-                    disabled={saving}
+                    disabled={saving || !preferencesReady}
                     aria-pressed={settings[type]?.enabled}
                   >
                     {settings[type]?.enabled ? "مفعل" : "معطل"}
@@ -302,10 +303,12 @@ function NotificationsPage() {
         <section aria-label="قائمة التنبيهات">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-lg font-bold">التنبيهات</h2>
-            <span className="text-sm text-muted-foreground">{notifications.length} تنبيه</span>
+            <span className="text-sm text-muted-foreground">
+              {visibleNotifications.length} تنبيه
+            </span>
           </div>
 
-          {notifications.length === 0 ? (
+          {visibleNotifications.length === 0 ? (
             <Card>
               <CardContent className="p-8 text-center">
                 <Bell className="size-12 mb-3 opacity-50" />
@@ -324,7 +327,7 @@ function NotificationsPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {notifications.map((notification) => (
+                {visibleNotifications.map((notification) => (
                   <TableRow
                     key={notification.id}
                     className="border-b last:border-0 hover:bg-muted/50"

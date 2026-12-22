@@ -185,6 +185,20 @@ const CURATED_SHORTCUTS: (Omit<DashboardShortcut, "group"> & { group: string })[
   { id: "labels", label: "ملصقات الباركود", to: "/labels", icon: "Barcode", group: "tools" },
   { id: "catalog", label: "الكتالوج", to: "/catalog", icon: "FileText", group: "tools" },
   { id: "backup", label: "النسخ الاحتياطي", to: "/backup", icon: "Database", group: "tools" },
+  {
+    id: "whatsapp-notification-settings",
+    label: "إشعارات واتساب",
+    to: "/settings/whatsapp-notifications",
+    icon: "Bell",
+    group: "settings",
+  },
+  {
+    id: "email-sms-notification-settings",
+    label: "البريد والرسائل النصية",
+    to: "/settings/email-sms-notifications",
+    icon: "Bell",
+    group: "settings",
+  },
   { id: "settings", label: "الإعدادات", to: "/settings", icon: "Settings", group: "tools" },
   {
     id: "dashboard",

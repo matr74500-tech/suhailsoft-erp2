@@ -1,3 +1,7 @@
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/lib/use-auth";
+import type { Tables } from "@/integrations/supabase/types";
+import { errorMessage } from "@/lib/utils";
 /**
  * loyalty.tsx
  * صفحة إدارة برنامج الولاء والمكافآت للعملاء.
@@ -7,7 +11,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
 import { Settings, Award, Star, RefreshCw, Edit, Trash2, Plus } from "lucide-react";
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -21,7 +25,6 @@ import {
 } from "@/components/ui/card";
 import {
   DEFAULT_LOYALTY_SETTINGS,
-  DEFAULT_LOYALTY_REWARDS,
   LOYALTY_TIERS,
   type LoyaltySettings,
   type LoyaltyReward,
@@ -54,8 +57,12 @@ export const Route = createFileRoute("/loyalty")({
 });
 
 function LoyaltyPage() {
+  const { canPage, canAction } = useAuth();
+  const canManage = canPage("loyalty") && canAction("settings.manage");
+  const [enabled, setEnabled] = useState(false);
+  const [ready, setReady] = useState(false);
   const [settings, setSettings] = useState<LoyaltySettings>(DEFAULT_LOYALTY_SETTINGS);
-  const [rewards, setRewards] = useState<LoyaltyReward[]>(DEFAULT_LOYALTY_REWARDS);
+  const [rewards, setRewards] = useState<LoyaltyReward[]>([]);
   const [saving, setSaving] = useState(false);
   const [editingReward, setEditingReward] = useState<LoyaltyReward | null>(null);
   const [rewardForm, setRewardForm] = useState<{
@@ -76,13 +83,61 @@ function LoyaltyPage() {
     [settings],
   );
 
+  const load = useCallback(async () => {
+    if (!canPage("loyalty")) return;
+    setReady(false);
+    try {
+      const [program, rows] = await Promise.all([
+        supabase.from("loyalty_program").select("*").eq("id", 1).single(),
+        supabase.from("loyalty_rewards").select("*").order("name"),
+      ]);
+      if (program.error) throw program.error;
+      if (rows.error) throw rows.error;
+      const data = program.data;
+      setEnabled(data.enabled);
+      setSettings({
+        ...DEFAULT_LOYALTY_SETTINGS,
+        pointsPerYer: Number(data.points_per_yer),
+        minPointsForRedeem: data.min_points,
+        yerValuePerPoint: Number(data.yer_per_point),
+        maxDiscountPercentFromPoints: Number(data.max_discount_percent),
+      });
+      setRewards(
+        rows.data.map((r) => ({
+          ...r,
+          pointsCost: r.points_cost,
+          type: r.type as LoyaltyReward["type"],
+        })),
+      );
+      setReady(true);
+    } catch (error) {
+      toast.error(`تعذّر تحميل برنامج الولاء: ${errorMessage(error)}`);
+    }
+  }, [canPage]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
   async function handleSaveSettings() {
+    if (!ready || !canManage || saving) return;
     setSaving(true);
     try {
-      // في الإصدار المستقبلي، يتم حفظ الإعدادات في جدول share_settings أو جدول مخصص
-      toast.success("تم حفظ إعدادات برنامج الولاء بنجاح");
-    } catch {
-      toast.error("فشل حفظ الإعدادات");
+      const { error } = await supabase
+        .from("loyalty_program")
+        .update({
+          enabled,
+          points_per_yer: settings.pointsPerYer,
+          min_points: settings.minPointsForRedeem,
+          yer_per_point: settings.yerValuePerPoint,
+          max_discount_percent: settings.maxDiscountPercentFromPoints,
+        })
+        .eq("id", 1)
+        .select("id")
+        .single();
+      if (error) throw error;
+      toast.success("تم حفظ إعدادات برنامج الولاء");
+    } catch (error) {
+      toast.error(`فشل حفظ الإعدادات: ${errorMessage(error)}`);
     } finally {
       setSaving(false);
     }
@@ -110,37 +165,83 @@ function LoyaltyPage() {
     });
   }
 
-  function deleteReward(id: string) {
-    if (!window.confirm("هل أنت متأكد من حذف هذه المكافأة؟")) return;
-    setRewards((prev) => prev.filter((r) => r.id !== id));
-    toast.success("تم حذف المكافأة");
+  async function updateReward(
+    id: string | undefined,
+    payload: Omit<Tables<"loyalty_rewards">, "id">,
+  ) {
+    if (!ready || !canManage || saving) return false;
+    setSaving(true);
+    try {
+      const table = supabase.from("loyalty_rewards");
+      const query = id ? table.update(payload).eq("id", id) : table.insert(payload);
+      const { data, error } = await query.select().single();
+      if (error) throw error;
+      const reward = {
+        ...data,
+        pointsCost: data.points_cost,
+        type: data.type as LoyaltyReward["type"],
+      };
+      setRewards((previous) =>
+        id ? previous.map((item) => (item.id === id ? reward : item)) : [...previous, reward],
+      );
+      toast.success("تم حفظ المكافأة");
+      return true;
+    } catch (error) {
+      toast.error(`تعذّر حفظ المكافأة: ${errorMessage(error)}`);
+      return false;
+    } finally {
+      setSaving(false);
+    }
   }
 
-  function saveReward() {
+  async function deleteReward(id: string) {
+    if (!canManage || !ready || saving || !window.confirm("هل تريد حذف هذه المكافأة؟")) return;
+    setSaving(true);
+    try {
+      const { error } = await supabase
+        .from("loyalty_rewards")
+        .delete()
+        .eq("id", id)
+        .select("id")
+        .single();
+      if (error) throw error;
+      setRewards((prev) => prev.filter((reward) => reward.id !== id));
+      toast.success("تم حذف المكافأة");
+    } catch (error) {
+      toast.error(`تعذّر الحذف. إذا كانت المكافأة مرتبطة بفاتورة، عطّلها. ${errorMessage(error)}`);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function saveReward() {
     if (!rewardForm) return;
-    const pointsCost = Number(rewardForm.pointsCost);
+    const name = rewardForm.name.trim();
+    const description = rewardForm.description.trim();
+    const points_cost = Number(rewardForm.pointsCost);
     const value = Number(rewardForm.value);
-    if (!rewardForm.name || !rewardForm.description || !pointsCost || !value) {
-      toast.error("يرجى تعبئة جميع الحقول");
+    if (
+      !name ||
+      !description ||
+      !Number.isInteger(points_cost) ||
+      points_cost <= 0 ||
+      !Number.isFinite(value) ||
+      value <= 0
+    ) {
+      toast.error("أدخل اسمًا ووصفًا وقيمة صالحة وعدد نقاط صحيحًا");
       return;
     }
-    const newReward: LoyaltyReward = {
-      id: editingReward?.id || `reward_${Date.now()}`,
-      name: rewardForm.name,
-      description: rewardForm.description,
-      pointsCost,
-      type: rewardForm.type,
-      value,
-      active: true,
-    };
-    setRewards((prev) =>
-      editingReward
-        ? prev.map((r) => (r.id === editingReward!.id ? newReward : r))
-        : [...prev, newReward],
-    );
-    setRewardForm(null);
-    setEditingReward(null);
-    toast.success(editingReward ? "تم تعديل المكافأة" : "تم إضافة المكافأة");
+    if (
+      await updateReward(editingReward?.id, {
+        name,
+        description,
+        points_cost,
+        value,
+        type: rewardForm.type,
+        active: editingReward?.active ?? true,
+      })
+    )
+      cancelReward();
   }
 
   function cancelReward() {
@@ -149,8 +250,16 @@ function LoyaltyPage() {
   }
 
   function toggleReward(id: string) {
-    setRewards((prev) => prev.map((r) => (r.id === id ? { ...r, active: !r.active } : r)));
-    toast.success("تم تحديث حالة المكافأة");
+    const reward = rewards.find((item) => item.id === id);
+    if (reward)
+      void updateReward(id, {
+        name: reward.name,
+        description: reward.description,
+        points_cost: reward.pointsCost,
+        type: reward.type,
+        value: reward.value,
+        active: !reward.active,
+      });
   }
 
   return (
@@ -163,18 +272,38 @@ function LoyaltyPage() {
               إدارة نقاط الولاء، مستويات العضوية، والمكافآت المتاحة للعملاء.
             </p>
           </div>
-          <Button onClick={handleSaveSettings} disabled={saving} className="hidden sm:block">
+          <Button onClick={handleSaveSettings} disabled={saving || !ready || !canManage}>
             {saving ? "جارٍ الحفظ..." : "حفظ الإعدادات"}
           </Button>
         </div>
 
+        {!ready && (
+          <Button variant="outline" onClick={() => void load()}>
+            إعادة تحميل الإعدادات
+          </Button>
+        )}
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={enabled}
+            disabled={!ready || !canManage || saving}
+            onChange={(event) => setEnabled(event.target.checked)}
+          />{" "}
+          تفعيل اكتساب النقاط واستبدالها للعمليات الجديدة
+        </label>
+        <p className="text-sm text-muted-foreground">
+          تُحتسب النقاط عند الترحيل. مكافآت الخصم قابلة للاستبدال من البيع السريع، ويعدّل المرتجع
+          المرتبط رصيد النقاط. مكافآت المنتج المجاني والقسائم تُدار هنا دون تطبيق تلقائي.
+        </p>
         {/* إعدادات البرنامج */}
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <Settings className="size-5" /> إعدادات برنامج الولاء
             </CardTitle>
-            <CardDescription>configuración لكيفية كسب العملاء للنقاط واستبدالها.</CardDescription>
+            <CardDescription>
+              حدد طريقة اكتساب العملاء للنقاط وقيمتها وحد الاستبدال.
+            </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid gap-4 md:grid-cols-2">
@@ -284,7 +413,7 @@ function LoyaltyPage() {
             <div className="flex items-center justify-between">
               <Button
                 onClick={addReward}
-                disabled={rewardForm !== null}
+                disabled={rewardForm !== null || !ready || !canManage || saving}
                 variant="outline"
                 size="sm"
               >
@@ -363,7 +492,9 @@ function LoyaltyPage() {
                   <Button variant="outline" onClick={cancelReward}>
                     إلغاء
                   </Button>
-                  <Button onClick={saveReward}>{editingReward ? "تعديل" : "إضافة"}</Button>
+                  <Button onClick={saveReward} disabled={!ready || !canManage || saving}>
+                    {editingReward ? "تعديل" : "إضافة"}
+                  </Button>
                 </CardFooter>
               </Card>
             )}
@@ -386,7 +517,7 @@ function LoyaltyPage() {
                       variant="outline"
                       size="sm"
                       onClick={() => editReward(reward)}
-                      disabled={rewardForm !== null}
+                      disabled={rewardForm !== null || !ready || !canManage || saving}
                     >
                       <Edit className="size-3" />
                     </Button>
@@ -394,7 +525,7 @@ function LoyaltyPage() {
                       variant="outline"
                       size="sm"
                       onClick={() => toggleReward(reward.id)}
-                      disabled={rewardForm !== null}
+                      disabled={rewardForm !== null || !ready || !canManage || saving}
                     >
                       {reward.active ? "تعطيل" : "تفعيل"}
                     </Button>
@@ -402,7 +533,7 @@ function LoyaltyPage() {
                       variant="destructive"
                       size="sm"
                       onClick={() => deleteReward(reward.id)}
-                      disabled={rewardForm !== null}
+                      disabled={rewardForm !== null || !ready || !canManage || saving}
                     >
                       <Trash2 className="size-3" />
                     </Button>

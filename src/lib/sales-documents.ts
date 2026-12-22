@@ -382,3 +382,14 @@ export function getDiscountPermissionLabel(userRole: string): string {
   }
   return "غير مسموح";
 }
+
+export async function convertCompanionSalesDocument(kind: "quote" | "order", id: string) {
+  const { data, error } = await supabase.rpc("convert_companion_sales_document", {
+    _kind: kind,
+    _id: id,
+  });
+  if (error) throw error;
+  const row = data?.[0];
+  if (!row) throw new Error("لم تُنشأ مسودة الفاتورة");
+  return row;
+}

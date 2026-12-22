@@ -1,3 +1,6 @@
+import { supabase } from "@/integrations/supabase/client";
+import { addDaysISO, todayISO, useSystemTimezone } from "@/lib/dates";
+import { formatCurrency } from "@/lib/arabic";
 /**
  * dashboard.tsx
  * صفحة لوحة التحكم المتقدمة (KPI Dashboard).
@@ -6,7 +9,7 @@
  * تظهر المؤشرات الرئيسية للمبيعات والمخزون والعملاء مع رسم بياني.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/use-auth";
@@ -43,30 +46,76 @@ export const Route = createFileRoute("/dashboard")({
 });
 
 function DashboardPage() {
-  const { canPage } = useAuth();
+  const { canPage, canField } = useAuth();
   const [kpis, setKpis] = useState<DashboardKPIs | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const loadKPIs = useCallback(async () => {
-    setLoading(true);
-    try {
-      const data = await fetchDashboardKPIs();
-      setKpis(data);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
+  const [period, setPeriod] = useState<"today" | "week" | "month">("today");
+  const [collections, setCollections] = useState<number | null>(null);
+  const [receiptError, setReceiptError] = useState(false);
+  const tz = useSystemTimezone();
+  const to = todayISO(tz);
+  const from =
+    period === "today"
+      ? to
+      : period === "week"
+        ? addDaysISO(to, -((new Date(to + "T00:00:00Z").getUTCDay() + 6) % 7))
+        : to.slice(0, 7) + "-01";
+  const canViewCash = canPage("cash");
+  const currentCollectionRequest = useRef(0);
 
+  const loadCollections = useCallback(async () => {
+    const request = ++currentCollectionRequest.current;
+    if (!canViewCash) return;
+    setCollections(null);
+    setReceiptError(false);
+    try {
+      const { data, error } = await supabase.rpc("dashboard_receipt_collections", {
+        _from: from,
+        _to: to,
+      });
+      if (error) throw error;
+      if (currentCollectionRequest.current === request) setCollections(data);
+    } catch {
+      if (currentCollectionRequest.current === request) setReceiptError(true);
+    }
+  }, [canViewCash, from, to]);
   useEffect(() => {
-    void loadKPIs();
-  }, [loadKPIs]);
+    void loadCollections();
+  }, [loadCollections]);
 
   const canViewSales = canPage("sales");
   const canViewInventory = canPage("inventory");
   const canViewCustomers = canPage("customers");
   const canViewReports = canPage("reports");
+
+  const canViewShortages = canViewInventory && canField("quantity") && canField("reorder_level");
+  const canViewReorders = canPage("reorders");
+  const loadKPIs = useCallback(async () => {
+    setLoading(true);
+    setRefreshing(true);
+    try {
+      const data = await fetchDashboardKPIs({
+        sales: canViewSales,
+        customers: canViewCustomers,
+        inventory: canViewInventory,
+        shortages: canViewShortages,
+        reorders: canViewReorders,
+      });
+      setKpis(data);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [canViewSales, canViewCustomers, canViewInventory, canViewShortages, canViewReorders]);
+
+  useEffect(() => {
+    void loadKPIs();
+  }, [loadKPIs]);
+
+  const selectedSales =
+    kpis?.[period === "today" ? "todaySales" : period === "week" ? "weekSales" : "monthSales"];
 
   if (loading) {
     return (
@@ -106,7 +155,10 @@ function DashboardPage() {
             </p>
           </div>
           <Button
-            onClick={() => void loadKPIs()}
+            onClick={() => {
+              void loadKPIs();
+              void loadCollections();
+            }}
             disabled={refreshing}
             className="flex items-center gap-2"
           >
@@ -115,17 +167,82 @@ function DashboardPage() {
           </Button>
         </div>
 
+        <section className="space-y-3" aria-label="متابعة الإدارة">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-lg font-bold">متابعة الإدارة</h2>
+            <div className="flex flex-wrap gap-1" aria-label="الفترة">
+              {(["today", "week", "month"] as const).map((key) => (
+                <Button
+                  key={key}
+                  type="button"
+                  size="sm"
+                  variant={period === key ? "default" : "outline"}
+                  aria-pressed={period === key}
+                  onClick={() => setPeriod(key)}
+                >
+                  {{ today: "اليوم", week: "الأسبوع", month: "الشهر" }[key]}
+                </Button>
+              ))}
+            </div>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            الفترة من {from} إلى {to}. النواقص والاستحقاقات تعرض الوضع الحالي.
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {canViewSales && (
+              <SummaryLink
+                to="/sales"
+                title="المبيعات"
+                value={
+                  selectedSales?.dateRange
+                    ? formatCurrency(selectedSales.totalSales)
+                    : "تعذّر التحميل"
+                }
+              />
+            )}
+            {canViewCash && (
+              <SummaryLink
+                to="/cash"
+                title="سندات القبض المرحلة"
+                value={
+                  receiptError
+                    ? "تعذّر التحميل"
+                    : collections == null
+                      ? "—"
+                      : formatCurrency(collections)
+                }
+              />
+            )}
+            {canViewShortages && (
+              <SummaryLink
+                to={canPage("alerts") ? "/alerts" : "/inventory"}
+                title="تنبيهات النقص"
+                value={String(kpis.lowStockCount)}
+              />
+            )}
+            {canViewCustomers && canViewSales && (
+              <SummaryLink
+                to="/customers"
+                title="استحقاقات تحتاج مراجعة"
+                value={String(kpis.overdueCustomersCount)}
+              />
+            )}
+          </div>
+        </section>
+
         {/* KPI Cards */}
         <DashboardStats kpis={kpis} />
 
         {/* Charts & Insights Section */}
         <div className="grid gap-6 lg:grid-cols-3">
           {/* Sales chart - takes 2 columns */}
-          <div className="lg:col-span-2">
+          <div className="lg:col-span-2" hidden={!canViewSales}>
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                 <CardTitle className="text-sm font-bold">مبيعات الأيام السبعة الماضية</CardTitle>
-                <Badge variant="secondary">{kpis.todaySales.dateRange}</Badge>
+                <Badge variant="secondary">
+                  {kpis.dailySalesChart[0]?.date ?? "—"} إلى {to}
+                </Badge>
               </CardHeader>
               <CardContent>
                 <DashboardSalesChart data={kpis.dailySalesChart} />
@@ -134,7 +251,7 @@ function DashboardPage() {
           </div>
 
           {/* Top products */}
-          <div className="lg:col-span-1">
+          <div className="lg:col-span-1" hidden={!canViewSales || !canViewInventory}>
             <Card>
               <CardHeader>
                 <CardTitle className="text-sm font-bold">أفضل الأصناف مبيعاً (الشهر)</CardTitle>
@@ -145,14 +262,16 @@ function DashboardPage() {
                     <table className="w-full text-sm">
                       <tbody>
                         {kpis.topProducts.map((p, i) => (
-                          <tr key={p.name} className="border-b last:border-0">
+                          <tr key={p.id} className="border-b last:border-0">
                             <td className="p-2 text-right">
                               <div className="font-medium text-sm">{p.name}</div>
                               <div className="text-xs text-muted-foreground">
                                 {p.code ?? "بدون رمز"}
                               </div>
                             </td>
-                            <td className="p-2 dir-ltr tabular-nums text-sm">{p.qty} قطعة</td>
+                            <td className="p-2 dir-ltr tabular-nums text-sm">
+                              {p.qty} {p.unit}
+                            </td>
                             <td className="p-2 dir-ltr tabular-nums text-sm text-muted-foreground">
                               {p.revenue.toLocaleString("en-US", {
                                 minimumFractionDigits: 2,
@@ -174,7 +293,7 @@ function DashboardPage() {
           </div>
 
           {/* Top customers */}
-          <div className="lg:col-span-1">
+          <div className="lg:col-span-1" hidden={!canViewSales || !canViewCustomers}>
             <Card>
               <CardHeader>
                 <CardTitle className="text-sm font-bold">أفضل العملاء (الشهر)</CardTitle>
@@ -317,5 +436,25 @@ function ArrowRight({ className }: { className?: string }) {
       <path d="m12 5 7 7" />
       <path d="m12 19 7-7" />
     </svg>
+  );
+}
+
+function SummaryLink({
+  to,
+  title,
+  value,
+}: {
+  to: "/sales" | "/cash" | "/inventory" | "/alerts" | "/customers";
+  title: string;
+  value: string;
+}) {
+  return (
+    <Link
+      to={to}
+      className="block rounded-xl border bg-card p-4 hover:bg-muted focus-visible:outline focus-visible:outline-primary"
+    >
+      <span className="block text-sm text-muted-foreground">{title}</span>
+      <strong className="block text-lg tabular-nums">{value}</strong>
+    </Link>
   );
 }

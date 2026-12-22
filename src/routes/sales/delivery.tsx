@@ -1,4 +1,10 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import {
+  escapeCompanionPrint,
+  persistCompanionSalesDocument,
+  restoreCompanionItems,
+} from "@/lib/companion-sales";
+import { matchesSearch } from "@/lib/arabic";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   Search,
@@ -192,11 +198,17 @@ function DeliveryNotesPage() {
   const [selectedRep, setSelectedRep] = useState<string>("");
   const [selectedWarehouse, setSelectedWarehouse] = useState<string>("");
   const [selectedInvoice, setSelectedInvoice] = useState<SalesInvoice | null>(null);
+  const [savedSourceInvoiceId, setSavedSourceInvoiceId] = useState<string | null>(null);
   const [deliveryDate, setDeliveryDate] = useDefaultTodayDate();
   const [driverName, setDriverName] = useState("");
   const [vehicleNo, setVehicleNo] = useState("");
   const [deliveryAddress, setDeliveryAddress] = useState("");
   const [notes, setNotes] = useState("");
+  const [recordsQuery, setRecordsQuery] = useState("");
+  const [customerQuery, setCustomerQuery] = useState("");
+  const [recordsError, setRecordsError] = useState("");
+  const mutation = useRef(false);
+  const pendingId = useRef<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [showInvoiceSearch, setShowInvoiceSearch] = useState(false);
   const [showProductSearch, setShowProductSearch] = useState(false);
@@ -216,7 +228,9 @@ function DeliveryNotesPage() {
       .order("created_at", { ascending: false })
       .limit(100);
     if (filterStatus !== "all") query = query.eq("status", filterStatus);
-    const { data } = await query;
+    const { data, error } = await query;
+    setRecordsError(error ? errorMessage(error) : "");
+    if (error) return;
     setDeliveryNotes(data ?? []);
   }, [filterStatus]);
 
@@ -243,9 +257,11 @@ function DeliveryNotesPage() {
       setCustomers(c.data ?? []);
       setReps(r.data ?? []);
       setWarehouses(w.data ?? []);
-      if (w.data?.[0]) setSelectedWarehouse(w.data[0].id);
+      if (w.data?.[0]) setSelectedWarehouse((current) => current || w.data?.[0]?.id || "");
     });
-    loadDeliveryNotes();
+  }, []);
+  useEffect(() => {
+    void loadDeliveryNotes();
   }, [loadDeliveryNotes]);
 
   useEffect(() => {
@@ -273,13 +289,13 @@ function DeliveryNotesPage() {
     );
   }, [invoices, searchQuery]);
 
-  const filteredNotes = useMemo(() => {
-    if (!searchQuery.trim()) return deliveryNotes;
-    const q = searchQuery.trim().toLowerCase();
-    return deliveryNotes.filter(
-      (dn) => dn.number?.toString().includes(q) || dn.customer_name?.toLowerCase().includes(q),
-    );
-  }, [deliveryNotes, searchQuery]);
+  const filteredNotes = useMemo(
+    () =>
+      deliveryNotes.filter((row) =>
+        matchesSearch([String(row.number), row.customer_name], recordsQuery),
+      ),
+    [deliveryNotes, recordsQuery],
+  );
 
   const totals = useMemo(() => {
     let subtotal = 0;
@@ -393,64 +409,92 @@ function DeliveryNotesPage() {
       vehicle_no: vehicleNo,
       delivery_address: deliveryAddress,
       sales_rep_id: selectedRep || null,
-      source_invoice_id: selectedInvoice?.id ?? null,
+      source_invoice_id: selectedInvoice?.id ?? savedSourceInvoiceId,
     };
   }
 
-  async function saveDraft() {
-    if (!cart.length) {
-      toast.error("أضف أصنافاً أولاً");
+  async function persistDocument(target: typeof status = status) {
+    if (mutation.current) return;
+    if (!canAction("sales.draft")) {
+      toast.error("غير مصرح بحفظ المستند");
       return;
     }
-    if (!selectedWarehouse) {
-      toast.error("اختر مستودع");
+    if (!cart.length || !warehouses.some((row) => row.id === selectedWarehouse)) {
+      toast.error("اختر المستودع وأضف أصنافًا أولًا");
       return;
     }
+    mutation.current = true;
     setIsSaving(true);
     try {
-      const payload = buildPayload("draft");
-      if (deliveryId) {
-        await supabase.from("delivery_notes").update(payload).eq("id", deliveryId);
-        await supabase.from("delivery_note_items").delete().eq("delivery_id", deliveryId);
-      } else {
-        const { data: inv } = await supabase
-          .from("delivery_notes")
-          .insert(payload)
-          .select()
-          .single();
-        if (!inv) throw new Error("فشل الحفظ");
-        setDeliveryId(inv.id);
-        setDeliveryNumber(inv.number?.toString() || "");
-      }
-      const items = cart.map((item, idx) => ({
-        delivery_id: deliveryId!,
-        product_id: item.product.id,
-        quantity: item.qty,
-        unit_price_yer: item.price,
-        price_tier: item.tier,
-        total_yer: item.price * item.qty,
-      }));
-      await supabase.from("delivery_note_items").insert(items);
-      toast.success("حُفظ كمسودة");
-      loadDeliveryNotes();
-    } catch (e: unknown) {
-      toast.error(errorMessage(e));
+      const stableId = deliveryId ?? (pendingId.current ??= crypto.randomUUID());
+      const saved = await persistCompanionSalesDocument(
+        "delivery",
+        stableId,
+        buildPayload(target),
+        cart.map((item) => ({
+          product_id: item.product.id,
+          quantity: item.qty,
+          unit_price_yer: item.price,
+          price_tier: item.tier,
+          unit_name: item.unitName,
+          line_discount_yer: 0,
+          note: item.note,
+        })),
+      );
+      setDeliveryId(saved.id);
+      setDeliveryNumber(String(saved.number));
+      setStatus(target);
+      toast.success(target === status ? "تم حفظ المستند وبنوده" : "تم حفظ المستند وتحديث حالته");
+      void loadDeliveryNotes();
+    } catch (error) {
+      toast.error(errorMessage(error));
     } finally {
+      mutation.current = false;
       setIsSaving(false);
     }
   }
+  const saveDraft = () => void persistDocument();
+  const changeStatus = (target: typeof status) => void persistDocument(target);
 
-  async function changeStatus(newStatus: typeof status) {
-    if (!deliveryId) {
-      await saveDraft();
-      if (!deliveryId) return;
+  function openDocument(
+    row: DeliveryNote & { delivery_note_items?: Tables<"delivery_note_items">[] },
+  ) {
+    if (mutation.current) return;
+    if (
+      cart.length &&
+      !window.confirm("فتح مستند آخر؟ احفظ تعديلات المستند الحالي أولًا إذا أردت الاحتفاظ بها.")
+    )
+      return;
+    try {
+      const restored = restoreCompanionItems(
+        row.delivery_note_items ?? [],
+        products,
+        row.warehouse_id,
+        0,
+      );
+      if (row.customer_id && !customers.some((customer) => customer.id === row.customer_id))
+        throw new Error("العميل المرتبط بالمستند غير متاح");
+      pendingId.current = null;
+      setDeliveryId(row.id);
+      setDeliveryNumber(String(row.number));
+      setSelectedCustomer(customers.find((item) => item.id === row.customer_id) ?? null);
+      setSelectedWarehouse(row.warehouse_id);
+      setSelectedRep(row.sales_rep_id ?? "");
+      setNotes(row.notes);
+      setStatus(
+        (DELIVERY_STATUSES.find((option) => option.value === row.status)?.value ??
+          "draft") as typeof status,
+      );
+      setCart(restored);
+      setDeliveryDate(row.delivery_date ?? todayISO(tz));
+      setDriverName(row.driver_name);
+      setVehicleNo(row.vehicle_no);
+      setDeliveryAddress(row.delivery_address);
+      setSelectedInvoice(invoices.find((invoice) => invoice.id === row.source_invoice_id) ?? null);
+      setSavedSourceInvoiceId(row.source_invoice_id);
+    } catch (error) {
+      toast.error(errorMessage(error));
     }
-    await supabase.from("delivery_notes").update({ status: newStatus }).eq("id", deliveryId);
-    setStatus(newStatus);
-    toast.success(
-      `تم تحديث الحالة إلى ${DELIVERY_STATUSES.find((s) => s.value === newStatus)?.label}`,
-    );
-    loadDeliveryNotes();
   }
 
   function printDelivery() {
@@ -473,9 +517,9 @@ function DeliveryNotesPage() {
       </style></head><body onload="window.print()">
         <div class="header"><div><div class="title">إذن تسليم</div><div>#${deliveryNumber}</div></div><div style="text-align:left">${new Date().toLocaleString("ar-SA")}</div></div>
         <div class="info">
-          <div><b>العميل:</b> ${selectedCustomer?.name || "نقدي"}</div>
-          <div><b>المندوب:</b> ${reps.find((r) => r.id === selectedRep)?.name || "-"}</div>
-          <div><b>المستودع:</b> ${warehouses.find((w) => w.id === selectedWarehouse)?.name || "-"}</div>
+          <div><b>العميل:</b> ${escapeCompanionPrint(selectedCustomer?.name || "نقدي")}</div>
+          <div><b>المندوب:</b> ${escapeCompanionPrint(reps.find((r) => r.id === selectedRep)?.name || "-")}</div>
+          <div><b>المستودع:</b> ${escapeCompanionPrint(warehouses.find((w) => w.id === selectedWarehouse)?.name || "-")}</div>
           <div><b>تاريخ التسليم:</b> ${deliveryDate}</div>
           <div><b>السائق:</b> ${driverName || "-"}</div>
           <div><b>المركبة:</b> ${vehicleNo || "-"}</div>
@@ -489,11 +533,11 @@ function DeliveryNotesPage() {
         <tbody>${cart
           .map(
             (item, idx) => `
-          <tr><td>${idx + 1}</td><td>${item.product.name}${item.note ? "<br><small>" + item.note + "</small>" : ""}</td><td>${item.unitName}</td><td>${item.qty}</td><td>${item.price.toFixed(2)}</td><td>${(item.price * item.qty).toFixed(2)}</td></tr>`,
+          <tr><td>${idx + 1}</td><td>${escapeCompanionPrint(item.product.name)}${item.note ? "<br><small>" + escapeCompanionPrint(item.note) + "</small>" : ""}</td><td>${escapeCompanionPrint(item.unitName)}</td><td>${item.qty}</td><td>${item.price.toFixed(2)}</td><td>${(item.price * item.qty).toFixed(2)}</td></tr>`,
           )
           .join("")}</tbody></table>
         <table class="totals"><tr><td>إجمالي الأصناف</td><td>${totals.totalQty}</td></tr><tr class="total-row"><td>إجمالي القيمة</td><td>${totals.subtotal.toFixed(2)}</td></tr></table>
-        ${notes ? `<div><b>ملاحظات:</b> ${notes}</div>` : ""}<script>window.onload=()=>{window.print()}</script></body></html>
+        ${notes ? `<div><b>ملاحظات:</b> ${escapeCompanionPrint(notes)}</div>` : ""}<script>window.onload=()=>{window.print()}</script></body></html>
     `);
     win.document.close();
   }
@@ -503,6 +547,7 @@ function DeliveryNotesPage() {
       toast.error("لا يوجد إذن للنسخ");
       return;
     }
+    pendingId.current = null;
     setDeliveryId(null);
     setDeliveryNumber("");
     setStatus("draft");
@@ -514,11 +559,13 @@ function DeliveryNotesPage() {
     setSelectedCustomer(null);
     setSelectedRep("");
     setSelectedInvoice(null);
+    setSavedSourceInvoiceId(null);
     setDeliveryDate(todayISO(tz));
     setDriverName("");
     setVehicleNo("");
     setDeliveryAddress("");
     setNotes("");
+    pendingId.current = null;
     setDeliveryId(null);
     setDeliveryNumber("");
     setStatus("draft");
@@ -536,7 +583,7 @@ function DeliveryNotesPage() {
             {deliveryNumber && (
               <>
                 {" "}
-                <Badge variant="secondary">#${deliveryNumber}</Badge>{" "}
+                <Badge variant="secondary">#{deliveryNumber}</Badge>{" "}
               </>
             )}
             <Badge className={statusConfig.color}>
@@ -577,7 +624,7 @@ function DeliveryNotesPage() {
                       <Label>العميل *</Label>
                       <div className="flex gap-2">
                         <Select
-                          value={selectedCustomer?.id || ""}
+                          value={selectedCustomer?.id || "cash-customer"}
                           onValueChange={(v) =>
                             setSelectedCustomer(customers.find((c) => c.id === v) || null)
                           }
@@ -586,7 +633,7 @@ function DeliveryNotesPage() {
                             <SelectValue placeholder="اختر عميل" />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="">نقدي</SelectItem>
+                            <SelectItem value="cash-customer">نقدي</SelectItem>
                             {customers.map((c) => (
                               <SelectItem key={c.id} value={c.id}>
                                 {c.name} - ${formatNumber(c.balance_yer || 0)}
@@ -912,6 +959,18 @@ function DeliveryNotesPage() {
                   <CardTitle className="text-lg">أذون محفوظة</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-2">
+                  <Input
+                    aria-label="بحث في سجل المستندات"
+                    placeholder="رقم المستند أو اسم العميل"
+                    value={recordsQuery}
+                    onChange={(event) => setRecordsQuery(event.target.value)}
+                  />
+                  {recordsError && (
+                    <p role="alert" className="py-2 text-destructive">
+                      تعذّر تحميل السجل: {recordsError}
+                    </p>
+                  )}
+
                   <div className="flex gap-2 mb-2">
                     <Select value={filterStatus} onValueChange={setFilterStatus}>
                       <SelectTrigger className="w-40">
@@ -939,13 +998,11 @@ function DeliveryNotesPage() {
                           key={dn.id}
                           variant="outline"
                           className="w-full justify-start gap-3 text-start p-2"
-                          onClick={() => {
-                            /* load */
-                          }}
+                          onClick={() => openDocument(dn)}
                         >
                           <div className="flex-1 text-start">
                             <div className="font-medium text-sm">
-                              #${dn.number} - ${dn.customer_name}
+                              #{dn.number} · {dn.customer_name}
                             </div>
                             <div className="text-xs text-muted-foreground">
                               ${dn.total_qty} صنف • $
@@ -980,7 +1037,7 @@ function DeliveryNotesPage() {
           <div className="space-y-3 p-4">
             <Input
               placeholder="بحث..."
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => setCustomerQuery(e.target.value)}
               autoFocus
             />
             <div className="max-h-64 overflow-y-auto space-y-1">
@@ -995,7 +1052,7 @@ function DeliveryNotesPage() {
                 <User className="h-4 w-4 mr-2" /> نقدي
               </Button>
               {customers
-                .filter((c) => c.name.toLowerCase().includes(searchQuery.toLowerCase()))
+                .filter((c) => c.name.toLowerCase().includes(customerQuery.toLowerCase()))
                 .map((c) => (
                   <Button
                     key={c.id}
@@ -1027,8 +1084,8 @@ function DeliveryNotesPage() {
           <div className="space-y-3 p-4">
             <Input
               placeholder="بحث في الفواتير..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              value={customerQuery}
+              onChange={(e) => setCustomerQuery(e.target.value)}
               autoFocus
             />
             <div className="max-h-96 overflow-y-auto space-y-2">

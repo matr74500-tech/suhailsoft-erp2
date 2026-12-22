@@ -1,3 +1,4 @@
+import { matchesSearch } from "@/lib/arabic";
 import { FinancePageHeader, FinanceStat } from "@/components/FinanceWorkspace";
 import { useState, useEffect, useMemo, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -211,6 +212,7 @@ function CustomerDirectory({
   const [vouchers, setVouchers] = useState<Voucher[]>([]);
 
   const [q, setQ] = useState("");
+  const [balanceFilter, setBalanceFilter] = useState("all");
   const [foundCustomer, setFoundCustomer] = useState<Customer | null>(null);
   const [foundVoucher, setFoundVoucher] = useState<Voucher | null>(null);
   useEffect(() => {
@@ -762,13 +764,16 @@ function CustomerDirectory({
       ).filter(
         (c) =>
           (!customerTarget || c.id === customerTarget) &&
-          (c.name.includes(q) ||
-            c.phone.includes(q) ||
-            c.address.includes(q) ||
-            (c.code && c.code.includes(q))) &&
+          matchesSearch([c.name, c.phone, c.secondary_phone, c.address, c.code], q) &&
+          (balanceFilter === "all" ||
+            (balanceFilter === "due" && c.balance > 0) ||
+            (balanceFilter === "over" &&
+              c.customer_type === "credit" &&
+              c.balance > c.credit_limit) ||
+            (balanceFilter === "credit" && c.balance < 0)) &&
           (!inactiveOnly || isInactiveCustomer(c, inactivityDays)),
       ),
-    [customers, customerTarget, foundCustomer, q, inactiveOnly, inactivityDays],
+    [customers, customerTarget, foundCustomer, q, inactiveOnly, inactivityDays, balanceFilter],
   );
   const inactiveCustomers = customers.filter((customer) =>
     isInactiveCustomer(customer, inactivityDays),
@@ -849,7 +854,7 @@ function CustomerDirectory({
           dir="rtl"
           className="space-y-4"
         >
-          <TabsList className="grid w-full grid-cols-1 sm:grid-cols-4 max-w-md">
+          <TabsList className="grid h-auto w-full grid-cols-2 gap-1 sm:grid-cols-4 [&_button]:whitespace-normal">
             <TabsTrigger value="directory">دليل العملاء</TabsTrigger>
             <TabsTrigger value="crm">التحليل والمتابعة (CRM)</TabsTrigger>
             <TabsTrigger value="vouchers">سندات القبض والصرف</TabsTrigger>
@@ -859,15 +864,27 @@ function CustomerDirectory({
           {/* Directory */}
           <TabsContent value="directory" className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="relative flex-1 min-w-[260px]">
+              <div className="relative min-w-0 flex-1 basis-60">
                 <Search className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
                 <Input
                   className="pr-10 h-10 bg-card"
-                  placeholder="ابحث باسم العميل أو رقم الهاتف أو الرمز الخاص أو العنوان…"
+                  aria-label="بحث في دليل العملاء"
+                  placeholder="الاسم أو الهاتف أو الرمز أو العنوان…"
                   value={q}
                   onChange={(e) => setQ(e.target.value)}
                 />
               </div>
+              <select
+                aria-label="حالة رصيد العميل"
+                className="h-10 rounded-md border bg-card px-3 text-sm"
+                value={balanceFilter}
+                onChange={(event) => setBalanceFilter(event.target.value)}
+              >
+                <option value="all">جميع الأرصدة</option>
+                <option value="due">رصيد مستحق على العميل</option>
+                <option value="over">متجاوز الحد الائتماني</option>
+                <option value="credit">رصيد لصالح العميل</option>
+              </select>
               {inactivityDays !== null && (
                 <Button
                   variant={inactiveOnly ? "default" : "outline"}
@@ -875,6 +892,23 @@ function CustomerDirectory({
                   onClick={() => setInactiveOnly((value) => !value)}
                 >
                   غير النشطين: {inactiveCustomers.length}
+                </Button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+              <span role="status">{filtered.length} عميل مطابق</span>
+              {(q || balanceFilter !== "all" || inactiveOnly) && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setQ("");
+                    setBalanceFilter("all");
+                    setInactiveOnly(false);
+                  }}
+                >
+                  مسح تصفية الدليل
                 </Button>
               )}
             </div>

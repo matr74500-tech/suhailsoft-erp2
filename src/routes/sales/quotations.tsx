@@ -1,5 +1,11 @@
-import { saveSaleDraft } from "@/lib/sales-documents";
-import { useState, useEffect, useMemo, useCallback } from "react";
+import {
+  escapeCompanionPrint,
+  persistCompanionSalesDocument,
+  restoreCompanionItems,
+} from "@/lib/companion-sales";
+import { matchesSearch } from "@/lib/arabic";
+import { convertCompanionSalesDocument } from "@/lib/sales-documents";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   Search,
@@ -156,6 +162,11 @@ function SalesQuotationsPage() {
   );
   const [notes, setNotes] = useState("");
   const [terms, setTerms] = useState("");
+  const [recordsQuery, setRecordsQuery] = useState("");
+  const [customerQuery, setCustomerQuery] = useState("");
+  const [recordsError, setRecordsError] = useState("");
+  const mutation = useRef(false);
+  const pendingId = useRef<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [showProductSearch, setShowProductSearch] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -176,7 +187,9 @@ function SalesQuotationsPage() {
       .order("created_at", { ascending: false })
       .limit(100);
     if (filterStatus !== "all") query = query.eq("status", filterStatus);
-    const { data } = await query;
+    const { data, error } = await query;
+    setRecordsError(error ? errorMessage(error) : "");
+    if (error) return;
     setQuotations(data ?? []);
   }, [filterStatus]);
 
@@ -192,9 +205,11 @@ function SalesQuotationsPage() {
       setCustomers(c.data ?? []);
       setReps(r.data ?? []);
       setWarehouses(w.data ?? []);
-      if (w.data?.[0]) setSelectedWarehouse(w.data[0].id);
+      if (w.data?.[0]) setSelectedWarehouse((current) => current || w.data?.[0]?.id || "");
     });
-    loadQuotations();
+  }, []);
+  useEffect(() => {
+    void loadQuotations();
   }, [loadQuotations]);
 
   const filteredProducts = useMemo(() => {
@@ -209,13 +224,13 @@ function SalesQuotationsPage() {
     );
   }, [products, searchQuery]);
 
-  const filteredQuotes = useMemo(() => {
-    if (!searchQuery.trim()) return quotations;
-    const q = searchQuery.trim().toLowerCase();
-    return quotations.filter(
-      (qt) => qt.number?.toString().includes(q) || qt.customer_name?.toLowerCase().includes(q),
-    );
-  }, [quotations, searchQuery]);
+  const filteredQuotes = useMemo(
+    () =>
+      quotations.filter((row) =>
+        matchesSearch([String(row.number), row.customer_name], recordsQuery),
+      ),
+    [quotations, recordsQuery],
+  );
 
   const totals = useMemo(() => {
     let subtotal = 0,
@@ -316,107 +331,105 @@ function SalesQuotationsPage() {
     };
   }
 
-  async function saveDraft() {
-    if (!cart.length) {
-      toast.error("أضف أصنافاً أولاً");
+  async function persistDocument(target: typeof status = status) {
+    if (mutation.current) return;
+    if (!canAction("sales.draft")) {
+      toast.error("غير مصرح بحفظ المستند");
       return;
     }
-    if (!selectedWarehouse) {
-      toast.error("اختر مستودع");
+    if (!cart.length || !warehouses.some((row) => row.id === selectedWarehouse)) {
+      toast.error("اختر المستودع وأضف أصنافًا أولًا");
       return;
     }
+    if (quoteId && true && status === "converted") {
+      toast.error("هذا المستند محوّل؛ أنشئ نسخة للتعديل");
+      return;
+    }
+    mutation.current = true;
     setIsSaving(true);
     try {
-      const payload = buildPayload("draft");
-      if (quoteId) {
-        await supabase.from("quotations").update(payload).eq("id", quoteId);
-        await supabase.from("quotation_items").delete().eq("quotation_id", quoteId);
-      } else {
-        const { data: inv } = await supabase.from("quotations").insert(payload).select().single();
-        if (!inv) throw new Error("فشل الحفظ");
-        setQuoteId(inv.id);
-        setQuoteNumber(inv.number?.toString() || "");
-      }
-      const items = cart.map((item, idx) => ({
-        quotation_id: quoteId!,
-        product_id: item.product.id,
-        quantity: item.qty,
-        unit_price_yer: item.price,
-        price_tier: item.tier,
-        total_yer: item.price * item.qty,
-      }));
-      await supabase.from("quotation_items").insert(items);
-      toast.success("حُفظ كمسودة");
-      loadQuotations();
-    } catch (e: unknown) {
-      toast.error(errorMessage(e));
+      const stableId = quoteId ?? (pendingId.current ??= crypto.randomUUID());
+      const saved = await persistCompanionSalesDocument(
+        "quote",
+        stableId,
+        buildPayload(target),
+        cart.map((item) => ({
+          product_id: item.product.id,
+          quantity: item.qty,
+          unit_price_yer: item.price,
+          price_tier: item.tier,
+          unit_name: item.unitName,
+          line_discount_yer: item.lineDiscountYER,
+          note: item.note,
+        })),
+      );
+      setQuoteId(saved.id);
+      setQuoteNumber(String(saved.number));
+      setStatus(target);
+      toast.success(target === status ? "تم حفظ المستند وبنوده" : "تم حفظ المستند وتحديث حالته");
+      void loadQuotations();
+    } catch (error) {
+      toast.error(errorMessage(error));
     } finally {
+      mutation.current = false;
+      setIsSaving(false);
+    }
+  }
+  const saveDraft = () => void persistDocument();
+  const changeStatus = (target: typeof status) => void persistDocument(target);
+  const sendQuote = () => changeStatus("sent");
+
+  async function convertToInvoice() {
+    if (!quoteId || mutation.current || !canAction("sales.post")) return;
+    mutation.current = true;
+    setIsSaving(true);
+    try {
+      const invoice = await convertCompanionSalesDocument("quote", quoteId);
+      setStatus("converted");
+      toast.success(`تم إنشاء مسودة الفاتورة #${invoice.number}`);
+      void loadQuotations();
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      mutation.current = false;
       setIsSaving(false);
     }
   }
 
-  async function sendQuote() {
-    if (!quoteId) {
-      await saveDraft();
-      if (!quoteId) return;
-    }
-    await supabase.from("quotations").update({ status: "sent" }).eq("id", quoteId);
-    setStatus("sent");
-    toast.success("تم إرسال العرض");
-    loadQuotations();
-  }
-
-  async function convertToInvoice() {
-    if (!quoteId || (status !== "accepted" && status !== "sent")) {
-      toast.error("يمكن تحويل العروض المقبولة فقط");
+  function openDocument(row: Quotation & { quotation_items?: Tables<"quotation_items">[] }) {
+    if (mutation.current) return;
+    if (
+      cart.length &&
+      !window.confirm("فتح مستند آخر؟ احفظ تعديلات المستند الحالي أولًا إذا أردت الاحتفاظ بها.")
+    )
       return;
-    }
-    if (!canAction("sales.post")) {
-      toast.error("غير مصرح");
-      return;
-    }
-    const { data: quote } = await supabase
-      .from("quotations")
-      .select("*, quotation_items(*)")
-      .eq("id", quoteId)
-      .single();
-    if (!quote) return;
-    let inv: { id: string; number: string };
     try {
-      inv = await saveSaleDraft({
-        customerId: quote.customer_id,
-        customerName: quote.customer_name,
-        warehouseId: quote.warehouse_id,
-        currencyCode: quote.currency_code,
-        paymentMethod: "credit",
-        onCredit: true,
-        headerDiscountYer: Number(quote.discount_yer ?? 0),
-        headerTaxYer: Number(quote.tax_yer ?? 0),
-        notes: `محول من عرض #${quote.number}`,
-        lines: (quote.quotation_items || []).map((item) => ({
-          productId: item.product_id,
-          quantity: Number(item.quantity),
-          unitPriceYer: Number(item.unit_price_yer),
-          tier: item.price_tier,
-        })),
-      });
-    } catch (e: unknown) {
-      toast.error(errorMessage(e));
-      return;
+      const restored = restoreCompanionItems(
+        row.quotation_items ?? [],
+        products,
+        row.warehouse_id,
+        Number(row.discount_yer),
+      );
+      if (row.customer_id && !customers.some((customer) => customer.id === row.customer_id))
+        throw new Error("العميل المرتبط بالمستند غير متاح");
+      pendingId.current = null;
+      setQuoteId(row.id);
+      setQuoteNumber(String(row.number));
+      setSelectedCustomer(customers.find((item) => item.id === row.customer_id) ?? null);
+      setSelectedWarehouse(row.warehouse_id);
+      setSelectedRep(row.sales_rep_id ?? "");
+      setNotes(row.notes);
+      setStatus(
+        (QUOTE_STATUSES.find((option) => option.value === row.status)?.value ??
+          "draft") as typeof status,
+      );
+      setCart(restored);
+      setQuotationDate(row.quotation_date ?? todayISO(tz));
+      setValidUntil(row.valid_until ?? "");
+      setTerms(row.terms);
+    } catch (error) {
+      toast.error(errorMessage(error));
     }
-    await supabase.from("quotations").update({ status: "converted" }).eq("id", quoteId);
-    toast.success(`تم إنشاء فاتورة #${inv.number} من العرض`);
-    loadQuotations();
-  }
-
-  async function changeStatus(newStatus: typeof status) {
-    if (!quoteId) return;
-    await supabase.from("quotations").update({ status: newStatus }).eq("id", quoteId);
-    setStatus(newStatus);
-    toast.success(
-      `تم تحديث الحالة إلى ${QUOTE_STATUSES.find((s) => s.value === newStatus)?.label}`,
-    );
-    loadQuotations();
   }
 
   function printQuote() {
@@ -437,9 +450,9 @@ function SalesQuotationsPage() {
       </style></head><body onload="window.print()">
         <div class="header"><div><div class="title">عرض أسعار</div><div>#${quoteNumber}</div></div><div style="text-align:left">${new Date().toLocaleString("ar-SA")}</div></div>
         <div class="info">
-          <div><b>العميل:</b> ${selectedCustomer?.name || "نقدي"}</div>
-          <div><b>المندوب:</b> ${reps.find((r) => r.id === selectedRep)?.name || "-"}</div>
-          <div><b>المستودع:</b> ${warehouses.find((w) => w.id === selectedWarehouse)?.name || "-"}</div>
+          <div><b>العميل:</b> ${escapeCompanionPrint(selectedCustomer?.name || "نقدي")}</div>
+          <div><b>المندوب:</b> ${escapeCompanionPrint(reps.find((r) => r.id === selectedRep)?.name || "-")}</div>
+          <div><b>المستودع:</b> ${escapeCompanionPrint(warehouses.find((w) => w.id === selectedWarehouse)?.name || "-")}</div>
           <div><b>تاريخ العرض:</b> ${quotationDate}</div>
           <div><b>صالح حتى:</b> ${validUntil}</div>
           <div><b>الحالة:</b> ${QUOTE_STATUSES.find((s) => s.value === status)?.label || status}</div>
@@ -448,11 +461,11 @@ function SalesQuotationsPage() {
         <tbody>${cart
           .map(
             (item, idx) => `
-          <tr><td>${idx + 1}</td><td>${item.product.name}${item.note ? "<br><small>" + item.note + "</small>" : ""}</td><td>${item.unitName}</td><td>${item.qty}</td><td>${item.price.toFixed(2)}</td><td>${item.lineDiscountPct}%</td><td>${item.lineDiscountYER.toFixed(2)}</td><td>${(item.price * item.qty - item.lineDiscountYER).toFixed(2)}</td></tr>`,
+          <tr><td>${idx + 1}</td><td>${escapeCompanionPrint(item.product.name)}${item.note ? "<br><small>" + escapeCompanionPrint(item.note) + "</small>" : ""}</td><td>${escapeCompanionPrint(item.unitName)}</td><td>${item.qty}</td><td>${item.price.toFixed(2)}</td><td>${item.lineDiscountPct}%</td><td>${item.lineDiscountYER.toFixed(2)}</td><td>${(item.price * item.qty - item.lineDiscountYER).toFixed(2)}</td></tr>`,
           )
           .join("")}</tbody></table>
         <table class="totals"><tr><td>المجموع</td><td>${totals.subtotal.toFixed(2)}</td></tr>${totals.discount > 0 ? `<tr><td>خصم</td><td>-${totals.discount.toFixed(2)}</td></tr>` : ""}<tr><td>ضريبة (15%)</td><td>${totals.tax.toFixed(2)}</td></tr><tr class="total-row"><td>الإجمالي</td><td>${totals.total.toFixed(2)}</td></tr></table>
-        ${terms ? `<div><b>الشروط:</b> ${terms}</div>` : ""}${notes ? `<div><b>ملاحظات:</b> ${notes}</div>` : ""}<script>window.onload=()=>{window.print()}</script></body></html>
+        ${terms ? `<div><b>الشروط:</b> ${escapeCompanionPrint(terms)}</div>` : ""}${notes ? `<div><b>ملاحظات:</b> ${escapeCompanionPrint(notes)}</div>` : ""}<script>window.onload=()=>{window.print()}</script></body></html>
     `);
     win.document.close();
   }
@@ -462,6 +475,7 @@ function SalesQuotationsPage() {
       toast.error("لا يوجد عرض للنسخ");
       return;
     }
+    pendingId.current = null;
     setQuoteId(null);
     setQuoteNumber("");
     setStatus("draft");
@@ -476,6 +490,7 @@ function SalesQuotationsPage() {
     setValidUntil(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10));
     setNotes("");
     setTerms("");
+    pendingId.current = null;
     setQuoteId(null);
     setQuoteNumber("");
     setStatus("draft");
@@ -492,14 +507,19 @@ function SalesQuotationsPage() {
             {quoteNumber && (
               <>
                 {" "}
-                <Badge variant="secondary">#${quoteNumber}</Badge>{" "}
+                <Badge variant="secondary">#{quoteNumber}</Badge>{" "}
               </>
             )}
             <Badge className={statusConfig.color}>{statusConfig.label}</Badge>
           </div>
           <div className="flex-1" />
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" onClick={saveDraft} disabled={isSaving}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={saveDraft}
+              disabled={isSaving || !canAction("sales.draft") || status === "converted"}
+            >
               <Save className="h-4 w-4 mr-1" /> حفظ مسودة
             </Button>
             <Button variant="outline" size="sm" onClick={printQuote} disabled={!quoteId}>
@@ -519,7 +539,7 @@ function SalesQuotationsPage() {
             <Button
               className="bg-info text-primary-foreground"
               onClick={saveDraft}
-              disabled={isSaving}
+              disabled={isSaving || !canAction("sales.draft") || status === "converted"}
             >
               <CheckCircle2 className="h-4 w-4 mr-1" /> حفظ
             </Button>
@@ -538,7 +558,7 @@ function SalesQuotationsPage() {
                       <Label>العميل</Label>
                       <div className="flex gap-2">
                         <Select
-                          value={selectedCustomer?.id || ""}
+                          value={selectedCustomer?.id || "cash-customer"}
                           onValueChange={(v) =>
                             setSelectedCustomer(customers.find((c) => c.id === v) || null)
                           }
@@ -547,7 +567,7 @@ function SalesQuotationsPage() {
                             <SelectValue placeholder="اختر عميل" />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="">نقدي</SelectItem>
+                            <SelectItem value="cash-customer">نقدي</SelectItem>
                             {customers.map((c) => (
                               <SelectItem key={c.id} value={c.id}>
                                 {c.name} - ${formatNumber(c.balance_yer || 0)}
@@ -808,7 +828,7 @@ function SalesQuotationsPage() {
                   <Button
                     variant="outline"
                     onClick={saveDraft}
-                    disabled={isSaving}
+                    disabled={isSaving || !canAction("sales.draft") || status === "converted"}
                     className="col-span-2"
                   >
                     <Save className="h-4 w-4 mr-1" /> حفظ مسودة
@@ -870,6 +890,18 @@ function SalesQuotationsPage() {
                   <CardTitle className="text-lg">العروض المحفوظة</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-2">
+                  <Input
+                    aria-label="بحث في سجل المستندات"
+                    placeholder="رقم المستند أو اسم العميل"
+                    value={recordsQuery}
+                    onChange={(event) => setRecordsQuery(event.target.value)}
+                  />
+                  {recordsError && (
+                    <p role="alert" className="py-2 text-destructive">
+                      تعذّر تحميل السجل: {recordsError}
+                    </p>
+                  )}
+
                   <div className="flex gap-2 mb-2">
                     <Select value={filterStatus} onValueChange={setFilterStatus}>
                       <SelectTrigger className="w-40">
@@ -897,13 +929,11 @@ function SalesQuotationsPage() {
                           key={q.id}
                           variant="outline"
                           className="w-full justify-start gap-3 text-start p-2"
-                          onClick={() => {
-                            /* load quote */
-                          }}
+                          onClick={() => openDocument(q)}
                         >
                           <div className="flex-1 text-start">
                             <div className="font-medium text-sm">
-                              #${q.number} - ${q.customer_name}
+                              #{q.number} · {q.customer_name}
                             </div>
                             <div className="text-xs text-muted-foreground">
                               ${formatNumber(q.total_yer || 0)} • $
@@ -937,7 +967,7 @@ function SalesQuotationsPage() {
           <div className="space-y-3 p-4">
             <Input
               placeholder="بحث..."
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => setCustomerQuery(e.target.value)}
               autoFocus
             />
             <div className="max-h-64 overflow-y-auto space-y-1">
@@ -952,7 +982,7 @@ function SalesQuotationsPage() {
                 <User className="h-4 w-4 mr-2" /> نقدي
               </Button>
               {customers
-                .filter((c) => c.name.toLowerCase().includes(searchQuery.toLowerCase()))
+                .filter((c) => c.name.toLowerCase().includes(customerQuery.toLowerCase()))
                 .map((c) => (
                   <Button
                     key={c.id}

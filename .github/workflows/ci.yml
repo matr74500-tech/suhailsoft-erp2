@@ -67,7 +67,9 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: Install PostgreSQL
         run: sudo apt-get update && sudo apt-get install -y postgresql
-      - name: Reconcile a synthetic cash shift
+      - name: Reconcile ERP transactions and test a full synthetic recovery
+        env:
+          ERP_RUN_RECOVERY_DRILL: "1"
         run: bash tests/sql/run-cash-shift-smoke.sh
 
   build-apk:

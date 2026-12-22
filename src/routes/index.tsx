@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { getAssistantSalesTotals } from "@/lib/assistant";
+import { branchScoped } from "@/lib/branch-scope";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   Boxes,
@@ -180,6 +182,8 @@ function Dashboard() {
   const { canPage, canField, can, session, username } = useAuth();
   const { shortcuts: savedShortcuts, reload: reloadShortcuts } = useHomeShortcuts();
   const [activeGroup, setActiveGroup] = useState("all");
+  const [showAllGroups, setShowAllGroups] = useState(false);
+  const requestId = useRef(0);
   const [recentInvoices, setRecentInvoices] = useState<RecentInvoice[]>([]);
   const [todaySales, setTodaySales] = useState<number | null>(null);
   const [salesLoading, setSalesLoading] = useState(true);
@@ -194,30 +198,35 @@ function Dashboard() {
   const pending = reorders.filter((row) => row.status === "pending").length;
 
   const loadSales = useCallback(async () => {
+    const request = ++requestId.current;
     if (!session || !salesAllowed) {
       setSalesLoading(false);
+      setTodaySales(null);
+      setRecentInvoices([]);
       return;
     }
     setSalesLoading(true);
-    const [salesResult, recentResult] = await Promise.all([
-      supabase
-        .from("sales_invoices")
-        .select("total_yer,created_at")
-        .eq("status", "posted")
-        .gte("created_at", new Date().toISOString().split("T")[0]),
-      supabase
-        .from("sales_invoices")
-        .select("id,number,customer_name,total_yer,status,created_at")
-        .order("created_at", { ascending: false })
-        .limit(10),
+    const [salesResult, recentResult] = await Promise.allSettled([
+      getAssistantSalesTotals("day"),
+      branchScoped((apply) =>
+        apply(
+          supabase
+            .from("sales_invoices")
+            .select("id,number,customer_name,total_yer,status,created_at")
+            .order("created_at", { ascending: false })
+            .limit(10),
+        ),
+      ),
     ]);
-    setSalesError(Boolean(salesResult.error || recentResult.error));
-    setTodaySales(
-      salesResult.error
-        ? null
-        : (salesResult.data ?? []).reduce((sum, row) => sum + Number(row.total_yer || 0), 0),
-    );
-    setRecentInvoices(recentResult.data ?? []);
+    if (request !== requestId.current) return;
+    setTodaySales(salesResult.status === "fulfilled" ? salesResult.value.total : null);
+    if (recentResult.status === "fulfilled" && !recentResult.value.error) {
+      setSalesError(false);
+      setRecentInvoices(recentResult.value.data ?? []);
+    } else {
+      setSalesError(true);
+      setRecentInvoices([]);
+    }
     setSalesLoading(false);
   }, [session, salesAllowed]);
   useEffect(() => {
@@ -239,7 +248,10 @@ function Dashboard() {
   const availableGroups = GROUPS.filter((group) =>
     shortcuts.some((item) => item.group === group.id),
   );
-  const filtered = shortcuts.filter((item) => activeGroup === "all" || item.group === activeGroup);
+  const groupFilter = availableGroups.some((group) => group.id === activeGroup)
+    ? activeGroup
+    : "all";
+  const filtered = shortcuts.filter((item) => groupFilter === "all" || item.group === groupFilter);
   async function refresh() {
     setRefreshing(true);
     try {
@@ -255,7 +267,10 @@ function Dashboard() {
           {
             label: "مبيعات اليوم",
             value: salesLoading ? "…" : todaySales === null ? "—" : money(todaySales),
-            unit: "ر.ي · فواتير مرحّلة",
+            unit:
+              !salesLoading && todaySales === null
+                ? "تعذّر تحميل الإجمالي"
+                : "ر.ي · حسب تاريخ المستند",
             icon: TrendingUp,
             tone: "bg-success-soft text-success",
           },
@@ -385,8 +400,22 @@ function Dashboard() {
         )}
 
         <section aria-label="دليل العمليات" className="space-y-5 border-t pt-6">
-          <h2 className="text-lg font-bold">دليل العمليات</h2>
-          <Tabs dir="rtl" value={activeGroup} onValueChange={setActiveGroup}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-bold">
+              دليل العمليات <Badge variant="secondary">{filtered.length}</Badge>
+            </h2>
+            {groupFilter === "all" && filtered.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                aria-pressed={showAllGroups}
+                onClick={() => setShowAllGroups((previous) => !previous)}
+              >
+                {showAllGroups ? "طي كل الأقسام" : "فتح كل الأقسام"}
+              </Button>
+            )}
+          </div>
+          <Tabs dir="rtl" value={groupFilter} onValueChange={setActiveGroup}>
             <TabsList className="h-auto w-full flex-wrap justify-start gap-1 bg-transparent p-0">
               <TabsTrigger value="all">الكل</TabsTrigger>
               {availableGroups.map((group) => (
@@ -407,8 +436,8 @@ function Dashboard() {
                 const items = filtered.filter((item) => item.group === group.id);
                 return items.length ? (
                   <details
-                    key={`${group.id}:${activeGroup}`}
-                    open={activeGroup !== "all"}
+                    key={`${group.id}:${groupFilter}:${showAllGroups}`}
+                    open={groupFilter !== "all" || showAllGroups}
                     className="group rounded-lg border bg-card"
                   >
                     <summary className="flex cursor-pointer items-center gap-2 px-4 py-3 text-sm font-bold text-foreground">
@@ -456,7 +485,9 @@ function Dashboard() {
                     </Button>
                   </div>
                 ) : salesLoading ? (
-                  <div className="py-10 text-center text-muted-foreground">جارٍ تحميل الفواتير…</div>
+                  <div className="py-10 text-center text-muted-foreground">
+                    جارٍ تحميل الفواتير…
+                  </div>
                 ) : !recentInvoices.length ? (
                   <div className="border-y py-10 text-center text-muted-foreground">
                     لا توجد فواتير مبيعات مسجّلة

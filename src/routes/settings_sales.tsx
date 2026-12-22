@@ -251,7 +251,7 @@ function SettingsSalesPage() {
               </div>
               <div className="flex items-center justify-between gap-4 rounded-lg border p-4">
                 <div>
-                  <div className="font-medium">تطبيق على البيع السريع</div>
+                  <div className="font-medium">تطبيق على البيع السريع ونقاط البيع</div>
                 </div>
                 <Switch
                   checked={applyToQuickSales}

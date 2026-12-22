@@ -1,3 +1,5 @@
+import { useScannerSettings } from "@/hooks/use-scanner-settings";
+import { warehouseStockScope } from "@/lib/stock-status";
 import {
   Dialog,
   DialogTitle,
@@ -86,7 +88,7 @@ const PAGE_SIZE = 50;
 
 function InventoryPage() {
   const inv = useInventory();
-  const { products, warehouses, categories, qty, loading, categoryName } = inv;
+  const { products, warehouses, categories, qty, stock, minimums, loading, categoryName } = inv;
   const { canAction, canField, canPage } = useAuth();
   const search = Route.useSearch();
   const [q, setQ] = useState(search.q ?? "");
@@ -94,6 +96,14 @@ function InventoryPage() {
   const [cat, setCat] = useState(ALL);
   const [wh, setWh] = useState(ALL);
   const [missingOnly, setMissingOnly] = useState(false);
+  const [availability, setAvailability] = useState("all");
+  const canQuantity = canField("quantity");
+  const canMinimum = canQuantity && canField("reorder_level");
+  const activeWarehouse = wh === ALL ? undefined : wh;
+  const stockScope = useMemo(
+    () => warehouseStockScope(activeWarehouse, stock, minimums),
+    [activeWarehouse, stock, minimums],
+  );
   const [dialog, setDialog] = useState<{
     open: boolean;
     product?: Product | null;
@@ -117,34 +127,72 @@ function InventoryPage() {
   const importBusy = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const missingCount = products.filter(
-    (p) => !p.barcode || !p.cost || !p.price || !p.category_id || !p.supplier,
-  ).length;
-
-  const hasMissingData = (p: Product) =>
-    !p.barcode || !p.cost || !p.price || !p.category_id || !p.supplier;
-
+  const missingFields = useMemo(
+    () => (["barcode", "cost", "price", "category_id", "supplier"] as const).filter(canField),
+    [canField],
+  );
+  const missingCount = products.filter((p) => missingFields.some((field) => !p[field])).length;
+  const activeAvailability =
+    (availability === "low" && !canMinimum) || !canQuantity ? "all" : availability;
   const filtered = useMemo(() => {
     const match = catalogMatcher(products, q, true);
-    return products.filter(
-      (p) =>
-        (!missingOnly || hasMissingData(p)) &&
+    return products.filter((p) => {
+      if (
+        (!missingOnly || missingFields.some((field) => !p[field])) &&
         (cat === ALL || p.category_id === cat) &&
-        (wh === ALL || qty(p.id, wh) > 0 || p.warehouse_id === wh) &&
-        match(p),
-    );
-  }, [products, q, cat, wh, missingOnly, qty]);
+        stockScope.includes(p) &&
+        match(p)
+      ) {
+        if (activeAvailability === "all") return true;
+        const available = qty(p.id, activeWarehouse);
+        if (activeAvailability === "out") return available <= 0;
+        if (activeAvailability === "in") return available > 0;
+        const limit = stockScope.threshold(p);
+        return limit > 0 && available <= limit;
+      }
+      return false;
+    });
+  }, [
+    products,
+    q,
+    cat,
+    missingOnly,
+    missingFields,
+    qty,
+    stockScope,
+    activeAvailability,
+    activeWarehouse,
+  ]);
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
   const visibleProducts = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const lowCount = canMinimum
+    ? filtered.filter((p) => {
+        const threshold = stockScope.threshold(p);
+        return threshold > 0 && qty(p.id, activeWarehouse) <= threshold;
+      }).length
+    : 0;
+  function resetFilters() {
+    setQ("");
+    setCat(ALL);
+    setWh(ALL);
+    setMissingOnly(false);
+    setAvailability("all");
+    setPage(1);
+  }
 
-  const lowCount = filtered.filter(
-    (p) => Number(p.reorder_level) > 0 && qty(p.id) <= Number(p.reorder_level),
-  ).length;
+  const scanMode = useScannerSettings("/inventory");
 
   const onScan = useCallback(
     (code: string) => {
+      const mode = scanMode();
+      if (mode === "handled") return;
+      if (mode === "search") {
+        setQ(code);
+        setPage(1);
+        return;
+      }
       setQ(code);
       setPage(1);
       const found = findByCode(products, code);
@@ -153,7 +201,7 @@ function InventoryPage() {
         else toast.info("الصنف غير مسجل");
       }
     },
-    [products, canAction],
+    [products, canAction, scanMode],
   );
 
   async function exportExcel() {
@@ -378,8 +426,8 @@ function InventoryPage() {
               <DialogDescription>
                 جديد: {preview.entries.filter((e) => !e.productId).length} · تحديث:{" "}
                 {preview.entries.filter((e) => e.productId && !e.unchanged).length} · دون تغيير:{" "}
-                {unchangedCount}. الكميات للمعاينة فقط ولا تعدّل أرصدة المستودعات. الخلايا الفارغة لا
-                تمسح البيانات الحالية.
+                {unchangedCount}. الكميات للمعاينة فقط ولا تعدّل أرصدة المستودعات. الخلايا الفارغة
+                لا تمسح البيانات الحالية.
               </DialogDescription>
               {!!preview.warnings.length && (
                 <details className="max-h-24 overflow-auto">
@@ -454,7 +502,7 @@ function InventoryPage() {
         {/* Header with search and actions */}
         <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
           <div className="flex flex-col lg:flex-row gap-3 w-full lg:w-auto">
-            <div className="relative flex-1 min-w-[280px]">
+            <div className="relative min-w-0 flex-1">
               <Search className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
               <Input
                 className="pr-10 h-11 bg-card"
@@ -468,7 +516,7 @@ function InventoryPage() {
             </div>
             <BarcodeScanner onDetected={onScan} />
           </div>
-          <div className="flex gap-2 w-full lg:w-auto justify-end">
+          <div className="flex flex-wrap gap-2 w-full lg:w-auto lg:justify-end">
             {canAction("inventory.create") && (
               <Button onClick={() => setDialog({ open: true })}>
                 <Plus className="mr-2 size-4" /> صنف جديد
@@ -567,6 +615,33 @@ function InventoryPage() {
               ))}
             </SelectContent>
           </Select>
+          {canQuantity && (
+            <Select
+              value={activeAvailability}
+              onValueChange={(value) => {
+                setAvailability(value);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger aria-label="حالة توفر الأصناف" className="w-full sm:w-44 bg-card">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">كل حالات التوفر</SelectItem>
+                <SelectItem value="in">متوفر</SelectItem>
+                <SelectItem value="out">نفد من المخزون</SelectItem>
+                {canMinimum && <SelectItem value="low">عند حد الطلب أو أقل</SelectItem>}
+              </SelectContent>
+            </Select>
+          )}
+          {(q || cat !== ALL || wh !== ALL || missingOnly || activeAvailability !== "all") && (
+            <Button variant="ghost" size="sm" onClick={resetFilters}>
+              مسح التصفية
+            </Button>
+          )}
+          <span className="text-sm text-muted-foreground" role="status">
+            {filtered.length} صنف مطابق
+          </span>
           <div className="flex-1" />
           {lowCount > 0 && (
             <Badge variant="destructive" className="flex items-center gap-1 px-3 py-2 text-sm">
@@ -596,7 +671,12 @@ function InventoryPage() {
             <Loader2 className="size-8 animate-spin text-primary" />
           </div>
         ) : (
-          <div className="rounded-xl border shadow-sm overflow-hidden">
+          <div
+            className="rounded-xl border shadow-sm overflow-x-auto"
+            tabIndex={0}
+            role="region"
+            aria-label="جدول الأصناف"
+          >
             <table className="w-full text-sm">
               <thead className="bg-muted/50 border-b">
                 <tr>
@@ -669,7 +749,7 @@ function InventoryPage() {
                               </div>
                             )}
                             {canField("expiry_date") && <ExpiryBadge date={p.expiry_date} />}
-                            {hasMissingData(p) && (
+                            {missingFields.some((field) => !p[field]) && (
                               <Badge
                                 variant="outline"
                                 className="ml-1 text-xs border-amber-400 text-amber-600 bg-amber-50/50"

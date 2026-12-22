@@ -1,5 +1,5 @@
 import { catalogPages } from "@/lib/catalog-pages";
-import { formatSystemDate } from "@/lib/dates";
+import { addDaysISO, formatSystemDate } from "@/lib/dates";
 import { useTranslation } from "@/lib/i18n";
 import { formatMoney } from "@/lib/money";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -27,6 +27,14 @@ import {
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { toast } from "sonner";
+
+function dateFilter(value: unknown) {
+  return typeof value === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(`${value}T00:00:00Z`))
+    ? value
+    : "";
+}
 
 type GeneralLedgerSearch = {
   page: number;
@@ -59,9 +67,9 @@ export const Route = createFileRoute("/accounting/general-ledger")({
     ],
   }),
   validateSearch: (search: Record<string, unknown>): GeneralLedgerSearch => ({
-    page: Math.max(1, Number(search["page"]) || 1),
-    from: typeof search["from"] === "string" ? search["from"] : "",
-    to: typeof search["to"] === "string" ? search["to"] : "",
+    page: Number.isSafeInteger(Number(search["page"])) ? Math.max(1, Number(search["page"])) : 1,
+    from: dateFilter(search["from"]),
+    to: dateFilter(search["to"]),
     account: typeof search["account"] === "string" ? search["account"] : "",
     account_type: typeof search["account_type"] === "string" ? search["account_type"] : "",
   }),
@@ -126,6 +134,8 @@ export function GeneralLedgerPage() {
   }, []);
 
   const [exporting, setExporting] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const invalidRange = Boolean(search.from && search.to && search.from > search.to);
   const ledgerQuery = useCallback(() => {
     let query = supabase
       .from("general_ledger")
@@ -134,7 +144,7 @@ export function GeneralLedgerPage() {
       .order("id");
 
     if (search.from) query = query.gte("source_date", search.from);
-    if (search.to) query = query.lte("source_date", `${search.to}T23:59:59.999Z`);
+    if (search.to) query = query.lt("source_date", `${addDaysISO(search.to, 1)}T00:00:00Z`);
     if (search.account) query = query.eq("account_code", search.account);
     if (accountCodes) query = query.in("account_code", accountCodes);
 
@@ -144,6 +154,13 @@ export function GeneralLedgerPage() {
     let active = true;
     setLoading(true);
     setError("");
+    if (invalidRange) {
+      setError("يجب ألا يكون تاريخ البداية بعد تاريخ النهاية.");
+      setEntries([]);
+      setTotal(0);
+      setLoading(false);
+      return;
+    }
     if (accountCodes === undefined) {
       if (accountsError) {
         setError(accountsError);
@@ -175,7 +192,7 @@ export function GeneralLedgerPage() {
     return () => {
       active = false;
     };
-  }, [search.page, ledgerQuery, accountCodes, accountsError]);
+  }, [search.page, ledgerQuery, accountCodes, accountsError, invalidRange, retry]);
 
   function updateFilters(patch: Partial<GeneralLedgerSearch>) {
     void navigate({
@@ -231,36 +248,39 @@ export function GeneralLedgerPage() {
         <h2 className="text-xl font-bold">{t("generalLedger")}</h2>
         <div className="flex flex-wrap gap-4 items-end">
           <div>
-            <Label>{t("fromDate")}</Label>
+            <Label htmlFor="ledger-from">{t("fromDate")}</Label>
             <Input
               type="date"
+              id="ledger-from"
               value={search.from}
               onChange={(event) => updateFilters({ from: event.target.value })}
             />
           </div>
           <div>
-            <Label>{t("toDate")}</Label>
+            <Label htmlFor="ledger-to">{t("toDate")}</Label>
             <Input
               type="date"
+              id="ledger-to"
               value={search.to}
               onChange={(event) => updateFilters({ to: event.target.value })}
             />
           </div>
           <div>
-            <Label>{t("accountCode")}</Label>
+            <Label htmlFor="ledger-account-code">{t("accountCode")}</Label>
             <Input
+              id="ledger-account-code"
               value={search.account}
               placeholder={t("accountCode")}
               onChange={(event) => updateFilters({ account: event.target.value })}
             />
           </div>
           <div>
-            <Label>{t("accountType")}</Label>
+            <Label htmlFor="ledger-account-type">{t("accountType")}</Label>
             <Select
               value={search.account_type || "__all__"}
               onValueChange={(v) => updateFilters({ account_type: v === "__all__" ? "" : v })}
             >
-              <SelectTrigger>
+              <SelectTrigger id="ledger-account-type">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -302,11 +322,18 @@ export function GeneralLedgerPage() {
         </div>
         {loading && <p>{t("loading")}</p>}
         {error && (
-          <p className="text-destructive">
-            {t("error")}: {error}
-          </p>
+          <div role="alert" className="flex flex-wrap items-center gap-3 text-destructive">
+            <p>
+              {t("error")}: {error}
+            </p>
+            {!invalidRange && accountCodes !== undefined && (
+              <Button size="sm" variant="outline" onClick={() => setRetry((value) => value + 1)}>
+                إعادة تحميل الحركات
+              </Button>
+            )}
+          </div>
         )}
-        {!loading && entries.length === 0 && <p>{t("noMatching")}</p>}
+        {!loading && !error && entries.length === 0 && <p>{t("noMatching")}</p>}
         {entries.length > 0 && (
           <Table>
             <TableHeader>

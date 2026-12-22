@@ -64,69 +64,30 @@ export const DEFAULT_SMS_TEMPLATES: Record<EmailSMSEventType, string> = {
     "مرحباً {{customerName}}، طلبك #{{orderNumber}} جاهز للاستلام. زرنا خلال ساعات العمل. {{shopName}}",
 };
 
-/** 가져 الإعدادات من جدول share_settings */
+/** جلب الإعدادات من جدول share_settings */
 export async function getEmailSMSSettings(): Promise<EmailSMSSettings> {
-  try {
-    const { data } = await supabase
-      .from("share_settings")
-      .select("*")
-      .in("document_type", ["email_notifications", "sms_notifications"])
-      .order("document_type");
+  const { data, error } = await supabase
+    .from("share_settings")
+    .select("document_type, share_methods")
+    .in("document_type", ["email_notifications", "sms_notifications"]);
+  if (error) throw error;
 
-    const rows = data ?? [];
-    const emailRow = rows.find((r) => r.document_type === "email_notifications");
-    const smsRow = rows.find((r) => r.document_type === "sms_notifications");
-
-    const defaults: EmailSMSSettings = {} as EmailSMSSettings;
-    for (const event of Object.keys(DEFAULT_EMAIL_TEMPLATES) as EmailSMSEventType[]) {
-      defaults[event] = {
-        emailEnabled: true,
-        emailTemplate: DEFAULT_EMAIL_TEMPLATES[event],
-        smsEnabled: true,
-        smsTemplate: DEFAULT_SMS_TEMPLATES[event],
-      };
-    }
-
-    if (emailRow?.share_methods) {
-      const emailMethods = emailRow.share_methods as unknown as Record<
-        EmailSMSEventType,
-        { enabled: boolean; template: string }
-      >;
-      for (const event of Object.keys(defaults) as EmailSMSEventType[]) {
-        if (emailMethods?.[event]) {
-          defaults[event].emailEnabled = emailMethods[event].enabled ?? true;
-          defaults[event].emailTemplate =
-            emailMethods[event].template ?? DEFAULT_EMAIL_TEMPLATES[event];
-        }
-      }
-    }
-
-    if (smsRow?.share_methods) {
-      const smsMethods = smsRow.share_methods as unknown as Record<
-        EmailSMSEventType,
-        { enabled: boolean; template: string }
-      >;
-      for (const event of Object.keys(defaults) as EmailSMSEventType[]) {
-        if (smsMethods?.[event]) {
-          defaults[event].smsEnabled = smsMethods[event].enabled ?? true;
-          defaults[event].smsTemplate = smsMethods[event].template ?? DEFAULT_SMS_TEMPLATES[event];
-        }
-      }
-    }
-
-    return defaults;
-  } catch {
-    const defaults: EmailSMSSettings = {} as EmailSMSSettings;
-    for (const event of Object.keys(DEFAULT_EMAIL_TEMPLATES) as EmailSMSEventType[]) {
-      defaults[event] = {
-        emailEnabled: true,
-        emailTemplate: DEFAULT_EMAIL_TEMPLATES[event],
-        smsEnabled: true,
-        smsTemplate: DEFAULT_SMS_TEMPLATES[event],
-      };
-    }
-    return defaults;
+  type Templates = Partial<Record<EmailSMSEventType, { enabled: boolean; template: string }>>;
+  const email = data?.find((row) => row.document_type === "email_notifications")?.share_methods as
+    Templates | undefined;
+  const sms = data?.find((row) => row.document_type === "sms_notifications")?.share_methods as
+    Templates | undefined;
+  const settings = {} as EmailSMSSettings;
+  for (const event of Object.keys(DEFAULT_EMAIL_TEMPLATES) as EmailSMSEventType[]) {
+    settings[event] = {
+      emailEnabled: email?.[event]?.enabled ?? true,
+      emailTemplate: email?.[event]?.template ?? DEFAULT_EMAIL_TEMPLATES[event],
+      smsEnabled: sms?.[event]?.enabled ?? true,
+      smsTemplate: sms?.[event]?.template ?? DEFAULT_SMS_TEMPLATES[event],
+    };
   }
+
+  return settings;
 }
 
 /** حفظ الإعدادات في جدول share_settings */
@@ -147,33 +108,10 @@ export async function saveEmailSMSSettings(settings: EmailSMSSettings): Promise<
     };
   }
 
-  const now = new Date().toISOString();
-
-  // حفظ إعدادات البريد الإلكتروني
-  const { error: emailError } = await supabase.from("share_settings").upsert({
-    document_type: "email_notifications",
-    auto_share: events.some((e) => settings[e].emailEnabled),
-    share_methods: emailMethods,
-    default_message: "إشعارات العملاء عبر البريد الإلكتروني",
-    require_confirmation: false,
-    created_at: now,
-    updated_at: now,
+  const { error } = await supabase.rpc("save_customer_notification_settings", {
+    _channels: { email_notifications: emailMethods, sms_notifications: smsMethods },
   });
-
-  if (emailError) throw emailError;
-
-  // حفظ إعدادات SMS
-  const { error: smsError } = await supabase.from("share_settings").upsert({
-    document_type: "sms_notifications",
-    auto_share: events.some((e) => settings[e].smsEnabled),
-    share_methods: smsMethods,
-    default_message: "إشعارات العملاء عبر الرسائل النصية",
-    require_confirmation: false,
-    created_at: now,
-    updated_at: now,
-  });
-
-  if (smsError) throw smsError;
+  if (error) throw error;
 }
 
 /** استبدال متغيرات القالب بالقيم الفعلية */
@@ -246,10 +184,7 @@ export async function sendCustomerEmailNotification(
     return { sent: false, skippedReason: "بريد العميل الإلكتروني غير متوفر" };
   }
 
-  const subject = renderTemplate(`إشعار من {{shopName}} - ${{ eventType }}`, {
-    ...values,
-    eventType,
-  });
+  const subject = renderTemplate("إشعار من {{shopName}}", values);
   const body = renderTemplate(eventSetting.emailTemplate, values);
   const url = buildEmailUrl(email, subject, body);
 

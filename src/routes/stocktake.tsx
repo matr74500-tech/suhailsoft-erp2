@@ -1,3 +1,5 @@
+import { useScannerSettings } from "@/hooks/use-scanner-settings";
+import type { SetStateAction } from "react";
 import { useAuth } from "@/lib/use-auth";
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
@@ -42,26 +44,51 @@ function StocktakePage() {
   const [kind, setKind] = useState<"initial" | "count">("count");
   const [addOpen, setAddOpen] = useState(false);
   const [q, setQ] = useState("");
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [draftScopes, setDraftScopes] = useState<Record<string, Record<string, string>>>({});
   const [saving, setSaving] = useState<string | null>(null);
   const [scannedId, setScannedId] = useState<string | null>(null);
   const scannedRef = useRef<string | null>(null);
   const quantityRefs = useRef<Record<string, HTMLInputElement | null>>({});
-  const warehouse = wh || warehouses[0]?.id || undefined;
+  const savingRef = useRef(false);
+  const warehouse = warehouses.some((row) => row.id === wh) ? wh : warehouses[0]?.id;
+  const scope = JSON.stringify([warehouse ?? "", kind]);
+  const drafts = draftScopes[scope] ?? {};
+  function setDrafts(action: SetStateAction<Record<string, string>>) {
+    setDraftScopes((previous) => {
+      const current = previous[scope] ?? {};
+      return { ...previous, [scope]: typeof action === "function" ? action(current) : action };
+    });
+  }
+  function clearScan() {
+    scannedRef.current = null;
+    setScannedId(null);
+  }
+  const otherCount = Object.entries(draftScopes)
+    .filter(([key]) => key !== scope)
+    .reduce(
+      (total, [, values]) =>
+        total + Object.values(values).filter((value) => value.trim() !== "").length,
+      0,
+    );
   const list = useMemo(
-    () => products.filter((p) => matchesSearch([p.name, p.barcode], q)),
+    () => products.filter((p) => matchesSearch([p.name, p.code, p.barcode, p.custom_barcode], q)),
     [products, q],
   );
   const scannedProduct = scannedId ? products.find((p) => p.id === scannedId) : undefined;
 
   async function save(productId: string) {
-    if (saving || !canAction("stocktake.adjust")) return;
+    if (savingRef.current || !canAction("stocktake.adjust")) return;
     if (!warehouse) {
       toast.error("الرجاء اختيار المستودع");
       return;
     }
     const v = drafts[productId];
-    if (v === undefined || v === "") return;
+    if (v === undefined || v.trim() === "") return;
+    if (!Number.isFinite(Number(v)) || Number(v) < 0) {
+      toast.error("أدخل كمية صفرًا أو أكبر");
+      return;
+    }
+    savingRef.current = true;
     setSaving(productId);
     const operationId = crypto.randomUUID();
     const args = {
@@ -85,18 +112,28 @@ function StocktakePage() {
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "تعذر حفظ الجرد");
     } finally {
+      savingRef.current = false;
       setSaving(null);
     }
   }
 
-  const pending = Object.entries(drafts).filter(([, v]) => v !== "");
+  const pending = Object.entries(drafts).filter(([, v]) => v.trim() !== "");
+  const invalidCount = pending.filter(
+    ([, v]) => !Number.isFinite(Number(v)) || Number(v) < 0,
+  ).length;
   async function approveAll() {
-    if (saving || !canAction("stocktake.adjust")) return;
+    if (savingRef.current || !canAction("stocktake.adjust")) return;
     if (!warehouse) {
       toast.error("الرجاء اختيار المستودع");
       return;
     }
-    if (!pending.length || !confirm(`اعتماد الجرد وتسوية ${pending.length} صنف؟`)) return;
+    if (invalidCount) {
+      toast.error("صحّح الكميات غير الصالحة أولًا");
+      return;
+    }
+    const name = warehouses.find((row) => row.id === warehouse)?.name ?? "";
+    if (!pending.length || !confirm(`اعتماد ${pending.length} صنف في ${name}؟`)) return;
+    savingRef.current = true;
     setSaving("all");
     const operationId = crypto.randomUUID();
     const args = {
@@ -117,11 +154,21 @@ function StocktakePage() {
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "تعذر اعتماد الجرد");
     } finally {
+      savingRef.current = false;
       setSaving(null);
     }
   }
 
+  const scanMode = useScannerSettings("/stocktake");
+
   function handleDetected(rawCode: string) {
+    if (savingRef.current || !warehouse || !canAction("stocktake.adjust")) return;
+    const mode = scanMode();
+    if (mode === "handled") return;
+    if (mode === "search") {
+      setQ(rawCode);
+      return;
+    }
     const code = rawCode.trim();
     if (!code) return;
     const found = findByCode(products, code);
@@ -194,8 +241,25 @@ function StocktakePage() {
 
   return (
     <AppShell title="الجرد والإدخال الأولي" roles={["storekeeper"]}>
+      <p className="mb-3 text-sm text-muted-foreground" role="status">
+        {pending.length} صنف في مسودة {kind === "initial" ? "الرصيد الافتتاحي" : "الجرد"} للمستودع
+        الحالي.
+        {otherCount > 0 && ` توجد ${otherCount} كمية محفوظة في مسودات أخرى خلال هذه الجلسة.`}
+      </p>
+      {invalidCount > 0 && (
+        <p role="alert" className="mb-3 text-sm text-destructive">
+          أدخل كميات صفرًا أو أكبر قبل الاعتماد.
+        </p>
+      )}
       <div className="flex flex-wrap gap-2 mb-5">
-        <Select value={warehouse ?? ""} onValueChange={setWh}>
+        <Select
+          value={warehouse ?? ""}
+          disabled={Boolean(saving)}
+          onValueChange={(value) => {
+            setWh(value);
+            clearScan();
+          }}
+        >
           <SelectTrigger className="w-48 bg-card" aria-label="اختر المستودع">
             <SelectValue placeholder="المستودع" />
           </SelectTrigger>
@@ -207,7 +271,16 @@ function StocktakePage() {
             ))}
           </SelectContent>
         </Select>
-        <Select value={kind} onValueChange={(v) => setKind(v as "initial" | "count")}>
+        <Select
+          value={kind}
+          disabled={Boolean(saving)}
+          onValueChange={(value) => {
+            if (value === "initial" || value === "count") {
+              setKind(value);
+              clearScan();
+            }
+          }}
+        >
           <SelectTrigger className="w-40 bg-card">
             <SelectValue />
           </SelectTrigger>
@@ -220,6 +293,7 @@ function StocktakePage() {
           <Search className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
           <Input
             className="pr-10 bg-card"
+            aria-label="بحث في أصناف الجرد"
             placeholder="بحث…"
             value={q}
             onChange={(e) => setQ(e.target.value)}
@@ -238,7 +312,7 @@ function StocktakePage() {
             setScannedId(null);
             scannedRef.current = null;
           }}
-          disabled={!pending.length}
+          disabled={!pending.length || Boolean(saving)}
         >
           <X className="size-4" /> مسح الكميات
         </Button>
@@ -305,6 +379,7 @@ function StocktakePage() {
               aria-label="الكمية الفعلية"
               placeholder="الكمية"
               value={drafts[scannedProduct.id] ?? ""}
+              disabled={Boolean(saving) || !canAction("stocktake.adjust")}
               onChange={(e) => setDrafts((d) => ({ ...d, [scannedProduct.id]: e.target.value }))}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
@@ -381,6 +456,7 @@ function StocktakePage() {
                 className="w-28 pl-8"
                 placeholder="الكمية الفعلية"
                 value={drafts[p.id] ?? ""}
+                disabled={Boolean(saving) || !canAction("stocktake.adjust")}
                 onChange={(e) => setDrafts((d) => ({ ...d, [p.id]: e.target.value }))}
                 onKeyDown={(e) => onQtyKeyDown(e, index, p.id)}
               />

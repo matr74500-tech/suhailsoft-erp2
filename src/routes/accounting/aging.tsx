@@ -1,16 +1,34 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
 import { supabase } from "@/integrations/supabase/client";
 import { formatMoney } from "@/lib/money";
+import { useAuth } from "@/lib/use-auth";
 import { useTranslation } from "@/lib/i18n";
 
-export type InvoiceRow = {
-  customer_id: string | null;
-  total_yer: number;
-  posted_at: string;
-  customer_name: string;
-};
+import { catalogPages } from "@/lib/catalog-pages";
+import { errorMessage } from "@/lib/utils";
+import { formatSystemDate, toDateOnly, useSystemTimezone } from "@/lib/dates";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { matchesSearch } from "@/lib/arabic";
+import {
+  agingBuckets,
+  invoiceReceivable,
+  receivableAge,
+  type AgingBucket,
+} from "@/lib/receivable-report";
+
+type AgingRow = { id: string; name: string; amounts: Record<AgingBucket, number> };
+const empty = (): Record<AgingBucket, number> => ({
+  notDue: 0,
+  "1To30": 0,
+  "31To60": 0,
+  "61To90": 0,
+  "90Plus": 0,
+  undated: 0,
+});
 
 export const Route = createFileRoute("/accounting/aging")({
   head: () => ({
@@ -30,67 +48,163 @@ export const Route = createFileRoute("/accounting/aging")({
 });
 
 function AgingPage() {
+  const { session } = useAuth();
+  return <AgingScreen key={session?.user.id ?? "anonymous"} />;
+}
+
+function AgingScreen() {
   const { t } = useTranslation();
-  const [aging, setAging] = useState<
-    Map<string, { name: string; b0: number; b1: number; b2: number; b3: number; b4: number }>
-  >(new Map());
+  const tz = useSystemTimezone();
+  const { canPage, canAction } = useAuth();
+  const canReadSales = canPage("sales") || (canPage("reports") && canAction("reports.view"));
+  const today = toDateOnly(new Date(), tz);
+  const [aging, setAging] = useState<AgingRow[]>([]);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [reload, setReload] = useState(0);
+
   useEffect(() => {
-    supabase
-      .from("sales_invoices")
-      .select("customer_id, total_yer, posted_at, customers(name)")
-      .eq("status", "posted")
+    if (!canReadSales) return;
+    let active = true;
+    setLoading(true);
+    setError("");
+    void catalogPages(
+      (from, to) =>
+        supabase
+          .from("sales_invoices")
+          .select(
+            "id,customer_id,customer_name,due_date,total_yer,paid_amount,exchange_rate_to_yer,customers(name,balance_yer)",
+            { count: "exact" },
+          )
+          .eq("status", "posted")
+          .not("customer_id", "is", null)
+          .order("id")
+          .range(from, to),
+      (invoice) => invoice.id,
+    )
       .then(({ data }) => {
-        const now = Date.now();
-        const map = new Map<
-          string,
-          { name: string; b0: number; b1: number; b2: number; b3: number; b4: number }
-        >();
-        (data ?? []).forEach((inv) => {
-          const key = inv.customer_id ?? "unknown";
-          if (!map.has(key))
-            map.set(key, { name: inv.customers?.name ?? key, b0: 0, b1: 0, b2: 0, b3: 0, b4: 0 });
-          const posted = inv.posted_at ?? "";
-          const days = Math.floor((now - new Date(posted).getTime()) / 86400000);
-          const amt = inv.total_yer || 0;
-          if (days <= 0) map.get(key)!.b0 += amt;
-          else if (days <= 30) map.get(key)!.b1 += amt;
-          else if (days <= 60) map.get(key)!.b2 += amt;
-          else if (days <= 90) map.get(key)!.b3 += amt;
-          else map.get(key)!.b4 += amt;
-        });
-        setAging(map);
+        if (!active) return;
+        const customers = new Map<string, AgingRow>();
+        for (const invoice of data) {
+          if (!invoice.customer_id || (invoice.customers && invoice.customers.balance_yer <= 0))
+            continue;
+          const amount = invoiceReceivable(invoice);
+          if (amount <= 0) continue;
+          const row = customers.get(invoice.customer_id) ?? {
+            id: invoice.customer_id,
+            name: invoice.customers?.name ?? invoice.customer_name ?? invoice.customer_id,
+            amounts: empty(),
+          };
+          row.amounts[receivableAge(invoice.due_date, today)] += amount;
+          customers.set(invoice.customer_id, row);
+        }
+        setAging([...customers.values()].sort((a, b) => a.name.localeCompare(b.name, "ar")));
+      })
+      .catch((cause) => {
+        if (active) {
+          setAging([]);
+          setError(errorMessage(cause));
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [reload, today, canReadSales]);
+
+  const visible = useMemo(
+    () => aging.filter((row) => !search.trim() || matchesSearch([row.name], search)),
+    [aging, search],
+  );
+  const labels = {
+    notDue: t("agingNotDue"),
+    "1To30": t("aging1To30"),
+    "31To60": t("aging31To60"),
+    "61To90": t("aging61To90"),
+    "90Plus": t("aging90Plus"),
+    undated: "بلا تاريخ استحقاق",
+  };
+  const totals = visible.reduce((result, row) => {
+    for (const bucket of agingBuckets) result[bucket] += row.amounts[bucket];
+    return result;
+  }, empty());
   return (
     <AppShell title={t("aging")}>
-      <div className="p-4">
-        <h1 className="text-xl font-bold mb-4">{t("aging")}</h1>
-        <div className="max-w-full overflow-x-auto rounded-lg border border-border">
-          <table className="w-full border">
-            <thead>
-              <tr>
-                <th>{t("customer")}</th>
-                <th>{t("agingNotDue")}</th>
-                <th>{t("aging1To30")}</th>
-                <th>{t("aging31To60")}</th>
-                <th>{t("aging61To90")}</th>
-                <th>{t("aging90Plus")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {Array.from(aging.entries()).map(([customer_id, data]) => (
-                <tr key={customer_id}>
-                  <td>{data.name}</td>
-                  <td>{formatMoney(data.b0)}</td>
-                  <td>{formatMoney(data.b1)}</td>
-                  <td>{formatMoney(data.b2)}</td>
-                  <td>{formatMoney(data.b3)}</td>
-                  <td>{formatMoney(data.b4)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      <div className="space-y-4 rounded-xl border bg-card p-4">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold">{t("aging")}</h2>
+            <p className="text-sm text-muted-foreground">
+              حسب تاريخ الاستحقاق في {formatSystemDate(new Date(), tz, "date")} · ر.ي
+            </p>
+          </div>
+          <div>
+            <Label htmlFor="aging-customer">بحث باسم العميل</Label>
+            <Input
+              id="aging-customer"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </div>
         </div>
+        <p className="text-sm text-muted-foreground">
+          تقدير للمبالغ المتبقية بعد الدفعة المسجلة على الفاتورة. قد يختلف عن رصيد العميل لأن
+          السندات والمرتجعات اللاحقة لا تُوزّع هنا على الفواتير.
+        </p>
+        {!canReadSales ? (
+          <p role="alert">يتطلب عرض أعمار الديون صلاحية قراءة المبيعات أو التقارير.</p>
+        ) : loading ? (
+          <p role="status">جارٍ تحميل جميع الفواتير المرحلة…</p>
+        ) : error ? (
+          <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
+            <p>تعذر تحميل أعمار الديون: {error}</p>
+            <Button size="sm" variant="outline" onClick={() => setReload((value) => value + 1)}>
+              إعادة المحاولة
+            </Button>
+          </div>
+        ) : visible.length ? (
+          <div className="max-w-full overflow-x-auto rounded-lg border">
+            <table className="w-full min-w-[740px] text-start text-sm [&_td]:px-3 [&_td]:py-2 [&_th]:px-3 [&_th]:py-2 [&_th]:text-start">
+              <thead className="bg-muted">
+                <tr>
+                  <th scope="col">{t("customer")}</th>
+                  {agingBuckets.map((bucket) => (
+                    <th scope="col" key={bucket}>
+                      {labels[bucket]}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map((row) => (
+                  <tr className="border-t" key={row.id}>
+                    <td>{row.name}</td>
+                    {agingBuckets.map((bucket) => (
+                      <td className="tabular-nums" key={bucket}>
+                        {formatMoney(row.amounts[bucket])}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="border-t bg-muted/60 font-semibold">
+                <tr>
+                  <th scope="row">إجمالي النتائج</th>
+                  {agingBuckets.map((bucket) => (
+                    <td className="tabular-nums" key={bucket}>
+                      {formatMoney(totals[bucket])}
+                    </td>
+                  ))}
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        ) : (
+          <p className="py-6 text-center text-muted-foreground">لا توجد فواتير غير مسددة مطابقة.</p>
+        )}
       </div>
     </AppShell>
   );

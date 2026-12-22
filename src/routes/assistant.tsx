@@ -7,7 +7,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
 import { AssistantDashboard } from "@/components/assistant-dashboard";
-import { Users, ShoppingCart, AlertCircle, Clock, FileText } from "lucide-react";
+import { Users, ShoppingCart, AlertCircle } from "lucide-react";
 
 export const Route = createFileRoute("/assistant")({
   head: () => ({
@@ -44,9 +44,8 @@ function AssistantPage() {
           <h1 className="text-xl font-bold">المساعد التجاري المجاني</h1>
         </div>
         <p className="text-muted-foreground mb-6">
-          مساعد ذكي مجاني يساعدك في متابعة العملاء المتأخرين في السداد، والأصناف الناقصة، والراكدة،
-          والقريبة من انتهاء الصلاحية، مع إمكانية إرسال العروض والتقارير عبر واتساب وبريد إلكتروني
-          ورسائل SMS. لا يتطلب أي خدمات خارجية مدفوعة.
+          دردشة مجانية لمتابعة المخزون والعملاء والمبيعات، وشرح خطوات العمل في النظام. يمكنك أيضًا
+          مراجعة التنبيهات والتقارير وإعداد رسائل واتساب.
         </p>
         <AssistantDashboard />
       </div>

@@ -1,3 +1,11 @@
+import { useScannerSettings } from "@/hooks/use-scanner-settings";
+import { useHeldCarts } from "@/hooks/use-held-carts";
+import {
+  canIncreaseSaleReservation,
+  firstUnavailableSaleItem,
+  reservedSaleQuantity,
+} from "@/lib/sale-warehouse";
+import { resolveSaleSettings, useSaleSettings } from "@/hooks/use-sale-settings";
 import { useSaleWarehouse } from "@/hooks/use-sale-warehouse";
 import { unitFactor as warehouseUnitFactor } from "@/lib/product-units";
 import { useActiveSaleOwner } from "@/hooks/use-active-sale-owner";
@@ -140,7 +148,7 @@ type HeldInvoice = {
   id: string;
   createdAt: string;
   cart: CartItem[];
-  selectedCustomer: Customer | null;
+  customer: Customer | null;
   selectedRep: string;
   selectedWarehouse: string;
   invoiceDate: string;
@@ -155,6 +163,7 @@ type HeldInvoice = {
   invoiceId: string | null;
   invoiceNumber: string;
   taxRate: number;
+  received?: number | null;
 };
 
 type SalesRep = Tables<"sales_representatives">;
@@ -192,8 +201,9 @@ function SalesInvoiceScreen() {
   const { customers, offline, missingOffline, upsertCustomer } = useSalesCustomers();
   const [reps, setReps] = useState<SalesRep[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategoryId, setSelectedCategoryId] = useState("all");
-  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
+  const [customerChoice, setSelectedCustomer] = useState<Customer | null | undefined>();
   const [showNewCustomer, setShowNewCustomer] = useState(false);
   const [sharingFile, setSharingFile] = useState(false);
   const [lastPostedInvoice, setLastPostedInvoice] = useState<{
@@ -202,16 +212,28 @@ function SalesInvoiceScreen() {
   } | null>(null);
   const [selectedRep, setSelectedRep] = useState<string>("");
   const [warehouseChoice, setSelectedWarehouse] = useState("");
-  const selectedWarehouse = warehouses.some((warehouse) => warehouse.id === warehouseChoice)
-    ? warehouseChoice
-    : (warehouses[0]?.id ?? "");
-  const { automatic: autoWarehouse, pick: pickWarehouse } = useSaleWarehouse(
+  const configuredSale = useSaleSettings(session?.user.id);
+  const {
+    customer: selectedCustomer,
+    warehouse: selectedWarehouse,
+    requiresCustomer,
+    requiresWarehouse,
+  } = resolveSaleSettings(
+    configuredSale,
+    "invoice",
+    customers,
+    warehouses,
+    customerChoice,
+    warehouseChoice,
+  );
+  const { automatic, pick: pickWarehouse } = useSaleWarehouse(
     session?.user.id,
     canField("quantity"),
     warehouses,
     qty,
     cart,
   );
+  const autoWarehouse = automatic && !requiresWarehouse;
   const tz = useSystemTimezone();
   const [invoiceDate, setInvoiceDate] = useDefaultTodayDate();
   const [dueDate, setDueDate] = useState("");
@@ -237,8 +259,16 @@ function SalesInvoiceScreen() {
     scanProduct,
   );
 
+  const scanMode = useScannerSettings("/sales");
+
   function scanProduct(code: string) {
     if (postingRef.current || isSaving) return;
+    const mode = scanMode();
+    if (mode === "handled") return;
+    if (mode === "search") {
+      setSearchQuery(code);
+      return;
+    }
     const product = findByCode(products, code);
     if (!product) {
       toast.error("الصنف غير موجود");
@@ -247,7 +277,7 @@ function SalesInvoiceScreen() {
     void addToCart(product);
   }
   const [status, setStatus] = useState<"draft" | "posted">("draft");
-  const [heldInvoices, setHeldInvoices] = useState<HeldInvoice[]>([]);
+  const [heldInvoices, setHeldInvoices] = useHeldCarts<HeldInvoice>(session?.user.id, "invoice");
   const [invoiceId, setInvoiceId] = useState<string | null>(null);
   const [invoiceNumber, setInvoiceNumber] = useState<string>("");
   const [taxRate, setTaxRate] = useState(0);
@@ -337,9 +367,13 @@ function SalesInvoiceScreen() {
       toast.error("اختر مستودعًا");
       return;
     }
-    const stock = qty(product.id, warehouseId);
-    if (stock <= 0) {
-      toast.error("غير متوفر في المخزن المحدد");
+    if (
+      canField("quantity") &&
+      reservedSaleQuantity(cart, product.id, warehouseId) +
+        warehouseUnitFactor(product, product.unit) >
+        qty(product.id, warehouseId)
+    ) {
+      toast.error("الكمية تتجاوز مخزون هذا المستودع");
       return;
     }
     const existing = cart.find(
@@ -347,13 +381,10 @@ function SalesInvoiceScreen() {
         i.product.id === product.id &&
         i.price === price &&
         i.warehouseId === warehouseId &&
-        (!autoWarehouse || i.unitName === product.unit),
+        i.unitName === product.unit &&
+        i.tier === "price",
     );
     if (existing) {
-      if (!autoWarehouse && existing.qty >= stock) {
-        toast.error("الكمية تتجاوز المخزون");
-        return;
-      }
       setCart((c) =>
         c.map((i) =>
           i.id === existing.id
@@ -438,6 +469,17 @@ function SalesInvoiceScreen() {
         }
         const updated = { ...item, ...patch };
         if (
+          canField("quantity") &&
+          (patch.qty !== undefined ||
+            patch.bonusQty !== undefined ||
+            patch.warehouseId !== undefined ||
+            patch.unitName !== undefined) &&
+          !canIncreaseSaleReservation(item, updated, c, qty)
+        ) {
+          toast.error("رصيد المستودع لا يكفي للكمية والوحدة المختارتين");
+          return item;
+        }
+        if (
           patch.qty !== undefined ||
           patch.price !== undefined ||
           patch.lineDiscountPct !== undefined
@@ -516,6 +558,14 @@ function SalesInvoiceScreen() {
     }
     if (cart.length === 0) {
       toast.error("أضف أصنافاً أولاً");
+      return;
+    }
+    if (requiresCustomer && !selectedCustomer) {
+      toast.error("اختر العميل وفق إعدادات البيع");
+      return;
+    }
+    if (requiresWarehouse && !selectedWarehouse) {
+      toast.error("اختر المستودع وفق إعدادات البيع");
       return;
     }
     setIsSaving(true);
@@ -683,6 +733,10 @@ function SalesInvoiceScreen() {
       toast.error("السلة فارغة");
       return;
     }
+    if (requiresCustomer && !selectedCustomer) {
+      toast.error("اختر العميل وفق إعدادات البيع");
+      return;
+    }
     if (!selectedWarehouse) {
       toast.error("اختر مستودع");
       return;
@@ -698,6 +752,15 @@ function SalesInvoiceScreen() {
     if (!selectedCustomer && !collected) {
       toast.error("اختر عميلًا للبيع الآجل");
       return;
+    }
+    if (canField("quantity")) {
+      const item = firstUnavailableSaleItem(cart, qty);
+      if (item) {
+        toast.error(
+          `رصيد المستودع لا يكفي للصنف ${item.product.name}. راجع الكمية والوحدة قبل الترحيل.`,
+        );
+        return;
+      }
     }
     postingRef.current = true;
     setIsPosting(true);
@@ -898,6 +961,7 @@ function SalesInvoiceScreen() {
   }
 
   function holdInvoice() {
+    if (postingRef.current || isSaving) return;
     if (cart.length === 0) {
       toast.error("أضف أصنافاً أولاً");
       return;
@@ -906,7 +970,7 @@ function SalesInvoiceScreen() {
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
       cart: cart.map((item) => ({ ...item })),
-      selectedCustomer,
+      customer: selectedCustomer,
       selectedRep,
       selectedWarehouse,
       invoiceDate,
@@ -921,15 +985,36 @@ function SalesInvoiceScreen() {
       invoiceId,
       invoiceNumber,
       taxRate,
+      received: receivedAmountYer,
     };
-    setHeldInvoices((prev) => [held, ...prev].slice(0, 20));
+    if (!setHeldInvoices([held, ...heldInvoices])) return;
     resetForm();
     toast.success("تم تعليق الفاتورة");
   }
 
   function recallInvoice(held: HeldInvoice) {
-    setCart(held.cart);
-    setSelectedCustomer(held.selectedCustomer);
+    if (cart.length || postingRef.current || isSaving) {
+      toast.error("علّق الفاتورة الحالية أو امسحها قبل الاسترجاع");
+      return;
+    }
+    const catalog = new Map(inventoryProducts.map((p) => [p.id, p]));
+    const customer = customers.find((row) => row.id === held.customer?.id) ?? null;
+    if (
+      (held.customer && !customer) ||
+      !warehouses.some((warehouse) => warehouse.id === held.selectedWarehouse) ||
+      held.cart.some(
+        (line) =>
+          !catalog.has(line.product.id) ||
+          !warehouses.some((warehouse) => warehouse.id === line.warehouseId),
+      )
+    ) {
+      toast.error("تعذّر استرجاع بيانات الفاتورة. بقيت الفاتورة معلقة.");
+      return;
+    }
+    if (!setHeldInvoices(heldInvoices.filter((row) => row.id !== held.id))) return;
+    setCart(held.cart.map((line) => ({ ...line, product: catalog.get(line.product.id)! })));
+    setSelectedCustomer(customer);
+    setReceivedAmountYer(held.received ?? null);
     setSelectedRep(held.selectedRep);
     setSelectedWarehouse(held.selectedWarehouse);
     setInvoiceDate(held.invoiceDate);
@@ -945,16 +1030,16 @@ function SalesInvoiceScreen() {
     setInvoiceNumber(held.invoiceNumber);
     setTaxRate(held.taxRate);
     setStatus("draft");
-    setHeldInvoices((prev) => prev.filter((h) => h.id !== held.id));
     toast.success("تم استرجاع الفاتورة المعلقة");
   }
 
   function resetForm() {
     setCart([]);
     setSplitMode(false);
+    setTaxRate(0);
     setSplitPayments([]);
     setReceivedAmountYer(null);
-    setSelectedCustomer(null);
+    setSelectedCustomer(undefined);
     setSelectedRep("");
     setInvoiceDate(todayISO(tz));
     setDueDate("");
@@ -997,7 +1082,11 @@ function SalesInvoiceScreen() {
                   onClick={() => recallInvoice(held)}
                 >
                   {held.invoiceNumber ? `#${held.invoiceNumber}` : "مسودة"} ·{" "}
-                  {held.selectedCustomer?.name ?? "نقدي"} · {held.cart.length} صنف
+                  {held.customer
+                    ? (customers.find((row) => row.id === held.customer?.id)?.name ??
+                      "عميل غير متاح")
+                    : "نقدي"}{" "}
+                  · {held.cart.length} صنف
                 </Button>
               ))}
             </div>
@@ -1394,6 +1483,8 @@ function SalesInvoiceScreen() {
               </div>
               <p className="font-medium">البحث عن صنف</p>
               <ProductSearch
+                queryValue={searchQuery}
+                onQueryChange={setSearchQuery}
                 products={products
                   .filter(
                     (product) =>
@@ -1512,7 +1603,10 @@ function SalesInvoiceScreen() {
                                 });
                               }}
                             >
-                              <SelectTrigger className="w-full h-8 text-xs">
+                              <SelectTrigger
+                                aria-label={`وحدة الصنف ${item.product.name}`}
+                                className="w-full h-8 text-xs"
+                              >
                                 <SelectValue />
                               </SelectTrigger>
                               <SelectContent>
@@ -1547,12 +1641,19 @@ function SalesInvoiceScreen() {
                                 value={item.tier}
                                 onValueChange={(v) => {
                                   const newTier = v as PriceKey;
-                                  const newPrice =
-                                    getPriceByKey(item.product, newTier) ?? item.price;
-                                  updateLine(item.id, { tier: newTier, price: newPrice });
+                                  const basePrice = getPriceByKey(item.product, newTier);
+                                  if (basePrice == null) return;
+                                  updateLine(item.id, {
+                                    tier: newTier,
+                                    price:
+                                      basePrice * warehouseUnitFactor(item.product, item.unitName),
+                                  });
                                 }}
                               >
-                                <SelectTrigger className="w-full h-8 text-xs">
+                                <SelectTrigger
+                                  aria-label={`شريحة سعر الصنف ${item.product.name}`}
+                                  className="w-full h-8 text-xs"
+                                >
                                   <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -1576,6 +1677,14 @@ function SalesInvoiceScreen() {
                                 className="w-full min-w-20 text-center font-bold tabular-nums"
                                 readOnly={!canAction("sales.override_price")}
                               />
+                              {warehouseUnitFactor(item.product, item.unitName) > 1 && (
+                                <p className="text-xs text-muted-foreground">
+                                  {item.unitName}: {item.price.toFixed(2)} · {item.product.unit}:{" "}
+                                  {(
+                                    item.price / warehouseUnitFactor(item.product, item.unitName)
+                                  ).toFixed(2)}
+                                </p>
+                              )}
                             </div>
                           </TableCell>
                           <TableCell>

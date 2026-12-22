@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Plus, Save, Trash2, Loader2, Move } from "lucide-react";
 import { toast } from "sonner";
+import { SettingsNav } from "@/components/SettingsNav";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/use-auth";
 import { errorMessage } from "@/lib/utils";
@@ -175,6 +176,7 @@ function HomeShortcutsPage() {
 
   return (
     <AppShell title="اختصارات الصفحة الرئيسية" roles={["storekeeper"]}>
+      <SettingsNav current="/home_shortcuts" />
       <div className="space-y-5">
         <div className="flex items-center justify-between gap-3">
           <div>

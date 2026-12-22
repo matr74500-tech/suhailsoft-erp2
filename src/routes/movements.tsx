@@ -1,3 +1,6 @@
+import { matchesSearch } from "@/lib/arabic";
+import { formatSystemDate, useSystemTimezone } from "@/lib/dates";
+import { branchScoped } from "@/lib/branch-scope";
 import { useState, useEffect, useMemo } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { History, User, Calendar, AlertTriangle, Filter, Search } from "lucide-react";
@@ -77,11 +80,12 @@ function MovementsPage() {
   const [hasError, setHasError] = useState(false);
   const [q, setQ] = useState("");
   const [kindFilter, setKindFilter] = useState("all");
+  const [warehouseFilter, setWarehouseFilter] = useState("all");
+  const [loading, setLoading] = useState(true);
+  const [retry, setRetry] = useState(0);
+  const zone = useSystemTimezone();
 
-  const productNames = useMemo(
-    () => new Map(products.map((item) => [item.id, item.name])),
-    [products],
-  );
+  const productNames = useMemo(() => new Map(products.map((item) => [item.id, item])), [products]);
   const warehouseNames = useMemo(
     () => new Map(warehouses.map((item) => [item.id, item.name])),
     [warehouses],
@@ -95,12 +99,18 @@ function MovementsPage() {
   useEffect(() => {
     let active = true;
     const loadMovements = async () => {
-      const { data, error } = await supabase
-        .from("stock_movements")
-        .select("*")
-        .order("created_at", { ascending: false })
-        .limit(200);
+      const { data, error } = await branchScoped((apply) => {
+        const query = supabase
+          .from("stock_movements")
+          .select("*")
+          .order("created_at", { ascending: false })
+          .order("id")
+          .limit(200);
+        if (warehouseFilter !== "all") query.eq("warehouse_id", warehouseFilter);
+        return apply(query);
+      });
       if (!active) return;
+      setLoading(false);
       if (error) {
         setHasError(true);
         setMovements([]);
@@ -109,6 +119,9 @@ function MovementsPage() {
         setMovements(data ?? []);
       }
     };
+    setLoading(true);
+    setKindFilter("all");
+    setMovements([]);
     void loadMovements();
     const channel = supabase
       .channel(uniqueChannelName("stock-movements-page"))
@@ -120,17 +133,14 @@ function MovementsPage() {
       active = false;
       void supabase.removeChannel(channel);
     };
-  }, []);
+  }, [warehouseFilter, retry]);
 
   const filtered = useMemo(() => {
     return movements.filter((m) => {
-      const matchesSearch =
-        !q ||
-        productNames.get(m.product_id)?.includes(q) ||
-        m.product_id?.includes(q) ||
-        (m.note ?? "").includes(q);
+      const product = productNames.get(m.product_id);
+      const matchesText = matchesSearch([product?.name, product?.code, m.product_id, m.note], q);
       const matchesKind = kindFilter === "all" || m.kind === kindFilter;
-      return matchesSearch && matchesKind;
+      return matchesText && matchesKind;
     });
   }, [movements, q, kindFilter, productNames]);
 
@@ -152,6 +162,7 @@ function MovementsPage() {
               onClick={() => {
                 setQ("");
                 setKindFilter("all");
+                setWarehouseFilter("all");
               }}
             >
               <Filter className="size-4 ml-2" /> إعادة تعيين الفلاتر
@@ -175,24 +186,24 @@ function MovementsPage() {
           <Card className="p-4 shadow-sm border">
             <CardHeader className="px-0 py-2">
               <CardTitle className="text-xs font-medium text-muted-foreground">
-                خروج (بيع / صرف)
+                حركات إخراج
               </CardTitle>
             </CardHeader>
             <CardContent className="pb-0">
               <div className="text-2xl font-bold text-destructive">
-                {filtered.filter((m) => m.kind === "sale" || m.kind === "payment").length}
+                {filtered.filter((m) => Number(m.quantity) < 0).length}
               </div>
             </CardContent>
           </Card>
           <Card className="p-4 shadow-sm border">
             <CardHeader className="px-0 py-2">
               <CardTitle className="text-xs font-medium text-muted-foreground">
-                دخول (شراء / إيداع)
+                حركات إضافة
               </CardTitle>
             </CardHeader>
             <CardContent className="pb-0">
               <div className="text-2xl font-bold text-success">
-                {filtered.filter((m) => m.kind === "purchase" || m.kind === "receipt").length}
+                {filtered.filter((m) => Number(m.quantity) > 0).length}
               </div>
             </CardContent>
           </Card>
@@ -202,7 +213,7 @@ function MovementsPage() {
             </CardHeader>
             <CardContent className="pb-0">
               <div className="text-sm font-semibold">
-                {filtered[0] ? new Date(filtered[0].created_at).toLocaleDateString("ar") : "—"}
+                {filtered[0] ? formatSystemDate(filtered[0].created_at, zone, "date") : "—"}
               </div>
             </CardContent>
           </Card>
@@ -210,15 +221,29 @@ function MovementsPage() {
 
         {/* Filters */}
         <div className="flex flex-wrap items-center gap-3 border-b border-border pb-3 mb-4">
-          <div className="relative flex-1 min-w-[240px]">
+          <div className="relative min-w-0 flex-1">
             <Search className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
             <Input
               className="pr-10 h-10 bg-card"
+              aria-label="بحث في الحركات المخزنية"
               placeholder="ابحث باسم الصنف أو الكود أو الملاحظة…"
               value={q}
               onChange={(e) => setQ(e.target.value)}
             />
           </div>
+          <Select value={warehouseFilter} onValueChange={setWarehouseFilter}>
+            <SelectTrigger aria-label="مستودع حركة المخزون" className="h-10 w-full sm:w-48">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">كل المستودعات</SelectItem>
+              {warehouses.map((row) => (
+                <SelectItem key={row.id} value={row.id}>
+                  {row.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <Select value={kindFilter} onValueChange={setKindFilter}>
             <SelectTrigger className="h-10 min-w-[150px]">
               <SelectValue placeholder="كل أنواع الحركات" />
@@ -241,6 +266,13 @@ function MovementsPage() {
               <AlertTriangle className="size-5 text-destructive" />
               <span className="text-sm text-destructive">
                 تعذر تحميل سجل الحركات من قاعدة البيانات.
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setRetry((previous) => previous + 1)}
+                >
+                  إعادة المحاولة
+                </Button>
               </span>
             </CardContent>
           </Card>
@@ -251,7 +283,9 @@ function MovementsPage() {
           <CardHeader className="px-5 py-3">
             <CardTitle className="text-sm font-medium">تفاصيل الحركات</CardTitle>
             <CardDescription className="text-xs text-muted-foreground">
-              عرض آخر {filtered.length} حركة مخزنية معتمدة
+              {loading
+                ? "جارٍ تحميل الحركات…"
+                : `${filtered.length} نتيجة ضمن آخر ${movements.length} حركة محمّلة`}
             </CardDescription>
           </CardHeader>
           <CardContent className="p-0 overflow-x-auto">
@@ -269,18 +303,9 @@ function MovementsPage() {
               </thead>
               <tbody className="divide-y divide-border">
                 {filtered.map((m) => {
-                  let formattedDate = "—";
-                  if (m.created_at) {
-                    const date = new Date(m.created_at);
-                    if (!Number.isNaN(date.getTime())) formattedDate = date.toLocaleString("ar");
-                  }
+                  const formattedDate = formatSystemDate(m.created_at, zone) || "—";
                   const quantitySign =
-                    m.kind === "sale" ||
-                    m.kind === "return" ||
-                    m.kind === "payment" ||
-                    m.kind === "service_use"
-                      ? "-"
-                      : "+";
+                    Number(m.quantity) < 0 ? "-" : Number(m.quantity) > 0 ? "+" : "";
                   return (
                     <tr key={m.id} className="hover:bg-muted/30 transition-colors">
                       <td className="p-3 font-semibold">
@@ -294,7 +319,7 @@ function MovementsPage() {
                         </Badge>
                       </td>
                       <td className="p-3 text-xs font-medium">
-                        {productNames.get(m.product_id) || m.product_id}
+                        {productNames.get(m.product_id)?.name || m.product_id}
                       </td>
                       <td className="p-3 text-xs text-muted-foreground">
                         {warehouseNames.get(m.warehouse_id) || "المستودع"}

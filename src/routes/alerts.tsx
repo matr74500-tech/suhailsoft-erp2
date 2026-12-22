@@ -1,3 +1,7 @@
+import { warehouseStockScope } from "@/lib/stock-status";
+import { catalogPages } from "@/lib/catalog-pages";
+import { useAuth } from "@/lib/use-auth";
+import type { Product } from "@/hooks/use-inventory";
 import { useEffect, useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -41,8 +45,19 @@ export const Route = createFileRoute("/alerts")({
 
 function AlertsPage() {
   const { t } = useTranslation();
+  const { canField } = useAuth();
+  const canQuantity = canField("quantity");
+  const canMinimum = canQuantity && canField("reorder_level");
   const { products, qty, stock, minimums, warehouses } = useInventory();
   const [days, setDays] = useState("60");
+  const [warehouseId, setWarehouseId] = useState("all");
+  const [movementError, setMovementError] = useState(false);
+  const warehouse = warehouseId === "all" ? undefined : warehouseId;
+  const scope = useMemo(
+    () => warehouseStockScope(warehouse, stock, minimums),
+    [warehouse, stock, minimums],
+  );
+  const scopedProducts = useMemo(() => products.filter(scope.includes), [products, scope]);
   const [pageSize, setPageSize] = useState(10);
   const [moved, setMoved] = useState<Set<string> | null>(null);
   const [returnsInfo, setReturnsInfo] = useState({
@@ -93,50 +108,67 @@ function AlertsPage() {
   }, []);
 
   useEffect(() => {
-    const since = new Date(Date.now() - Number(days) * 864e5).toISOString();
-    supabase
-      .from("stock_movements")
-      .select("product_id")
-      .gte("created_at", since)
-      .neq("kind", "count")
-      .limit(10000)
-      .then(({ data }) => setMoved(new Set((data ?? []).map((r) => r.product_id))));
-  }, [days, stock]);
+    let active = true;
+    setMovementError(false);
+    setMoved(null);
+    if (canQuantity) {
+      const since = new Date(Date.now() - Number(days) * 864e5).toISOString();
+      void catalogPages(
+        (first, last) => {
+          const query = supabase
+            .from("stock_movements")
+            .select("id,product_id", { count: "exact" })
+            .gte("created_at", since)
+            .neq("kind", "count")
+            .order("id")
+            .range(first, last);
+          if (warehouse) query.eq("warehouse_id", warehouse);
+          return query;
+        },
+        (row) => row.id,
+      )
+        .then(({ data }) => {
+          if (active) setMoved(new Set(data.map((row) => row.product_id)));
+        })
+        .catch(() => {
+          if (active) setMovementError(true);
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [days, warehouse, canQuantity, stock]);
 
-  const out = useMemo(() => products.filter((p) => qty(p.id) <= 0), [products, qty]);
-  const low = useMemo(
-    () =>
-      products.filter((p) => {
-        const t = qty(p.id);
-        return t > 0 && Number(p.reorder_level) > 0 && t <= Number(p.reorder_level);
-      }),
-    [products, qty],
-  );
-  const stale = useMemo(
-    () =>
-      moved
-        ? products.filter(
-            (p) =>
-              qty(p.id) > 0 &&
-              !moved.has(p.id) &&
-              Date.now() - new Date(p.created_at).getTime() > Number(days) * 864e5,
-          )
-        : [],
-    [products, qty, moved, days],
-  );
+  const out = canQuantity ? scopedProducts.filter((p) => qty(p.id, warehouse) <= 0) : [];
+  const low = canMinimum
+    ? scopedProducts.filter((p) => {
+        const amount = qty(p.id, warehouse);
+        const limit = scope.threshold(p);
+        return amount > 0 && limit > 0 && amount <= limit;
+      })
+    : [];
+  const stale =
+    moved && canQuantity
+      ? scopedProducts.filter(
+          (p) =>
+            qty(p.id, warehouse) > 0 &&
+            !moved.has(p.id) &&
+            Date.now() - new Date(p.created_at).getTime() > Number(days) * 864e5,
+        )
+      : [];
+  const expiring = scopedProducts
+    .filter((p) => p.expiry_date)
+    .sort((a, b) => String(a.expiry_date).localeCompare(String(b.expiry_date)));
 
-  const expiring = useMemo(
-    () =>
-      products
-        .filter((p) => p.expiry_date)
-        .sort((a, b) => a.expiry_date!.localeCompare(b.expiry_date!)),
-    [products],
-  );
   const belowMin = useMemo(
     () =>
       minimums
         .filter(
-          (m) => Number(m.min_qty) > 0 && qty(m.product_id, m.warehouse_id) < Number(m.min_qty),
+          (m) =>
+            canMinimum &&
+            (!warehouse || m.warehouse_id === warehouse) &&
+            Number(m.min_qty) > 0 &&
+            qty(m.product_id, m.warehouse_id) < Number(m.min_qty),
         )
         .map((m) => ({
           key: m.product_id + m.warehouse_id,
@@ -145,62 +177,35 @@ function AlertsPage() {
           q: qty(m.product_id, m.warehouse_id),
           min: Number(m.min_qty),
         })),
-    [minimums, qty, products, warehouses],
+    [minimums, qty, products, warehouses, warehouse, canMinimum],
   );
   const tone = { expired: "bg-destructive/10", soon: "bg-warning/15", ok: "", none: "" } as const;
 
-  const Section = ({
-    title,
-    icon: Icon,
-    tone,
-    items,
-    sub,
-    moreLabel,
-  }: {
-    title: string;
-    icon: typeof Moon;
-    tone: string;
-    items: typeof products;
-    sub: (p: (typeof products)[number]) => string;
-    moreLabel?: string;
-  }) => {
-    const [showAll, setShowAll] = useState(false);
-    const displayItems = showAll ? items : items.slice(0, pageSize);
-    const hasMore = !showAll && items.length > pageSize;
-    return (
-      <div className="rounded-xl bg-card shadow-card">
-        <div className={`flex items-center gap-2 p-4 border-b font-bold ${tone}`}>
-          <Icon className="size-5" /> {title}{" "}
-          <span className="mr-auto rounded-full bg-muted px-2 text-sm">{items.length}</span>
-        </div>
-        <div className="divide-y max-h-[60vh] overflow-y-auto">
-          {displayItems.map((p) => (
-            <div key={p.id} className="flex justify-between gap-2 p-3 text-sm">
-              <span>{p.name}</span>
-              <span className="text-muted-foreground">{sub(p)}</span>
-            </div>
-          ))}
-          {!displayItems.length && (
-            <div className="p-6 text-center text-sm text-muted-foreground">{t("noData")}</div>
-          )}
-        </div>
-        {hasMore && (
-          <div className="p-2">
-            <Button variant="outline" size="sm" onClick={() => setShowAll(true)} className="w-full">
-              {moreLabel ?? t("showMore")}
-            </Button>
-          </div>
-        )}
-      </div>
-    );
-  };
-
   return (
     <AppShell title="تنبيهات المخزون">
-      <div className="flex items-center gap-2 mb-4 text-sm">
+      <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+        <Select
+          value={warehouseId}
+          onValueChange={(value) => {
+            setWarehouseId(value);
+            setPageSize(10);
+          }}
+        >
+          <SelectTrigger aria-label="مستودع التنبيهات" className="w-full sm:w-52 bg-card">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">كل المستودعات</SelectItem>
+            {warehouses.map((w) => (
+              <SelectItem key={w.id} value={w.id}>
+                {w.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         الراكد: بلا حركة بيع أو شراء أو تحويل منذ
         <Select value={days} onValueChange={setDays}>
-          <SelectTrigger className="w-28 bg-card">
+          <SelectTrigger aria-label="مدة الركود" className="w-28 bg-card">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -213,7 +218,7 @@ function AlertsPage() {
         </Select>
       </div>
       <div className="grid md:grid-cols-3 gap-4">
-        <Section
+        <StockAlertSection
           title="نفد من المخزون"
           icon={PackageX}
           tone="text-destructive"
@@ -221,20 +226,27 @@ function AlertsPage() {
           sub={() => "0"}
           moreLabel={t("showMore")}
         />
-        <Section
+        <StockAlertSection
           title="اقترب على النفاد"
           icon={AlertTriangle}
           tone="text-warning"
           items={low}
-          sub={(p) => `${qty(p.id)} / حد ${Number(p.reorder_level)}`}
+          sub={(p) => `${qty(p.id, warehouse)} / حد ${scope.threshold(p)}`}
           moreLabel={t("showMore")}
         />
-        <Section
+        <StockAlertSection
           title="أصناف راكدة"
           icon={Moon}
           tone="text-muted-foreground"
           items={stale}
-          sub={(p) => `${qty(p.id)} ${p.unit}`}
+          sub={(p) => `${qty(p.id, warehouse)} ${p.unit}`}
+          emptyLabel={
+            movementError
+              ? "تعذر تحميل سجل الحركة"
+              : !moved && canQuantity
+                ? "جارٍ تحميل سجل الحركة…"
+                : undefined
+          }
           moreLabel={t("showMore")}
         />
       </div>
@@ -343,5 +355,56 @@ function AlertsPage() {
         </div>
       </div>
     </AppShell>
+  );
+}
+
+function StockAlertSection({
+  title,
+  icon: Icon,
+  tone,
+  items,
+  sub,
+  moreLabel,
+  emptyLabel,
+}: {
+  title: string;
+  icon: typeof Moon;
+  tone: string;
+  items: Product[];
+  sub: (p: Product) => string;
+  moreLabel?: string;
+  emptyLabel?: string | undefined;
+}) {
+  const { t } = useTranslation();
+  const [showAll, setShowAll] = useState(false);
+  const displayItems = showAll ? items : items.slice(0, 10);
+  const hasMore = !showAll && items.length > 10;
+  return (
+    <div className="rounded-xl bg-card shadow-card">
+      <div className={`flex items-center gap-2 p-4 border-b font-bold ${tone}`}>
+        <Icon className="size-5" /> {title}{" "}
+        <span className="mr-auto rounded-full bg-muted px-2 text-sm">{items.length}</span>
+      </div>
+      <div className="divide-y max-h-[60vh] overflow-y-auto">
+        {displayItems.map((p) => (
+          <div key={p.id} className="flex justify-between gap-2 p-3 text-sm">
+            <span>{p.name}</span>
+            <span className="text-muted-foreground">{sub(p)}</span>
+          </div>
+        ))}
+        {!displayItems.length && (
+          <div className="p-6 text-center text-sm text-muted-foreground">
+            {emptyLabel ?? t("noData")}
+          </div>
+        )}
+      </div>
+      {hasMore && (
+        <div className="p-2">
+          <Button variant="outline" size="sm" onClick={() => setShowAll(true)} className="w-full">
+            {moreLabel ?? t("showMore")}
+          </Button>
+        </div>
+      )}
+    </div>
   );
 }

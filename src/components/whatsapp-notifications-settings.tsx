@@ -1,3 +1,5 @@
+import { useAuth } from "@/lib/use-auth";
+import { errorMessage } from "@/lib/utils";
 /**
  * WhatsAppNotificationSettings.tsx
  * مكون إعدادات إشعارات العملاء عبر واتساب.
@@ -58,6 +60,10 @@ const EVENT_LABELS: Record<WhatsAppEventType, { label: string; description: stri
 };
 
 export function WhatsAppNotificationSettings() {
+  const { canPage, canAction } = useAuth();
+  const canManage = canPage("settings") && canAction("settings.manage");
+  const [loadError, setLoadError] = useState("");
+  const [attempt, setAttempt] = useState(0);
   const [settings, setSettings] = useState<WhatsAppNotificationSettings | null>(null);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -65,25 +71,29 @@ export function WhatsAppNotificationSettings() {
 
   useEffect(() => {
     let active = true;
-    getWhatsAppSettings().then((s) => {
-      if (active) {
-        setSettings(s);
-        setLoading(false);
-      }
-    });
+    getWhatsAppSettings()
+      .then((value) => {
+        if (active) setSettings(value);
+      })
+      .catch((error) => {
+        if (active) setLoadError(errorMessage(error));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
     return () => {
       active = false;
     };
-  }, []);
+  }, [attempt]);
 
   async function handleSave() {
-    if (!settings) return;
+    if (!settings || saving || !canManage) return;
     setSaving(true);
     try {
       await saveWhatsAppSettings(settings);
       toast.success("تم حفظ إعدادات إشعارات واتساب بنجاح");
     } catch (error) {
-      toast.error("فشل حفظ الإعدادات");
+      toast.error(`فشل حفظ الإعدادات: ${errorMessage(error)}`);
     } finally {
       setSaving(false);
     }
@@ -103,6 +113,24 @@ export function WhatsAppNotificationSettings() {
       };
     });
     setResetDialog(null);
+  }
+
+  if (loadError) {
+    return (
+      <div className="space-y-2">
+        <p role="alert">تعذر تحميل إعدادات الإشعارات: {loadError}</p>
+        <Button
+          variant="outline"
+          onClick={() => {
+            setLoading(true);
+            setLoadError("");
+            setAttempt((previous) => previous + 1);
+          }}
+        >
+          إعادة المحاولة
+        </Button>
+      </div>
+    );
   }
 
   if (loading || !settings) {
@@ -197,7 +225,11 @@ export function WhatsAppNotificationSettings() {
               invoiceNumber \u007D\u007D رقم الفاتورة، \u007B\u007B total \u007D\u007D المبلغ،
               \u007B\u007B date \u007D\u007D التاريخ، \u007B\u007B shopName \u007D\u007D اسم المتجر
             </span>
-            <Button onClick={handleSave} disabled={saving} className="flex items-center gap-2">
+            <Button
+              onClick={handleSave}
+              disabled={saving || !canManage}
+              className="flex items-center gap-2"
+            >
               {saving ? (
                 <>
                   <Send className="h-4 w-4 animate-spin" />

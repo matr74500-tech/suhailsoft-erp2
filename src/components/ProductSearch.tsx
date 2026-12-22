@@ -30,6 +30,8 @@ interface ProductSearchProps {
   className?: string;
   autoFocus?: boolean;
   maxResults?: number;
+  queryValue?: string;
+  onQueryChange?: (value: string) => void;
 }
 
 export function ProductSearch({
@@ -42,8 +44,18 @@ export function ProductSearch({
   className,
   autoFocus = false,
   maxResults = 20,
+  queryValue,
+  onQueryChange,
 }: ProductSearchProps) {
-  const [query, setQuery] = useState("");
+  const [localQuery, setLocalQuery] = useState("");
+  const query = queryValue ?? localQuery;
+  const setQuery = useCallback(
+    (value: string) => {
+      if (onQueryChange) onQueryChange(value);
+      else setLocalQuery(value);
+    },
+    [onQueryChange],
+  );
   const [isOpen, setIsOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -116,7 +128,7 @@ export function ProductSearch({
           break;
       }
     },
-    [isOpen, results, highlightedIndex, onSelect],
+    [isOpen, results, highlightedIndex, onSelect, setQuery],
   );
 
   const handleSelect = (product: Product) => {

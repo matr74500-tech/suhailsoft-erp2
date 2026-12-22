@@ -6,7 +6,7 @@ import { APP_NAV, ADMIN_ONLY } from "./app-navigation";
 import { sectionForPath } from "@/lib/app-sections";
 import { availableDashboardShortcuts, resolveSavedShortcuts } from "@/lib/dashboard-shortcuts";
 
-const inventoryGranted = vi.hoisted(() => ({ value: true }));
+const inventoryGranted = vi.hoisted(() => ({ value: true, path: "/inventory", assistant: false }));
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ to, children, ...props }: { to: string; children: ReactNode }) => (
@@ -15,7 +15,7 @@ vi.mock("@tanstack/react-router", () => ({
     </a>
   ),
   useNavigate: () => vi.fn(),
-  useLocation: () => ({ pathname: "/inventory" }),
+  useLocation: () => ({ pathname: inventoryGranted.path }),
 }));
 vi.mock("@/lib/use-auth", () => ({
   useAuth: () => ({
@@ -24,9 +24,12 @@ vi.mock("@/lib/use-auth", () => ({
     username: "مستخدم",
     roles: ["cashier"],
     canPage: (key: string) =>
-      key === "inventory"
-        ? inventoryGranted.value
-        : ["dashboard", "sales", "cash", "backup"].includes(key),
+      key === "assistant"
+        ? inventoryGranted.assistant
+        : key === "inventory"
+          ? inventoryGranted.value
+          : ["dashboard", "sales", "cash", "backup"].includes(key),
+    canField: () => true,
     can: () => false,
     signOut: vi.fn(),
   }),
@@ -93,6 +96,21 @@ describe("application navigation", () => {
     expect(screen.queryByRole("group", { name: "تصفية نتائج البحث" })).not.toBeInTheDocument();
     inventoryGranted.value = true;
   });
+  it("opens the free chat from the home header only with assistant access", () => {
+    inventoryGranted.path = "/";
+    try {
+      const { rerender } = render(<AppShell>الرئيسية</AppShell>, { wrapper: I18nProvider });
+      expect(screen.queryByRole("button", { name: "فتح دردشة المساعد" })).not.toBeInTheDocument();
+      inventoryGranted.assistant = true;
+      rerender(<AppShell>الرئيسية</AppShell>);
+      fireEvent.click(screen.getByRole("button", { name: "فتح دردشة المساعد" }));
+      expect(screen.getByRole("dialog", { name: "دردشة المساعد" })).toBeInTheDocument();
+    } finally {
+      inventoryGranted.path = "/inventory";
+      inventoryGranted.assistant = false;
+    }
+  });
+
   it("expands sections, opens the active section and hides unavailable pages", () => {
     render(
       <AppShell>

@@ -125,3 +125,42 @@ printf 'Cash shift, sale replay, return, stock, cash, and journal reconciliation
 cmp supabase/migrations/20261219160000_service_orders.sql drizzle/migrations/20261219160000_service_orders.sql
 db --file=drizzle/migrations/20261219160000_service_orders.sql
 db --file=tests/sql/service-orders.sql
+
+# Notification templates must be writable through their scoped RPC on both migration paths.
+notification_migration=20261221220000_customer_notification_settings.sql
+cmp "supabase/migrations/$notification_migration" "drizzle/migrations/$notification_migration"
+db --single-transaction --file="drizzle/migrations/$notification_migration"
+db --single-transaction --file="drizzle/migrations/$notification_migration"
+db --file=tests/sql/customer-notification-settings.sql
+
+for migration in 20261221231000_notification_preferences.sql 20261221232000_loyalty_program.sql 20261221233000_trial_balance_posted_only.sql 20261221235500_atomic_sales_documents.sql 20261221235600_purchase_order_draft_client_id.sql; do
+  cmp "supabase/migrations/$migration" "drizzle/migrations/$migration"
+  db --single-transaction --file="drizzle/migrations/$migration"
+  db --single-transaction --file="drizzle/migrations/$migration"
+done
+db --file=tests/sql/erp-operations-preferences.sql
+db --file=tests/sql/trial-balance-posted.sql
+db --file=tests/sql/companion-sales-documents.sql
+db --file=tests/sql/purchase-order-draft.sql
+
+if [[ "${ERP_RUN_RECOVERY_DRILL:-0}" == 1 ]]; then
+  # Trust only the archive generated here from this disposable test cluster.
+  env -i PATH="$PATH" "$pg_bin/pg_dump" --host="$scratch" --username=shift_smoke --dbname=postgres \
+    --no-owner --no-privileges --format=custom --file="$scratch/recovery.dump"
+  db --command='CREATE DATABASE erp_recovery_drill'
+  env -i PATH="$PATH" "$pg_bin/pg_restore" --exit-on-error --host="$scratch" --username=shift_smoke \
+    --dbname=erp_recovery_drill --no-owner --no-privileges "$scratch/recovery.dump"
+  reconciliation="SELECT (SELECT count(*) FROM public.products),
+    (SELECT coalesce(sum(quantity),0) FROM public.stock),
+    (SELECT count(*) FROM public.sales_invoices),
+    (SELECT count(*) FROM public.sales_returns),
+    (SELECT coalesce(sum(amount * rate_to_yer),0) FROM public.cash_transactions),
+    (SELECT count(*) FROM public.journal_entries),
+    (SELECT coalesce(sum(total_debit_base - total_credit_base),0) FROM public.journal_entries)"
+  if [[ "$(db --tuples-only --no-align --command="$reconciliation")" != \
+    "$(db --dbname=erp_recovery_drill --tuples-only --no-align --command="$reconciliation")" ]]; then
+    printf 'Recovered ERP totals differ from the source\n' >&2
+    exit 1
+  fi
+  printf 'Full local recovery restored schema and reconciled ERP totals.\n'
+fi

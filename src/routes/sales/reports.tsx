@@ -251,8 +251,8 @@ function SalesReportsPage() {
             let query = supabase
               .from("sales_invoices")
               .select("*", { count: "exact" })
-              .gte("invoice_date", dateFrom)
-              .lte("invoice_date", dateTo)
+              .gte("document_date", dateFrom)
+              .lte("document_date", dateTo)
               .eq("status", "posted");
 
             if (selectedRep) query = query.eq("sales_rep_id", selectedRep);
@@ -260,7 +260,7 @@ function SalesReportsPage() {
             if (selectedCustomer) query = query.eq("customer_id", selectedCustomer);
 
             const page = await (signal ? query.abortSignal(signal) : query)
-              .order("invoice_date", { ascending: false })
+              .order("document_date", { ascending: false })
               .order("id")
               .range(from, to);
             if ((page.count ?? 0) > 5000 || from + (page.data?.length ?? 0) > 5000) {
@@ -317,7 +317,7 @@ function SalesReportsPage() {
 
         const dailyMap = new Map<string, DailyRow>();
         for (const inv of reportInvoices) {
-          const date = inv.invoice_date ?? inv.created_at.slice(0, 10);
+          const date = inv.document_date;
           const day = dailyMap.get(date) ?? {
             date,
             invoices: 0,
@@ -470,7 +470,7 @@ function SalesReportsPage() {
         } else if (reportType === "invoices") {
           result = (invoices || []).map((inv) => ({
             number: inv.number,
-            date: inv.invoice_date,
+            date: inv.document_date,
             customer: inv.customer_name,
             rep: reps.find((r) => r.id === inv.sales_rep_id)?.name || "-",
             warehouse: warehouses.find((w) => w.id === inv.warehouse_id)?.name || "-",

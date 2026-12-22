@@ -213,6 +213,7 @@ export const APP_NAV: {
   },
   { to: "/reports", label: "التقارير", icon: FileText, roles: ["storekeeper"], group: "التقارير" },
   { to: "/alerts", label: "تنبيهات المخزون", icon: Bell, group: "التقارير" },
+  { to: "/loyalty", label: "برنامج الولاء", icon: Users, group: "المبيعات" },
   { to: "/notifications", label: "مركز التنبيهات", icon: Bell, group: "التقارير" },
 
   {

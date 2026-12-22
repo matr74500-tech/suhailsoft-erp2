@@ -1,3 +1,12 @@
+import { useScannerSettings } from "@/hooks/use-scanner-settings";
+import {
+  canIncreaseSaleReservation,
+  firstUnavailableSaleItem,
+  reservedSaleQuantity,
+} from "@/lib/sale-warehouse";
+import { supabase } from "@/integrations/supabase/client";
+import { loadSaleRewards, rewardDiscount } from "@/lib/loyalty-api";
+import { resolveSaleSettings, useSaleSettings } from "@/hooks/use-sale-settings";
 import { useSaleWarehouse } from "@/hooks/use-sale-warehouse";
 import { unitFactor as warehouseUnitFactor } from "@/lib/product-units";
 import { useActiveSaleOwner } from "@/hooks/use-active-sale-owner";
@@ -70,7 +79,6 @@ import {
 } from "@/lib/sales-documents";
 import { buildWhatsAppUrl } from "@/lib/share";
 import { getWhatsAppSettings, notifySalePosted } from "@/lib/whatsapp-notifications";
-import { calculatePointsEarned, getTierMultiplier, DEFAULT_LOYALTY_SETTINGS } from "@/lib/loyalty";
 import { getEmailSMSSettings, notifySalePostedEmailSMS } from "@/lib/email-sms-notifications";
 import { shareInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
 import { invoiceLocation } from "@/lib/invoice-location";
@@ -206,18 +214,55 @@ function QuickSaleScreen() {
   }, [products]);
   const [searchQuery, setSearchQuery] = useState("");
   const [customerQuery, setCustomerQuery] = useState("");
-  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
+  const [customerChoice, setSelectedCustomer] = useState<Customer | null | undefined>();
   const [warehouseChoice, setSelectedWarehouse] = useState("");
-  const selectedWarehouse = warehouses.some((w) => w.id === warehouseChoice)
-    ? warehouseChoice
-    : (warehouses[0]?.id ?? "");
-  const { automatic: autoWarehouse, pick: pickWarehouse } = useSaleWarehouse(
+  const configuredSale = useSaleSettings(session?.user.id);
+  const {
+    customer: selectedCustomer,
+    warehouse: selectedWarehouse,
+    requiresCustomer,
+    requiresWarehouse,
+  } = resolveSaleSettings(
+    configuredSale,
+    "quick",
+    customers,
+    warehouses,
+    customerChoice,
+    warehouseChoice,
+  );
+  const { automatic, pick: pickWarehouse } = useSaleWarehouse(
     session?.user.id,
     canField("quantity"),
     warehouses,
     qty,
     cart,
   );
+  const autoWarehouse = automatic && !requiresWarehouse;
+  const [rewardData, setRewardData] = useState<{
+    customerId: string;
+    data: NonNullable<Awaited<ReturnType<typeof loadSaleRewards>>>;
+  } | null>(null);
+  const [rewardChoice, setRewardChoice] = useState<{ customerId: string; id: string } | null>(null);
+  const activeCustomerId = selectedCustomer?.id;
+  const loyalty = rewardData?.customerId === activeCustomerId ? rewardData?.data : undefined;
+  const chosenReward =
+    rewardChoice?.customerId === activeCustomerId
+      ? loyalty?.rewards.find(({ id }) => id === rewardChoice?.id)
+      : undefined;
+  useEffect(() => {
+    if (!activeCustomerId) return;
+    let current = true;
+    void loadSaleRewards(activeCustomerId)
+      .then((data) => {
+        if (current) setRewardData(data ? { customerId: activeCustomerId, data } : null);
+      })
+      .catch(() => {
+        if (current) setRewardData(null);
+      });
+    return () => {
+      current = false;
+    };
+  }, [activeCustomerId]);
   const [paymentMethod, setPaymentMethod] = useState<"cash" | "card" | "wallet" | "credit">("cash");
   const [manualReceived, setReceivedAmount] = useState<number | null>(null);
   const [isPosting, setIsPosting] = useState(false);
@@ -253,6 +298,9 @@ function QuickSaleScreen() {
     invoiceDiscountYER: number;
     notes: string;
     referenceNo: string;
+    warehouseId?: string;
+    paymentMethod?: "cash" | "card" | "wallet" | "credit";
+    received?: number | null;
   }>(session?.user.id, "quick");
   const [showHoldDialog, setShowHoldDialog] = useState(false);
   const [highContrast, setHighContrast] = useState(false);
@@ -332,9 +380,11 @@ function QuickSaleScreen() {
     const beforeInvoiceDiscount = Math.max(0, subtotal - discount);
     const invoiceDiscount = Math.min(
       beforeInvoiceDiscount,
-      discountMode === "percent"
-        ? Math.round(((beforeInvoiceDiscount * invoiceDiscountPct) / 100) * 100) / 100
-        : invoiceDiscountYER,
+      chosenReward && loyalty
+        ? rewardDiscount(chosenReward, loyalty.program, beforeInvoiceDiscount)
+        : discountMode === "percent"
+          ? Math.round(((beforeInvoiceDiscount * invoiceDiscountPct) / 100) * 100) / 100
+          : invoiceDiscountYER,
     );
     const afterInvoiceDiscount = beforeInvoiceDiscount - invoiceDiscount;
     const tax = taxEnabled ? Math.round(afterInvoiceDiscount * (taxRate / 100) * 100) / 100 : 0;
@@ -347,7 +397,16 @@ function QuickSaleScreen() {
       tax,
       total: afterInvoiceDiscount + tax,
     };
-  }, [cart, discountMode, invoiceDiscountPct, invoiceDiscountYER, taxEnabled, taxRate]);
+  }, [
+    cart,
+    discountMode,
+    invoiceDiscountPct,
+    invoiceDiscountYER,
+    taxEnabled,
+    taxRate,
+    chosenReward,
+    loyalty,
+  ]);
 
   const receivedAmount = manualReceived ?? totals.total;
   const change = receivedAmount - totals.total;
@@ -365,15 +424,18 @@ function QuickSaleScreen() {
       return false;
     }
     const stock = qty(product.id, warehouseId);
-    const reserved = cart
-      .filter((item) => item.product.id === product.id && item.warehouseId === warehouseId)
-      .reduce((sum, item) => sum + item.qty, 0);
-    if (stock <= 0) {
-      toast.error(`غير متوفر في المخزن المحدد: ${product.name}`);
-      return false;
-    }
-    if (!autoWarehouse && reserved + quantity > stock) {
-      toast.error("الكمية تتجاوز المخزون");
+    const reserved = reservedSaleQuantity(cart, product.id, warehouseId);
+    if (
+      !Number.isFinite(quantity) ||
+      quantity <= 0 ||
+      (canField("quantity") &&
+        reserved + quantity * warehouseUnitFactor(product, product.unit) > stock)
+    ) {
+      toast.error(
+        stock <= 0
+          ? `غير متوفر في المخزن المحدد: ${product.name}`
+          : "الكمية تتجاوز مخزون هذا المستودع",
+      );
       return false;
     }
     const tier: PriceKey = "price";
@@ -388,15 +450,12 @@ function QuickSaleScreen() {
         i.price === price &&
         i.tier === tier &&
         i.warehouseId === warehouseId &&
-        (!autoWarehouse || i.unitName === product.unit),
+        i.unitName === product.unit &&
+        i.tier === tier,
     );
     const existing = cart[existingIndex];
     if (existing) {
       const newQty = existing.qty + quantity;
-      if (!autoWarehouse && newQty > stock) {
-        toast.error("الكمية تتجاوز المخزون");
-        return false;
-      }
       setCart((c) =>
         c.map((item, idx) =>
           idx === existingIndex
@@ -444,6 +503,16 @@ function QuickSaleScreen() {
         }
         const updated = { ...item, ...patch };
         if (
+          canField("quantity") &&
+          (patch.qty !== undefined ||
+            patch.warehouseId !== undefined ||
+            patch.unitName !== undefined) &&
+          !canIncreaseSaleReservation(item, updated, c, qty)
+        ) {
+          toast.error("رصيد المستودع لا يكفي للكمية والوحدة المختارتين");
+          return item;
+        }
+        if (
           patch.qty !== undefined ||
           patch.price !== undefined ||
           patch.lineDiscountPct !== undefined
@@ -465,9 +534,11 @@ function QuickSaleScreen() {
       c.map((item) => {
         if (item.id !== id) return item;
         const newQty = Math.max(1, item.qty + delta);
-        const stock = qty(item.product.id, item.warehouseId);
-        if (newQty > stock) {
-          toast.error("يتجاوز المخزون");
+        if (
+          canField("quantity") &&
+          !canIncreaseSaleReservation(item, { ...item, qty: newQty }, c, qty)
+        ) {
+          toast.error("الكمية تتجاوز مخزون هذا المستودع");
           return item;
         }
         return {
@@ -489,7 +560,8 @@ function QuickSaleScreen() {
     if (cart.length && (skipConfirm || confirm("مسح السلة بالكامل؟"))) {
       setCart([]);
       setReceivedAmount(null);
-      setSelectedCustomer(null);
+      setSelectedCustomer(undefined);
+      setRewardChoice(null);
       setInvoiceDiscountPct(0);
       setInvoiceDiscountYER(0);
       setTaxEnabled(false);
@@ -509,6 +581,10 @@ function QuickSaleScreen() {
       toast.error("السلة فارغة");
       return;
     }
+    if (requiresCustomer && !selectedCustomer) {
+      toast.error("اختر العميل وفق إعدادات البيع");
+      return;
+    }
     if (!selectedWarehouse) {
       toast.error("اختر مستودع");
       return;
@@ -522,6 +598,20 @@ function QuickSaleScreen() {
       return;
     }
 
+    if (chosenReward && (!navigator.onLine || totals.invoiceDiscount <= 0)) {
+      toast.error("استبدال النقاط يحتاج اتصالًا وخصمًا أكبر من صفر");
+      return;
+    }
+
+    if (canField("quantity")) {
+      const item = firstUnavailableSaleItem(cart, qty);
+      if (item) {
+        toast.error(
+          `رصيد المستودع لا يكفي للصنف ${item.product.name}. راجع الكمية والوحدة قبل الترحيل.`,
+        );
+        return;
+      }
+    }
     postingRef.current = true;
     setIsPosting(true);
     try {
@@ -560,6 +650,13 @@ function QuickSaleScreen() {
       }
       const invoice = await saveSaleDraft(draft);
       if (!isCurrentSaleOwner()) return;
+      if (chosenReward) {
+        const { error } = await supabase.rpc("set_loyalty_draft_reward", {
+          _invoice_id: invoice.id,
+          _reward_id: chosenReward.id,
+        });
+        if (error) throw error;
+      }
       const invoiceNumber = invoice.number;
       const posted = await postSaleDocument(
         invoice.id,
@@ -654,15 +751,6 @@ function QuickSaleScreen() {
           });
         } catch {
           // الإرسال عبر واتساب اختياري ولا يجب أن يفشل عملية البيع
-        }
-        // كسب نقاط الولاء للعميل بعد نجاح البيع
-        try {
-          if (selectedCustomer?.id && totals.total > 0) {
-            const pointsEarned = calculatePointsEarned(totals.total, DEFAULT_LOYALTY_SETTINGS, 1);
-            // في الإصدار المستقبلي، يتم حفظ النقاط في جدول customer_loyalty
-          }
-        } catch {
-          // نقاط الولاء اختيارية ولا يجب أن تفشل عملية البيع
         }
         // إرسال إشعارات البريد الإلكتروني و SMS للعميل بعد نجاح البيع
         try {
@@ -787,23 +875,23 @@ function QuickSaleScreen() {
       const code = e.currentTarget.value.trim();
       if (!code) return;
       e.preventDefault();
-      if (barcodeOnly) e.currentTarget.value = "";
+      if (barcodeOnly) {
+        e.currentTarget.value = "";
+        addScannedProduct(code);
+        return;
+      }
       const product =
         findByCode(products, code) ??
-        (!barcodeOnly && matchingProducts.length === 1 ? matchingProducts[0] : undefined);
+        (matchingProducts.length === 1 ? matchingProducts[0] : undefined);
       if (!product) {
-        toast.error(
-          !barcodeOnly && matchingProducts.length > 1 ? "اختر صنفاً من النتائج" : "الصنف غير موجود",
-        );
+        toast.error(matchingProducts.length > 1 ? "اختر صنفاً من النتائج" : "الصنف غير موجود");
         return;
       }
       if (addToCart(product)) {
         if (paymentMethod !== "credit")
           requestAnimationFrame(() => receivedInputRef.current?.focus());
-        if (!barcodeOnly) {
-          setSearchQuery("");
-          setShowProductDialog(false);
-        }
+        setSearchQuery("");
+        setShowProductDialog(false);
       }
     }
   }
@@ -818,8 +906,16 @@ function QuickSaleScreen() {
     addScannedProduct,
   );
 
+  const scanMode = useScannerSettings("/sales");
+
   function addScannedProduct(code: string) {
     if (postingRef.current) return false;
+    const mode = scanMode();
+    if (mode === "handled") return false;
+    if (mode === "search") {
+      setSearchQuery(code);
+      return false;
+    }
     const product = findByCode(products, code);
     if (!product) {
       toast.error("الصنف غير موجود");
@@ -832,7 +928,7 @@ function QuickSaleScreen() {
   }
 
   function holdCart() {
-    if (postingRef.current) return;
+    if (postingRef.current || chosenReward) return;
     if (!cart.length) return;
     const id = crypto.randomUUID();
     if (
@@ -851,6 +947,9 @@ function QuickSaleScreen() {
           invoiceDiscountYER,
           notes,
           referenceNo,
+          warehouseId: selectedWarehouse,
+          paymentMethod,
+          received: manualReceived,
         },
       ])
     )
@@ -874,6 +973,7 @@ function QuickSaleScreen() {
     const catalog = new Map(products.map((p) => [p.id, p]));
     if (
       (held.customer && !customer) ||
+      (held.warehouseId && !warehouses.some((warehouse) => warehouse.id === held.warehouseId)) ||
       held.cart.some(
         (line) =>
           !catalog.has(line.product.id) || !warehouses.some((w) => w.id === line.warehouseId),
@@ -884,7 +984,9 @@ function QuickSaleScreen() {
     }
     if (!setHeldCarts(heldCarts.filter((h) => h.id !== held.id))) return false;
     setCart(held.cart.map((line) => ({ ...line, product: catalog.get(line.product.id)! })));
-    setSelectedWarehouse(held.cart[0]!.warehouseId);
+    setSelectedWarehouse(held.warehouseId || held.cart[0]!.warehouseId);
+    setPaymentMethod(held.paymentMethod ?? "cash");
+    setReceivedAmount(held.received ?? null);
     setSelectedCustomer(customer);
     setTaxEnabled(held.taxEnabled);
     setTaxRate(held.taxRate);
@@ -1218,7 +1320,11 @@ function QuickSaleScreen() {
                   </div>
                 )}
                 <div className="flex flex-wrap justify-between gap-3">
-                  <Button variant="outline" onClick={holdCart} disabled={!cart.length}>
+                  <Button
+                    variant="outline"
+                    onClick={holdCart}
+                    disabled={!cart.length || Boolean(chosenReward)}
+                  >
                     <ArrowLeftRight />
                     تعليق الفاتورة
                   </Button>
@@ -1233,6 +1339,36 @@ function QuickSaleScreen() {
                   </Button>
                 </div>
               </section>
+              {loyalty && activeCustomerId && (
+                <div className="space-y-2 rounded-md border p-3">
+                  <Label htmlFor="quick-reward">
+                    مكافأة الولاء · الرصيد {Math.max(0, loyalty.balance)} نقطة
+                  </Label>
+                  <Select
+                    value={chosenReward?.id ?? "none"}
+                    onValueChange={(id) =>
+                      setRewardChoice(id === "none" ? null : { id, customerId: activeCustomerId })
+                    }
+                  >
+                    <SelectTrigger id="quick-reward">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">بدون مكافأة</SelectItem>
+                      {loyalty.rewards.map((r) => (
+                        <SelectItem key={r.id} value={r.id}>
+                          {r.name} · {r.points_cost} نقطة
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {chosenReward && (
+                    <p className="text-xs text-muted-foreground">
+                      تحل المكافأة محل خصم الفاتورة اليدوي. تُخصم النقاط عند نجاح الترحيل.
+                    </p>
+                  )}
+                </div>
+              )}
               <details className="border-t pt-4">
                 <summary className="cursor-pointer font-bold text-muted-foreground">
                   الخصم والملاحظات والمرجع

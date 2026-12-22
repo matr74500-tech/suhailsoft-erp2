@@ -1,6 +1,6 @@
 import { SettingsNav } from "@/components/SettingsNav";
 import { useEffect, useState, type FormEvent } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Outlet, useLocation } from "@tanstack/react-router";
 import { Pencil, Plus, Trash2, Check, X } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
@@ -45,6 +45,11 @@ type Table = "categories" | "warehouses" | "units" | "custom_fields";
 const KINDS: Record<string, string> = { text: "نص", number: "رقم", select: "قائمة اختيار" };
 
 function SettingsPage() {
+  const pathname = useLocation({ select: (location) => location.pathname });
+  return pathname.replace(/\/$/, "") === "/settings" ? <GeneralSettings /> : <Outlet />;
+}
+
+function GeneralSettings() {
   const inv = useInventory();
   const { can, canAction } = useAuth();
   return (
@@ -125,6 +130,7 @@ function SettingsPage() {
           </TabsContent>
           <TabsContent value="shop">
             <ShopSettings
+              reload={inv.reload}
               name={inv.settings?.shop_name ?? ""}
               phone={inv.settings?.phone ?? ""}
               paymentMethods={
@@ -363,8 +369,8 @@ function CurrenciesEditor({
   return (
     <div className="mt-4 space-y-4">
       <p className="text-sm text-muted-foreground">
-        سعر الصرف هو عدد الريالات اليمنية مقابل وحدة واحدة من العملة. كل تعديل يُحفظ كسجل جديد؛ أسعار
-        المعاملات السابقة لا تتغير.
+        سعر الصرف هو عدد الريالات اليمنية مقابل وحدة واحدة من العملة. كل تعديل يُحفظ كسجل جديد؛
+        أسعار المعاملات السابقة لا تتغير.
       </p>
       <form
         onSubmit={addCurrency}
@@ -712,54 +718,85 @@ function ShopSettings({
   name,
   phone,
   paymentMethods,
+  reload,
 }: {
   name: string;
   phone: string;
   paymentMethods: string[];
+  reload: ReturnType<typeof useInventory>["reload"];
 }) {
-  const [pm, setPm] = useState(paymentMethods.join("\n"));
+  const { can, canAction } = useAuth();
+  const [busy, setBusy] = useState(false);
+
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy || !can("admin") || !canAction("settings.manage")) return;
     const f = new FormData(e.currentTarget);
-    const methods: string[] = pm
-      .split("\n")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const { error } = await supabase.from("app_settings").upsert({
-      id: 1,
-      shop_name: String(f.get("shop_name")),
-      phone: String(f.get("phone") || "") || null,
-      payment_methods: methods,
-    });
-    if (error) toast.error(error.message);
-    else toast.success("تم الحفظ");
+    const shopName = String(f.get("shop_name") ?? "").trim();
+    const methods = [
+      ...new Set(
+        String(f.get("payment_methods") ?? "")
+          .split("\n")
+          .map((method) => method.trim())
+          .filter(Boolean),
+      ),
+    ];
+    if (!shopName || methods.length === 0) {
+      toast.error("أدخل اسم المحل وطريقة دفع واحدة على الأقل");
+      return;
+    }
+    setBusy(true);
+    try {
+      const { error } = await supabase.from("app_settings").upsert({
+        id: 1,
+        shop_name: shopName,
+        phone: String(f.get("phone") ?? "").trim() || null,
+        payment_methods: methods,
+      });
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+      await reload();
+      toast.success("تم حفظ بيانات المحل وطرق الدفع");
+    } finally {
+      setBusy(false);
+    }
   }
   return (
     <form
-      key={name + phone + pm}
+      key={JSON.stringify([name, phone, paymentMethods])}
       onSubmit={save}
       className="mt-4 rounded-xl bg-card shadow-card p-4 grid sm:grid-cols-2 gap-3 max-w-xl"
     >
       <div className="space-y-1">
-        <Label>اسم المحل (يظهر على الملصقات والكتالوج)</Label>
-        <Input name="shop_name" defaultValue={name} required />
+        <Label htmlFor="shop-name">اسم المحل (يظهر على الملصقات والكتالوج)</Label>
+        <Input id="shop-name" disabled={busy} name="shop_name" defaultValue={name} required />
       </div>
       <div className="space-y-1">
-        <Label>رقم الهاتف</Label>
-        <Input name="phone" dir="ltr" defaultValue={phone} />
+        <Label htmlFor="shop-phone">رقم الهاتف</Label>
+        <Input
+          id="shop-phone"
+          disabled={busy}
+          name="phone"
+          type="tel"
+          dir="ltr"
+          defaultValue={phone}
+        />
       </div>
       <div className="sm:col-span-2 space-y-1">
-        <Label>طرق الدفع (سطر لكل طريقة)</Label>
+        <Label htmlFor="shop-payment-methods">طرق الدفع (سطر لكل طريقة)</Label>
         <textarea
+          id="shop-payment-methods"
           name="payment_methods"
+          disabled={busy}
           className="w-full h-24 rounded-md border border-input bg-background p-2 text-sm font-mono"
-          defaultValue={pm}
-          onChange={(e) => setPm(e.target.value)}
+          defaultValue={paymentMethods.join("\n")}
           placeholder="نقدي YER&#10;سعودي SAR&#10;تحويلات شبكات محلية&#10;آجل"
         />
       </div>
-      <Button type="submit" className="sm:col-span-2">
-        حفظ
+      <Button type="submit" disabled={busy} className="sm:col-span-2">
+        {busy ? "جارٍ الحفظ…" : "حفظ"}
       </Button>
     </form>
   );
@@ -768,18 +805,12 @@ function ShopSettings({
 function MinimumsEditor({ inv }: { inv: ReturnType<typeof useInventory> }) {
   const [wh, setWh] = useState("");
   const [q, setQ] = useState("");
-  const warehouse = wh || inv.warehouses[0]?.id || "";
-  const minOf = (pid: string) =>
-    inv.minimums.find((m) => m.product_id === pid && m.warehouse_id === warehouse)?.min_qty;
-  async function save(pid: string, v: string) {
-    const n = Number(v || 0);
-    if (Number(minOf(pid) ?? 0) === n) return;
-    const { error } = await supabase
-      .from("stock_minimums")
-      .upsert({ product_id: pid, warehouse_id: warehouse, min_qty: n });
-    if (error) toast.error(error.message);
-    else toast.success("تم حفظ الحد الأدنى");
-  }
+  const warehouse = inv.warehouses.some(({ id }) => id === wh) ? wh : (inv.warehouses[0]?.id ?? "");
+  const minimums = new Map(
+    inv.minimums
+      .filter((min) => min.warehouse_id === warehouse)
+      .map((min) => [min.product_id, min.min_qty]),
+  );
   const list = inv.products.filter((p) => !q || p.name.includes(q) || p.code?.includes(q));
   return (
     <div className="space-y-3 mt-4">
@@ -803,33 +834,99 @@ function MinimumsEditor({ inv }: { inv: ReturnType<typeof useInventory> }) {
           onChange={(e) => setQ(e.target.value)}
         />
       </div>
-      <p className="text-xs text-muted-foreground">
-        لكل مستودع (مثل المعرض الرئيسي) حد أدنى خاص. يظهر تنبيه فوري عند نزول الرصيد عنه. اترك 0
-        لإلغاء التنبيه.
+      <p className="text-sm text-muted-foreground">
+        يظهر تنبيه المستودع عند نزول الرصيد عن الحد المحدد. احفظ 0 لتعطيل تنبيه هذا الصنف في هذا
+        المستودع.
       </p>
+      {!warehouse && (
+        <p className="text-sm text-muted-foreground">أضف مستودعًا لتحديد حدود المخزون.</p>
+      )}
       <div className="rounded-xl bg-card shadow-card divide-y">
-        {list.map((p) => (
-          <div key={p.id + warehouse} className="flex items-center gap-3 p-3">
-            <div className="flex-1">
-              <div className="font-medium">{p.name}</div>
-              <div className="text-xs text-muted-foreground">
-                الرصيد هنا: {inv.qty(p.id, warehouse)} {p.unit}
-              </div>
-            </div>
-            <Input
-              type="number"
-              min="0"
-              step="any"
-              className="w-28"
-              placeholder="الحد"
-              defaultValue={minOf(p.id) ?? ""}
-              onBlur={(e) => save(p.id, e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+        {warehouse &&
+          list.map((product) => (
+            <MinimumRow
+              key={JSON.stringify([warehouse, product.id, minimums.get(product.id)])}
+              product={product}
+              warehouse={warehouse}
+              minimum={minimums.get(product.id)}
+              inv={inv}
             />
-          </div>
-        ))}
-        {!list.length && <div className="p-6 text-center text-muted-foreground">لا توجد أصناف</div>}
+          ))}
+        {warehouse && !list.length && (
+          <div className="p-6 text-center text-muted-foreground">لا توجد أصناف</div>
+        )}
       </div>
     </div>
+  );
+}
+
+function MinimumRow({
+  product,
+  warehouse,
+  minimum,
+  inv,
+}: {
+  product: ReturnType<typeof useInventory>["products"][number];
+  warehouse: string;
+  minimum: number | undefined;
+  inv: ReturnType<typeof useInventory>;
+}) {
+  const { canAction } = useAuth();
+  const [value, setValue] = useState(minimum?.toString() ?? "");
+  const [busy, setBusy] = useState(false);
+  const amount = Number(value);
+  const valid = value.trim() !== "" && Number.isFinite(amount) && amount >= 0;
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!valid || amount === minimum || busy || !canAction("settings.manage")) return;
+    setBusy(true);
+    try {
+      const { error } = await supabase.from("stock_minimums").upsert({
+        product_id: product.id,
+        warehouse_id: warehouse,
+        min_qty: amount,
+      });
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+      await inv.reload();
+      toast.success(
+        amount === 0 ? "تم تعطيل تنبيه الحد الأدنى لهذا المستودع" : "تم حفظ الحد الأدنى",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={save} className="flex flex-wrap items-center gap-3 p-3">
+      <div className="min-w-32 flex-1">
+        <div className="font-medium">{product.name}</div>
+        <div className="text-xs text-muted-foreground">
+          الرصيد هنا: {inv.qty(product.id, warehouse)} {product.unit}
+        </div>
+      </div>
+      <Input
+        aria-label={`الحد الأدنى: ${product.name}`}
+        type="number"
+        min="0"
+        step="any"
+        className="w-24"
+        placeholder="غير محدد"
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+        disabled={busy}
+      />
+      <Button
+        type="submit"
+        size="sm"
+        variant="outline"
+        disabled={!valid || amount === minimum || busy}
+      >
+        حفظ
+      </Button>
+    </form>
   );
 }

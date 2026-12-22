@@ -1,5 +1,5 @@
 import { SettingsNav } from "@/components/SettingsNav";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Save, Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -8,13 +8,13 @@ import { useAuth } from "@/lib/use-auth";
 import { errorMessage } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
-import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 
+import { scannerPages, isScannerPage } from "@/hooks/use-scanner-settings";
 import { uniqueChannelName } from "@/lib/realtime";
 export const Route = createFileRoute("/scanner_settings")({
   head: () => ({
@@ -49,28 +49,22 @@ const SCANNER_ACTIONS: { value: string; label: string }[] = [
   { value: "none", label: "تعطيل المسح" },
 ];
 
-const SCANNER_PAGES: { value: string; label: string }[] = [
-  { value: "/sales", label: "صفحة المبيعات" },
-  { value: "/purchases", label: "صفحة المشتريات" },
-  { value: "/stocktake", label: "صفحة الجرد" },
-  { value: "/inventory", label: "صفحة الأصناف" },
-  { value: "/expenses", label: "صفحة المصروفات" },
-  { value: "/returns", label: "صفحة المرتجعات" },
-];
-
-function actionLabelFor(value: string) {
-  return SCANNER_ACTIONS.find((a) => a.value === value)?.label ?? value;
-}
-
 function ScannerSettingsPage() {
   const { canAction } = useAuth();
   const [settings, setSettings] = useState<ScannerSetting[]>([]);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const saving = useRef(false);
+  const [drafts, setDrafts] = useState<Record<string, ScannerSetting>>({});
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const canEdit = canAction("settings.manage");
 
   const loadData = useCallback(async () => {
     const { data, error } = await supabase.from("scanner_settings").select("*").order("page_path");
-    if (!error) setSettings(data ?? []);
+    if (!error) {
+      setSettings(data ?? []);
+      setLoadError(null);
+    } else setLoadError(error.message);
     setLoading(false);
   }, []);
 
@@ -92,23 +86,35 @@ function ScannerSettingsPage() {
       toast.error("ليس لديك صلاحية إدارة الإعدادات");
       return;
     }
-    setBusy(true);
+    if (saving.current) return;
+    if (s.scanner_action === "open_page" && (!s.target_page || !isScannerPage(s.target_page))) {
+      toast.error("اختر صفحة داخل النظام لفتحها بعد المسح");
+      return;
+    }
+    saving.current = true;
+    setBusy(s.page_path);
     try {
       const { error } = await supabase.rpc("save_scanner_settings", {
         _page_path: s.page_path,
         _scanner_action: s.scanner_action,
-        _target_page: s.target_page || "",
+        _target_page: s.scanner_action === "open_page" ? (s.target_page ?? "") : "",
         _auto_execute: s.auto_execute,
         _beep_on_scan: s.beep_on_scan,
         _vibrate_on_scan: s.vibrate_on_scan,
       });
       if (error) throw error;
       toast.success(`تم حفظ إعدادات الماسح لصفحة ${s.page_path}`);
-      void loadData();
+      await loadData();
+      setDrafts((current) => {
+        const next = { ...current };
+        delete next[s.page_path];
+        return next;
+      });
     } catch (error) {
       toast.error(`تعذر الحفظ: ${errorMessage(error)}`);
     } finally {
-      setBusy(false);
+      saving.current = false;
+      setBusy(null);
     }
   }
 
@@ -126,85 +132,137 @@ function ScannerSettingsPage() {
           </div>
         </div>
 
-        {loading ? (
-          <div className="flex items-center justify-center py-10">
-            <Loader2 className="size-8 animate-spin text-muted-foreground" />
-          </div>
-        ) : (
-          <div className="rounded-xl bg-card p-6 shadow-card space-y-4">
-            <div className="table-wrapper overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-left border-b">
-                    <th className="pb-3 font-medium">الصفحة</th>
-                    <th className="pb-3 font-medium">إجراء الماسح</th>
-                    <th className="pb-3 font-medium">الصفحة المستهدفة</th>
-                    <th className="pb-3 font-medium">تنفيذ تلقائي</th>
-                    <th className="pb-3 font-medium">تنبيه صوتي</th>
-                    <th className="pb-3 font-medium">اهتزاز</th>
-                    <th className="pb-3 font-medium text-right">الحفظ</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {settings.map((s) => (
-                    <tr key={s.page_path} className="border-b last:border-0">
-                      <td className="py-3 font-medium">{s.page_path}</td>
-                      <td className="py-3">{actionLabelFor(s.scanner_action)}</td>
-                      <td className="py-3">
-                        {s.target_page ?? <span className="text-muted-foreground">—</span>}
-                      </td>
-                      <td className="py-3">
-                        <Checkbox
-                          checked={Boolean(s.auto_execute)}
-                          onCheckedChange={(v: boolean) =>
-                            void saveSetting({ ...s, auto_execute: v })
-                          }
-                        />
-                      </td>
-                      <td className="py-3">
-                        <Checkbox
-                          checked={Boolean(s.beep_on_scan)}
-                          onCheckedChange={(v: boolean) =>
-                            void saveSetting({ ...s, beep_on_scan: v })
-                          }
-                        />
-                      </td>
-                      <td className="py-3">
-                        <Checkbox
-                          checked={Boolean(s.vibrate_on_scan)}
-                          onCheckedChange={(v: boolean) =>
-                            void saveSetting({ ...s, vibrate_on_scan: v })
-                          }
-                        />
-                      </td>
-                      <td className="py-3 text-right">
-                        <Button
-                          size="sm"
-                          onClick={() => void saveSetting(s)}
-                          disabled={busy || !canAction("settings.manage")}
-                        >
-                          حفظ
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="mt-4 p-4 rounded-lg bg-muted/50 text-sm text-muted-foreground">
-              <p>
-                يُستخدم ماسح الباركود في صفحات{mappedPagesLabel()}. اختر الإجراء الذي يتم تنفيذه عند
-                مسح باركود في كل صفحة.
-              </p>
-            </div>
+        {loading && (
+          <div className="flex justify-center py-10">
+            <Loader2 className="size-6 animate-spin" aria-label="جارٍ تحميل الإعدادات" />
           </div>
         )}
+        {loadError && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/30 p-3 text-sm"
+          >
+            <p>تعذر تحميل إعدادات الماسح: {loadError}</p>
+            <Button variant="outline" size="sm" onClick={() => void loadData()}>
+              إعادة المحاولة
+            </Button>
+          </div>
+        )}
+        {!loading && !loadError && settings.length === 0 && (
+          <p className="rounded-lg border p-4">لا توجد إعدادات ماسح مسجلة.</p>
+        )}
+        <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
+          {settings.map((setting) => {
+            const path = setting.page_path;
+            const draft = drafts[path] ?? setting;
+            const activePage = path !== "/expenses";
+            const supported =
+              path === "/sales" || path === "/purchases"
+                ? ["add_to_cart", "find_product", "open_page", "none"]
+                : ["find_product", "open_page", "none"];
+            const change = (patch: Partial<ScannerSetting>) =>
+              setDrafts((current) => ({
+                ...current,
+                [path]: { ...(current[path] ?? setting), ...patch },
+              }));
+            return (
+              <section key={path} className="space-y-4 rounded-xl border bg-card p-4 shadow-card">
+                <header>
+                  <h3 className="font-bold">{isScannerPage(path) ? scannerPages[path] : path}</h3>
+                  <p dir="ltr" className="w-fit text-xs text-muted-foreground">
+                    {path}
+                  </p>
+                </header>
+                {!activePage && (
+                  <p className="text-xs text-muted-foreground">
+                    لا تتضمن هذه الشاشة أداة مسح مباشرة حاليًا؛ تُحفظ إعداداتها للاستخدام عند
+                    تفعيلها.
+                  </p>
+                )}
+                <div className="space-y-1">
+                  <Label htmlFor={`scanner-action-${setting.id}`}>إجراء الماسح</Label>
+                  <Select
+                    value={draft.scanner_action}
+                    onValueChange={(value) => change({ scanner_action: value })}
+                    disabled={!canEdit || busy === path}
+                  >
+                    <SelectTrigger id={`scanner-action-${setting.id}`}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {SCANNER_ACTIONS.filter(
+                        (action) =>
+                          supported.includes(action.value) || action.value === draft.scanner_action,
+                      ).map((action) => (
+                        <SelectItem key={action.value} value={action.value}>
+                          {action.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                {draft.scanner_action === "open_page" && (
+                  <div className="space-y-1">
+                    <Label htmlFor={`scanner-target-${setting.id}`}>الصفحة المستهدفة</Label>
+                    <Select
+                      value={
+                        draft.target_page && isScannerPage(draft.target_page)
+                          ? draft.target_page
+                          : ""
+                      }
+                      onValueChange={(target_page) => change({ target_page })}
+                      disabled={!canEdit || busy === path}
+                    >
+                      <SelectTrigger id={`scanner-target-${setting.id}`}>
+                        <SelectValue placeholder="اختر صفحة" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {Object.entries(scannerPages).map(([value, label]) => (
+                          <SelectItem key={value} value={value}>
+                            {label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-3 text-sm">
+                  {(
+                    [
+                      ["auto_execute", "تنفيذ تلقائي"],
+                      ["beep_on_scan", "تنبيه صوتي"],
+                      ["vibrate_on_scan", "اهتزاز"],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <label key={key} className="flex items-center gap-1.5">
+                      <Checkbox
+                        checked={Boolean(draft[key])}
+                        disabled={!canEdit || busy === path}
+                        onCheckedChange={(value) => change({ [key]: value === true })}
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    onClick={() => void saveSetting(draft)}
+                    disabled={!!busy || !canEdit}
+                  >
+                    <Save className="size-4" /> {busy === path ? "جارٍ الحفظ…" : "حفظ"}
+                  </Button>
+                  {drafts[path] && (
+                    <span role="status" className="text-xs text-muted-foreground">
+                      تغييرات غير محفوظة
+                    </span>
+                  )}
+                </div>
+              </section>
+            );
+          })}
+        </div>
       </div>
     </AppShell>
   );
-
-  function mappedPagesLabel() {
-    return SCANNER_PAGES.map((p) => p.label).join("، ");
-  }
 }

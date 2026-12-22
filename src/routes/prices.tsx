@@ -1,3 +1,4 @@
+import { inconsistentPriceTiers } from "@/lib/price-order";
 import { useAuth } from "@/lib/use-auth";
 import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
@@ -118,6 +119,14 @@ function PricesPage() {
     setSaving(false);
     const failed = results.filter((error): error is string => Boolean(error));
     if (failed.length) {
+      const succeeded = new Set(ids.filter((_, index) => results[index] === null));
+      setDrafts((current) =>
+        Object.fromEntries(
+          Object.entries(current).filter(
+            ([id]) => !succeeded.has(id) || current[id] !== drafts[id],
+          ),
+        ),
+      );
       const preview = failed.slice(0, 3).join(" — ");
       const more = failed.length > 3 ? ` (و${failed.length - 3} أخرى)` : "";
       toast.error(`فشل تحديث ${failed.length} من ${ids.length} صنف: ${preview}${more}`);
@@ -132,6 +141,18 @@ function PricesPage() {
   }
 
   const changed = Object.keys(drafts).length;
+  const priceWarnings = new Map(
+    list.flatMap((product) => {
+      const prices = Object.fromEntries(
+        PRICE_TIERS.filter(({ key }) => canField(key)).map(({ key }) => [
+          key,
+          val(product.id, key),
+        ]),
+      );
+      const warning = inconsistentPriceTiers(prices);
+      return warning ? [[product.id, warning] as const] : [];
+    }),
+  );
 
   return (
     <AppShell title="تحديث الأسعار" roles={["storekeeper"]}>
@@ -207,6 +228,15 @@ function PricesPage() {
           </SelectContent>
         </Select>
       </div>
+      {priceWarnings.size > 0 && (
+        <p
+          role="status"
+          className="mb-3 rounded-lg bg-warning-soft p-3 text-sm text-warning-foreground"
+        >
+          {priceWarnings.size} صنف لديه تنبيه ترتيب. راجع أن جملة الجملة ثم الجملة ثم نصف الجملة ثم
+          التجزئة تنتقل من الأقل إلى الأعلى. السعر الخاص متروك للاتفاق.
+        </p>
+      )}
       <div className="rounded-xl bg-card shadow-card overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-muted text-muted-foreground">
@@ -222,7 +252,14 @@ function PricesPage() {
           <tbody>
             {list.map((p) => (
               <tr key={p.id} className={`border-t ${drafts[p.id] ? "bg-accent/40" : ""}`}>
-                <td className="p-3 font-medium min-w-40">{p.name}</td>
+                <td className="p-3 font-medium min-w-40">
+                  {p.name}
+                  {priceWarnings.has(p.id) && (
+                    <p className="text-xs text-warning-foreground">
+                      راجع: {priceWarnings.get(p.id)?.join(" / ")}
+                    </p>
+                  )}
+                </td>
                 {FIELDS.filter((f) => canField(f.key)).map((f) => (
                   <td key={f.key} className="p-1.5">
                     <Input

@@ -1,3 +1,5 @@
+import { useScannerSettings } from "@/hooks/use-scanner-settings";
+import { matchesSearch } from "@/lib/arabic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -108,6 +110,9 @@ export function ReturnsPage() {
   const [refundKind, setRefundKind] = useState<RefundKind>("cash");
   const [notes, setNotes] = useState("");
   const [q, setQ] = useState("");
+  const [serverMatches, setServerMatches] = useState<Invoice[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loadingInvoices, setLoadingInvoices] = useState(true);
   const [returns, setReturns] = useState<SalesReturn[]>([]);
@@ -237,21 +242,80 @@ export function ReturnsPage() {
     };
   }, [selected, showShelves, session?.user.id]);
 
+  useEffect(() => {
+    const term = q.trim();
+    setServerMatches([]);
+    setSearchError(false);
+    if (!term) {
+      setSearching(false);
+      return;
+    }
+    const abort = new AbortController();
+    setSearching(true);
+    const timeout = window.setTimeout(() => {
+      const pattern = "%" + term.replace(/[\\%_*]/g, "\\$&") + "%";
+      const query = () =>
+        supabase
+          .from("sales_invoices")
+          .select("*")
+          .eq("status", "posted")
+          .order("posted_at", { ascending: false })
+          .order("id")
+          .limit(30)
+          .abortSignal(abort.signal);
+      const numeric = Number(term.replace(/^#/, ""));
+      const requests = [
+        query().ilike("customer_name", pattern),
+        query().ilike("display_number", pattern),
+        ...(Number.isSafeInteger(numeric) && numeric > 0 ? [query().eq("number", numeric)] : []),
+      ];
+      void Promise.all(requests)
+        .then((responses) => {
+          if (abort.signal.aborted) return;
+          setServerMatches(responses.flatMap(({ data }) => data ?? []));
+          setSearchError(responses.some(({ error }) => Boolean(error)));
+        })
+        .catch(() => {
+          if (!abort.signal.aborted) setSearchError(true);
+        })
+        .finally(() => {
+          if (!abort.signal.aborted) setSearching(false);
+        });
+    }, 250);
+    return () => {
+      window.clearTimeout(timeout);
+      abort.abort();
+    };
+  }, [q]);
+
   const filteredInvoices = useMemo(() => {
     const term = q.trim();
     if (!term) return invoices;
-    return invoices.filter((inv) => {
-      const hay = `${inv.number} ${inv.customer_name ?? ""}`.toLowerCase();
-      return hay.includes(term.toLowerCase());
-    });
-  }, [invoices, q]);
+    const local = invoices.filter((invoice) =>
+      matchesSearch(
+        [String(invoice.number), invoice.display_number, invoice.customer_name],
+        term.replace(/^#/, ""),
+      ),
+    );
+    return [
+      ...new Map([...serverMatches, ...local].map((invoice) => [invoice.id, invoice])).values(),
+    ].sort((a, b) => String(b.posted_at).localeCompare(String(a.posted_at)));
+  }, [invoices, q, serverMatches]);
 
   const updateLine = (salesItemId: string, patch: Partial<ReturnLine>) => {
     setLines((prev) => prev.map((l) => (l.salesItemId === salesItemId ? { ...l, ...patch } : l)));
   };
 
+  const scanMode = useScannerSettings("/returns");
+
   function handleDetected(rawCode: string) {
     if (submittingRef.current) return;
+    const mode = scanMode();
+    if (mode === "handled") return;
+    if (mode === "search") {
+      toast.info("اختر البند وأدخل الكمية يدويًا");
+      return;
+    }
     const code = rawCode.trim();
     if (!code) return;
     if (!selected) {
@@ -480,6 +544,7 @@ export function ReturnsPage() {
           <div className="relative flex-1 min-w-56">
             <Search className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
             <Input
+              aria-label="بحث عن فاتورة للمرتجع"
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="بحث برقم الفاتورة أو اسم العميل"
@@ -501,7 +566,12 @@ export function ReturnsPage() {
               </span>
             </div>
             <div className="divide-y max-h-[60vh] overflow-y-auto">
-              {loadingInvoices && (
+              {searchError && (
+                <p role="alert" className="p-3 text-sm text-muted-foreground">
+                  تعذّر البحث في السجل الكامل؛ النتائج المتاحة من آخر الفواتير فقط.
+                </p>
+              )}
+              {(loadingInvoices || searching) && (
                 <div className="p-6 text-center text-sm text-muted-foreground">جارٍ التحميل...</div>
               )}
               {filteredInvoices.map((inv) => (
@@ -515,7 +585,7 @@ export function ReturnsPage() {
                   }`}
                 >
                   <span>
-                    <span className="font-semibold">#{inv.number}</span>{" "}
+                    <span className="font-semibold">#{inv.display_number || inv.number}</span>{" "}
                     <span className="text-muted-foreground">
                       — {inv.customer_name ?? "عميل نقدي"}
                     </span>
@@ -526,9 +596,9 @@ export function ReturnsPage() {
                   </span>
                 </button>
               ))}
-              {!loadingInvoices && !filteredInvoices.length && (
+              {!loadingInvoices && !searching && !filteredInvoices.length && (
                 <div className="p-6 text-center text-sm text-muted-foreground">
-                  لا توجد فواتير معتمدة
+                  {q.trim() ? "لا توجد فاتورة تطابق البحث" : "لا توجد فواتير معتمدة"}
                 </div>
               )}
             </div>

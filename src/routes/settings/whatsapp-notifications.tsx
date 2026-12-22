@@ -5,6 +5,7 @@
  */
 
 import { createFileRoute } from "@tanstack/react-router";
+import { SettingsNav } from "@/components/SettingsNav";
 import { AppShell } from "@/components/AppShell";
 import { WhatsAppNotificationSettings } from "@/components/whatsapp-notifications-settings";
 import { Phone } from "lucide-react";
@@ -28,7 +29,8 @@ export const Route = createFileRoute("/settings/whatsapp-notifications")({
 function WhatsAppNotificationsPage() {
   return (
     <AppShell title="إشعارات واتساب العملاء">
-      <div className="p-6">
+      <SettingsNav current="/settings/whatsapp-notifications" />
+      <div className="space-y-3 sm:p-2">
         <div className="flex items-center gap-2 mb-6">
           <Phone className="h-6 w-6" />
           <h1 className="text-xl font-bold">إشعارات العملاء عبر واتساب</h1>
@@ -36,6 +38,10 @@ function WhatsAppNotificationsPage() {
         <p className="text-muted-foreground mb-6">
           إعداد إرسال رسائل واتساب تلقائياً للعملاء عند حدوث أحداث معينة في النظام. يتم فتح رابط
           واتساب على جهاز المستخدم لإتمام الإرسال.
+        </p>
+        <p className="rounded-md border bg-muted/30 p-3 text-sm text-muted-foreground">
+          يستخدم البيع السريع ونقاط البيع حاليًا قالب اعتماد الفاتورة. تظهر القوالب الأخرى هنا
+          للإعداد ولا تطلق رسائل من تلقاء نفسها.
         </p>
         <WhatsAppNotificationSettings />
       </div>

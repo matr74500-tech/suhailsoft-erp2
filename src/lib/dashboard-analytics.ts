@@ -1,3 +1,5 @@
+import { addDaysISO, loadSystemTimezoneSetting, todayISO } from "@/lib/dates";
+import { loadVisibleProducts } from "@/lib/visible-products";
 /**
  * dashboard-analytics.ts
  * مكتبة تحليلات لوحة التحكم المتقدمة (KPI Dashboard).
@@ -12,6 +14,9 @@ import type { Tables } from "@/integrations/supabase/types";
 import { formatNumber, formatCurrency } from "@/lib/arabic";
 import {
   getOverdueCustomers,
+  getAssistantSalesTotals,
+  loadReportInvoices,
+  loadReportItems,
   getLowStockItems,
   type OverdueCustomer,
   type LowStockItem,
@@ -41,6 +46,8 @@ export type DailySalesPoint = {
 
 /** أفضل المنتجات مبيعاً */
 export type TopProduct = {
+  id: string;
+  unit: string;
   name: string;
   code: string | null;
   qty: number;
@@ -87,65 +94,15 @@ async function getShopName(): Promise<string> {
 /** جلب ملخص المبيعات لفترة زمنية */
 async function fetchSalesSummary(period: DashboardPeriod): Promise<SalesSummary> {
   try {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    let startDate: Date;
-    let endDate: Date;
-    let label: string;
-
-    if (period === "today") {
-      startDate = new Date(today);
-      endDate = new Date(today);
-      endDate.setHours(23, 59, 59, 999);
-      label = today.toLocaleDateString("ar-SA", {
-        weekday: "short",
-        day: "numeric",
-        month: "short",
-      });
-    } else if (period === "week") {
-      startDate = new Date(today);
-      startDate.setDate(today.getDate() - 6);
-      startDate.setHours(0, 0, 0, 0);
-      endDate = new Date(today);
-      endDate.setHours(23, 59, 59, 999);
-      label = "آخر 7 أيام";
-    } else {
-      // month
-      startDate = new Date(today.getFullYear(), today.getMonth(), 1);
-      startDate.setHours(0, 0, 0, 0);
-      endDate = new Date(today);
-      endDate.setHours(23, 59, 59, 999);
-      label = today.toLocaleDateString("ar-SA", { month: "long" });
-    }
-
-    const startISO = startDate.toISOString();
-    const endISO = endDate.toISOString();
-
-    const { data: invoices, error } = await branchScoped((apply) =>
-      apply(
-        supabase
-          .from("sales_invoices")
-          .select("id, number, total_yer, created_at, customer_id")
-          .gte("created_at", startISO)
-          .lte("created_at", endISO)
-          .eq("status", "posted"),
-      ),
+    const { start, end, total, count } = await getAssistantSalesTotals(
+      period === "today" ? "day" : period,
     );
-
-    if (error) throw error;
-
-    const postedInvoices = invoices ?? [];
-    const totalSales = postedInvoices.reduce((sum, inv) => sum + Number(inv.total_yer || 0), 0);
-    const totalInvoices = postedInvoices.length;
-    const avgInvoiceValue = totalInvoices > 0 ? totalSales / totalInvoices : 0;
-
     return {
       period,
-      totalSales,
-      totalInvoices,
-      avgInvoiceValue,
-      dateRange: label,
+      totalSales: total,
+      totalInvoices: count,
+      avgInvoiceValue: count ? total / count : 0,
+      dateRange: start === end ? end : `${start} — ${end}`,
     };
   } catch (error) {
     toast.error(`تعذر جلب ملخص المبيعات: ${errorMessage(error)}`);
@@ -162,143 +119,73 @@ async function fetchSalesSummary(period: DashboardPeriod): Promise<SalesSummary>
 /** جلب بيانات الرسم البياني للمبيعات اليومية (آخر 7 أيام) */
 async function fetchDailySalesChart(): Promise<DailySalesPoint[]> {
   try {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    const startDate = new Date(today);
-    startDate.setDate(today.getDate() - 6);
-    startDate.setHours(0, 0, 0, 0);
-
-    const endDate = new Date(today);
-    endDate.setHours(23, 59, 59, 999);
-
-    const startISO = startDate.toISOString();
-    const endISO = endDate.toISOString();
-
-    const { data: invoices, error } = await branchScoped((apply) =>
-      apply(
-        supabase
-          .from("sales_invoices")
-          .select("id, total_yer, created_at")
-          .gte("created_at", startISO)
-          .lte("created_at", endISO)
-          .eq("status", "posted")
-          .order("created_at", { ascending: true }),
-      ),
-    );
-
-    if (error) throw error;
-
-    const postedInvoices = invoices ?? [];
-
-    // Initialize 7 days with zero
-    const days: DailySalesPoint[] = [];
-    for (let i = 0; i < 7; i++) {
-      const d = new Date(today);
-      d.setDate(today.getDate() - (6 - i));
-      d.setHours(0, 0, 0, 0);
-      days.push({
-        date: d.toISOString().slice(0, 10),
-        label: d.toLocaleDateString("ar-SA", { weekday: "short" }),
-        sales: 0,
-        invoices: 0,
-      });
-    }
-
-    // Aggregate sales per day
-    postedInvoices.forEach((inv) => {
-      const invDate = new Date(inv.created_at);
-      invDate.setHours(0, 0, 0, 0);
-      const dayIndex = Math.floor(
-        (invDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24),
-      );
-      if (dayIndex >= 0 && dayIndex < 7) {
-        const day = days[dayIndex];
-        if (day) {
-          day.sales += Number(inv.total_yer || 0);
-          day.invoices += 1;
-        }
-      }
-    });
-
-    return days;
+    const end = todayISO(await loadSystemTimezoneSetting());
+    const start = addDaysISO(end, -6);
+    const { data } = await loadReportInvoices(start, addDaysISO(end, 1));
+    return summarizeDailySales(start, data);
   } catch (error) {
     toast.error(`تعذر جلب بيانات الرسم البياني: ${errorMessage(error)}`);
     return [];
   }
 }
 
+export function summarizeDailySales(
+  start: string,
+  invoices: { document_date: string; total_yer: number }[],
+): DailySalesPoint[] {
+  const days = Array.from({ length: 7 }, (_, offset) => {
+    const date = addDaysISO(start, offset);
+    return {
+      date,
+      label: new Intl.DateTimeFormat("ar", { weekday: "short", timeZone: "UTC" }).format(
+        new Date(date + "T00:00:00Z"),
+      ),
+      sales: 0,
+      invoices: 0,
+    };
+  });
+  const byDate = new Map(days.map((day) => [day.date, day]));
+  for (const invoice of invoices) {
+    const day = byDate.get(invoice.document_date);
+    if (day) {
+      day.sales += Number(invoice.total_yer);
+      day.invoices += 1;
+    }
+  }
+  return days;
+}
+
 /** جلب أفضل المنتجات مبيعاً (الفترة الحالية - الشهر) */
 async function fetchTopProducts(limit: number = 5): Promise<TopProduct[]> {
   try {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const startDate = new Date(today.getFullYear(), today.getMonth(), 1);
-    startDate.setHours(0, 0, 0, 0);
-    const endDate = new Date(today);
-    endDate.setHours(23, 59, 59, 999);
-
-    const { data: invoices, error: invoicesError } = await branchScoped((apply) =>
-      apply(
-        supabase
-          .from("sales_invoices")
-          .select("id")
-          .gte("created_at", startDate.toISOString())
-          .lte("created_at", endDate.toISOString())
-          .eq("status", "posted"),
-      ),
+    const end = todayISO(await loadSystemTimezoneSetting());
+    const { data: invoices } = await loadReportInvoices(
+      end.slice(0, 7) + "-01",
+      addDaysISO(end, 1),
     );
-
-    if (invoicesError) throw invoicesError;
-
-    const invoiceIds = (invoices ?? []).map((inv) => inv.id);
-
-    if (invoiceIds.length === 0) return [];
-
-    const { data: items, error: itemsError } = await supabase
-      .from("sales_items")
-      .select("product_id, quantity, unit_price_yer")
-      .in("invoice_id", invoiceIds);
-
-    if (itemsError) throw itemsError;
-
-    const productMap = new Map<string, { qty: number; revenue: number }>();
-    (items ?? []).forEach((item) => {
-      const existing = productMap.get(item.product_id) ?? { qty: 0, revenue: 0 };
-      existing.qty += Number(item.quantity);
-      existing.revenue += Number(item.quantity) * Number(item.unit_price_yer);
-      productMap.set(item.product_id, existing);
-    });
-
-    const productIds = Array.from(productMap.keys());
-    const { data: productNames, error: namesError } = await supabase
-      .from("products")
-      .select("id, name, code")
-      .in("id", productIds);
-
-    if (!namesError) {
-      (productNames ?? []).forEach((p) => {
-        const existing = productMap.get(p.id);
-        if (existing) {
-          // Store name and code in a separate map since we can't modify the value type easily
-          // We'll handle this below
-        }
-      });
+    if (!invoices.length) return [];
+    const [items, catalog] = await Promise.all([
+      loadReportItems(invoices.map(({ id }) => id)),
+      loadVisibleProducts(),
+    ]);
+    const products = new Map(catalog.data.map((product) => [product.id, product]));
+    const totals = new Map<string, TopProduct>();
+    for (const row of items) {
+      const product = products.get(row.product_id);
+      if (!product) continue;
+      const entry = totals.get(row.product_id) ?? {
+        id: row.product_id,
+        name: product.name || "—",
+        code: product.code,
+        qty: 0,
+        revenue: 0,
+        unit: product.unit,
+      };
+      entry.qty += Number(row.quantity) * (Number(row.conversion_factor) || 1);
+      entry.revenue += Number(row.quantity) * Number(row.unit_price_yer);
+      totals.set(row.product_id, entry);
     }
-
-    // Build result with names
-    const result: TopProduct[] = [];
-    for (const [id, data] of productMap) {
-      const productInfo = (productNames ?? []).find((p) => p.id === id);
-      result.push({
-        name: productInfo?.name || "صنف غير محدد",
-        code: productInfo?.code ?? null,
-        qty: data.qty,
-        revenue: data.revenue,
-      });
-    }
-
-    return result.sort((a, b) => b.revenue - a.revenue).slice(0, limit);
+    return [...totals.values()].sort((x, y) => y.revenue - x.revenue).slice(0, limit);
   } catch (error) {
     toast.error(`تعذر جلب أفضل المنتجات: ${errorMessage(error)}`);
     return [];
@@ -308,25 +195,11 @@ async function fetchTopProducts(limit: number = 5): Promise<TopProduct[]> {
 /** جلب أفضل العملاء (الفترة الحالية - الشهر) */
 async function fetchTopCustomers(limit: number = 5): Promise<TopCustomer[]> {
   try {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const startDate = new Date(today.getFullYear(), today.getMonth(), 1);
-    startDate.setHours(0, 0, 0, 0);
-    const endDate = new Date(today);
-    endDate.setHours(23, 59, 59, 999);
-
-    const { data: invoices, error } = await branchScoped((apply) =>
-      apply(
-        supabase
-          .from("sales_invoices")
-          .select("id, total_yer, customer_id, customer_name")
-          .gte("created_at", startDate.toISOString())
-          .lte("created_at", endDate.toISOString())
-          .eq("status", "posted"),
-      ),
+    const end = todayISO(await loadSystemTimezoneSetting());
+    const { data: invoices } = await loadReportInvoices(
+      end.slice(0, 7) + "-01",
+      addDaysISO(end, 1),
     );
-
-    if (error) throw error;
 
     const customerMap = new Map<string, { name: string; total: number; count: number }>();
     (invoices ?? []).forEach((inv) => {
@@ -361,11 +234,7 @@ async function fetchTopCustomers(limit: number = 5): Promise<TopCustomer[]> {
 /** جلب عدد الأصناف المسجلة إجمالياً */
 async function fetchTotalProducts(): Promise<number> {
   try {
-    const { count, error } = await branchScoped((apply) =>
-      apply(supabase.from("products").select("*", { count: "exact", head: true })),
-    );
-    if (error) throw error;
-    return count ?? 0;
+    return (await loadVisibleProducts()).data.length;
   } catch {
     return 0;
   }
@@ -379,7 +248,7 @@ async function fetchPendingReorders(): Promise<number> {
         supabase
           .from("reorder_requests")
           .select("*", { count: "exact", head: true })
-          .neq("status", "received"),
+          .eq("status", "pending"),
       ),
     );
     if (error) throw error;
@@ -429,7 +298,16 @@ async function fetchCustomerStats(): Promise<{
 }
 
 /** جلب جميع مؤشرات لوحة التحكم (KPIs) */
-export async function fetchDashboardKPIs(): Promise<DashboardKPIs> {
+export async function fetchDashboardKPIs(access: {
+  sales: boolean;
+  customers: boolean;
+  inventory: boolean;
+  shortages: boolean;
+  reorders: boolean;
+}): Promise<DashboardKPIs> {
+  function noSales(period: DashboardPeriod): SalesSummary {
+    return { period, totalSales: 0, totalInvoices: 0, avgInvoiceValue: 0, dateRange: "" };
+  }
   try {
     const [
       todaySales,
@@ -444,17 +322,17 @@ export async function fetchDashboardKPIs(): Promise<DashboardKPIs> {
       topProducts,
       topCustomers,
     ] = await Promise.all([
-      fetchSalesSummary("today"),
-      fetchSalesSummary("week"),
-      fetchSalesSummary("month"),
-      fetchCustomerStats(),
-      getLowStockItems(),
-      getOverdueCustomers(),
-      fetchTotalProducts(),
-      fetchPendingReorders(),
-      fetchDailySalesChart(),
-      fetchTopProducts(5),
-      fetchTopCustomers(5),
+      access.sales ? fetchSalesSummary("today") : noSales("today"),
+      access.sales ? fetchSalesSummary("week") : noSales("week"),
+      access.sales ? fetchSalesSummary("month") : noSales("month"),
+      access.customers ? fetchCustomerStats() : { totalCustomers: 0, newCustomersToday: 0 },
+      access.shortages ? getLowStockItems() : [],
+      access.customers && access.sales ? getOverdueCustomers() : [],
+      access.inventory ? fetchTotalProducts() : 0,
+      access.reorders ? fetchPendingReorders() : 0,
+      access.sales ? fetchDailySalesChart() : [],
+      access.sales && access.inventory ? fetchTopProducts(5) : [],
+      access.sales && access.customers ? fetchTopCustomers(5) : [],
     ]);
 
     return {

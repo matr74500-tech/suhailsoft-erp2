@@ -1,96 +1,168 @@
 import { Link } from "@tanstack/react-router";
 import {
+  Bell,
   Building2,
-  Settings,
-  ShoppingCart,
-  Printer,
-  Users,
-  Palette,
   Clock,
-  ScanBarcode,
-  Share2,
   DatabaseBackup,
+  LayoutGrid,
+  Mail,
+  Palette,
+  Printer,
+  ScanBarcode,
+  Settings,
+  Share2,
+  ShoppingCart,
+  Tags,
+  Users,
   type LucideIcon,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { ADMIN_ONLY } from "@/components/app-navigation";
 import { useAuth } from "@/lib/use-auth";
 import { pageForPath } from "@/lib/permissions";
+import type { FileRouteTypes } from "@/routeTree.gen";
 
-type SettingsPath =
-  | "/settings_establishment"
-  | "/settings"
-  | "/users"
-  | "/settings_sales"
-  | "/sales_settings"
-  | "/ui_theme"
-  | "/system_timezone"
-  | "/scanner_settings"
-  | "/share_settings"
-  | "/backup";
+type Item = { to: FileRouteTypes["fullPaths"]; label: string; hint: string; icon: LucideIcon };
+const GROUPS = [
+  {
+    title: "المنشأة والمخزون",
+    items: [
+      {
+        to: "/settings",
+        label: "الإعدادات العامة",
+        hint: "الفئات والمستودعات وطرق الدفع",
+        icon: Settings,
+      },
+      {
+        to: "/settings_establishment",
+        label: "بيانات المنشأة",
+        hint: "الاسم والشعار وبيانات التواصل",
+        icon: Building2,
+      },
+    ],
+  },
+  {
+    title: "المبيعات والطباعة",
+    items: [
+      {
+        to: "/settings_sales",
+        label: "إعدادات البيع",
+        hint: "القيم الافتراضية للفاتورة",
+        icon: ShoppingCart,
+      },
+      {
+        to: "/sales_settings",
+        label: "المبيعات والطباعة",
+        hint: "خيارات الفواتير والطابعات",
+        icon: Printer,
+      },
+      { to: "/barcode_labels", label: "ملصقات الباركود", hint: "حجم الملصق وحقوله", icon: Tags },
+      {
+        to: "/scanner_settings",
+        label: "ماسح الباركود",
+        hint: "مسح الأصناف وإدخالها",
+        icon: ScanBarcode,
+      },
+    ],
+  },
+  {
+    title: "المشاركة والإشعارات",
+    items: [
+      {
+        to: "/share_settings",
+        label: "مشاركة المستندات",
+        hint: "طرق مشاركة الفواتير والسندات",
+        icon: Share2,
+      },
+      {
+        to: "/settings/whatsapp-notifications",
+        label: "إشعارات واتساب",
+        hint: "قوالب رسائل العملاء",
+        icon: Bell,
+      },
+      {
+        to: "/settings/email-sms-notifications",
+        label: "البريد والرسائل النصية",
+        hint: "قوالب البريد وSMS",
+        icon: Mail,
+      },
+    ],
+  },
+  {
+    title: "واجهة النظام",
+    items: [
+      { to: "/ui_theme", label: "مظهر الواجهة", hint: "ألوان وخطوط النظام", icon: Palette },
+      {
+        to: "/system_timezone",
+        label: "التوقيت",
+        hint: "المنطقة وتنسيق التاريخ والساعة",
+        icon: Clock,
+      },
+      {
+        to: "/home_shortcuts",
+        label: "اختصارات الرئيسية",
+        hint: "ترتيب الوصول إلى الشاشات",
+        icon: LayoutGrid,
+      },
+    ],
+  },
+  {
+    title: "الإدارة",
+    items: [
+      {
+        to: "/users",
+        label: "المستخدمون والصلاحيات",
+        hint: "الأدوار والوصول إلى الشاشات",
+        icon: Users,
+      },
+      { to: "/backup", label: "النسخ الاحتياطي", hint: "النسخ والاستعادة", icon: DatabaseBackup },
+    ],
+  },
+] as const satisfies readonly { title: string; items: readonly Item[] }[];
 
-const GROUPS: { title: string; items: { to: SettingsPath; label: string; icon: LucideIcon }[] }[] =
-  [
-    {
-      title: "الشركة",
-      items: [
-        { to: "/settings_establishment", label: "بيانات المنشأة", icon: Building2 },
-        { to: "/settings", label: "الإعدادات العامة", icon: Settings },
-      ],
-    },
-    {
-      title: "المستخدمون والصلاحيات",
-      items: [{ to: "/users", label: "المستخدمون والصلاحيات", icon: Users }],
-    },
-    {
-      title: "المبيعات والطباعة",
-      items: [
-        { to: "/settings_sales", label: "إعدادات البيع", icon: ShoppingCart },
-        { to: "/sales_settings", label: "المبيعات والطباعة", icon: Printer },
-      ],
-    },
-    {
-      title: "النظام",
-      items: [
-        { to: "/ui_theme", label: "الشكل", icon: Palette },
-        { to: "/system_timezone", label: "التوقيت", icon: Clock },
-        { to: "/scanner_settings", label: "ماسح الباركود", icon: ScanBarcode },
-        { to: "/share_settings", label: "المشاركة", icon: Share2 },
-        { to: "/backup", label: "النسخ الاحتياطي", icon: DatabaseBackup },
-      ],
-    },
-  ];
+type SettingsPath = (typeof GROUPS)[number]["items"][number]["to"];
 
 export function SettingsNav({ current }: { current: SettingsPath }) {
-  const { canPage } = useAuth();
-  const groups = GROUPS.map((g) => ({
-    ...g,
-    items: g.items.filter((i) => canPage(pageForPath(i.to))),
-  })).filter((g) => g.items.length > 0);
+  const { canPage, can } = useAuth();
+  const isAdmin = can("admin");
+  const groups = GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter(
+      ({ to }) => canPage(pageForPath(to)) && (!ADMIN_ONLY.includes(to) || isAdmin),
+    ),
+  })).filter(({ items }) => items.length > 0);
+  const currentItem = groups.flatMap(({ items }) => items).find(({ to }) => to === current);
+
   return (
-    <nav aria-label="أقسام الإعدادات" className="mb-5 space-y-3 border-b pb-4 print:hidden">
-      <div className="text-sm font-bold text-muted-foreground">مركز الإعدادات</div>
-      <div className="flex gap-4 overflow-x-auto pb-1">
-        {groups.map((g) => (
-          <div key={g.title} className="shrink-0 space-y-1.5">
-            <div className="text-xs font-bold text-muted-foreground">{g.title}</div>
-            <div className="flex gap-2">
-              {g.items.map((i) => (
-                <Button
-                  key={i.to}
-                  asChild
-                  size="sm"
-                  variant={i.to === current ? "default" : "outline"}
+    <nav
+      aria-label="أقسام الإعدادات"
+      className="mb-5 rounded-xl border bg-card p-3 sm:p-4 print:hidden"
+    >
+      <details open={current === "/settings"}>
+        <summary className="cursor-pointer rounded-sm text-sm font-bold focus-visible:outline focus-visible:outline-primary">
+          مركز الإعدادات{currentItem ? ` · ${currentItem.label}` : ""}
+        </summary>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {groups.map(({ title, items }) => (
+            <div key={title} className="min-w-0 rounded-lg border bg-background p-2">
+              <h2 className="px-2 py-1 text-xs font-bold text-muted-foreground">{title}</h2>
+              {items.map((item) => (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  aria-current={item.to === current ? "page" : undefined}
+                  className="flex min-h-11 items-center gap-2 rounded-md p-2 hover:bg-accent aria-[current=page]:bg-primary/10 aria-[current=page]:text-primary"
                 >
-                  <Link to={i.to} aria-current={i.to === current ? "page" : undefined}>
-                    <i.icon />
-                    {i.label}
-                  </Link>
-                </Button>
+                  <item.icon className="size-4 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-semibold">{item.label}</span>
+                    <span className="block text-xs text-muted-foreground">{item.hint}</span>
+                  </span>
+                </Link>
               ))}
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      </details>
     </nav>
   );
 }

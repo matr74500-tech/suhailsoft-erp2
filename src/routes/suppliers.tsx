@@ -1,3 +1,4 @@
+import { matchesSearch } from "@/lib/arabic";
 import { useEffect, useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { searchRecordId } from "@/lib/dashboard-search";
@@ -53,6 +54,8 @@ function SuppliersPage() {
   const { products } = useInventory();
   const { canAction, session } = useAuth();
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [directoryQuery, setDirectoryQuery] = useState("");
+  const [directoryStatus, setDirectoryStatus] = useState("all");
   const [productSuppliers, setProductSuppliers] = useState<ProductSupplier[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState("");
@@ -138,7 +141,15 @@ function SuppliersPage() {
     ? (suppliers.find((row) => row.id === supplierTarget) ??
       (foundSupplier?.id === supplierTarget ? foundSupplier : null))
     : null;
-  const listedSuppliers = supplierTarget ? (visibleSuppliers ? [visibleSuppliers] : []) : suppliers;
+  const listedSuppliers = supplierTarget
+    ? visibleSuppliers
+      ? [visibleSuppliers]
+      : []
+    : suppliers.filter(
+        (row) =>
+          matchesSearch([row.name, row.code, row.phone, row.address], directoryQuery) &&
+          (directoryStatus === "all" || (directoryStatus === "active" ? row.active : !row.active)),
+      );
 
   async function saveSupplier(event: FormEvent) {
     event.preventDefault();
@@ -364,6 +375,29 @@ function SuppliersPage() {
                 </Button>
               </div>
             )}
+            {!supplierTarget && (
+              <div className="grid gap-2 py-3 sm:grid-cols-[1fr_auto]">
+                <Input
+                  aria-label="بحث في دليل الموردين"
+                  placeholder="ابحث بالاسم أو الرمز أو الهاتف"
+                  value={directoryQuery}
+                  onChange={(event) => setDirectoryQuery(event.target.value)}
+                />
+                <select
+                  aria-label="حالة المورد"
+                  className="h-10 rounded-md border bg-card px-3 text-sm"
+                  value={directoryStatus}
+                  onChange={(event) => setDirectoryStatus(event.target.value)}
+                >
+                  <option value="all">كل الموردين</option>
+                  <option value="active">نشط</option>
+                  <option value="archived">مؤرشف</option>
+                </select>
+                <span role="status" className="text-sm text-muted-foreground">
+                  {listedSuppliers.length} مورد مطابق
+                </span>
+              </div>
+            )}
             {listedSuppliers.map((supplier) => (
               <div key={supplier.id} className="flex items-center gap-2 py-3">
                 <div className="flex-1">
@@ -413,7 +447,9 @@ function SuppliersPage() {
             ))}
             {listedSuppliers.length === 0 && (
               <p className="py-5 text-center text-sm text-muted-foreground">
-                لا يوجد موردون مسجلون.
+                {directoryQuery || directoryStatus !== "all"
+                  ? "لا يوجد موردون يطابقون التصفية."
+                  : "لا يوجد موردون مسجلون."}
               </p>
             )}
           </div>

@@ -1,3 +1,4 @@
+import { summarizeShiftByCurrency } from "@/lib/cash-history";
 import { CashAnalysisPanel } from "@/components/CashAnalysisPanel";
 import { FinancePageHeader } from "@/components/FinanceWorkspace";
 import { useEffect, useMemo, useState } from "react";
@@ -121,6 +122,9 @@ function CashPage() {
   const [notes, setNotes] = useState("");
   const [loading, setLoading] = useState(true);
   const [typeFilter, setTypeFilter] = useState("all");
+  const [currencyFilter, setCurrencyFilter] = useState("all");
+  const [historyError, setHistoryError] = useState(false);
+  const [historyRequest, setHistoryRequest] = useState(0);
   const [busy, setBusy] = useState(false);
 
   // Shift (وردية) state.
@@ -141,6 +145,13 @@ function CashPage() {
     setOpeningAmounts({});
     setCountedAmounts({});
     setNotes("");
+    setTransactions([]);
+    setClosings([]);
+    setHistoryError(false);
+    if (!businessDate) {
+      setLoading(false);
+      return;
+    }
     const start = new Date(`${businessDate}T00:00:00`);
     const end = addDays(start, 1);
     async function loadCashData() {
@@ -155,6 +166,7 @@ function CashPage() {
         supabase.from("daily_cash_closings").select("*").eq("business_date", businessDate),
       ]);
       if (!active) return;
+      setHistoryError(Boolean(transactionResult.error || closingResult.error));
       if (transactionResult.error)
         toast.error(`تعذر تحميل حركة الصندوق: ${transactionResult.error.message}`);
       else setTransactions(transactionResult.data ?? []);
@@ -198,7 +210,7 @@ function CashPage() {
       active = false;
       void supabase.removeChannel(channel);
     };
-  }, [businessDate]);
+  }, [businessDate, historyRequest]);
 
   // Load shifts and keep them live.
   useEffect(() => {
@@ -285,24 +297,7 @@ function CashPage() {
     return totals;
   }, [shiftTx]);
 
-  const shiftBreakdown = useMemo(() => {
-    let sales = 0;
-    let receipts = 0;
-    let payments = 0;
-    let refunds = 0;
-    let services = 0;
-    for (const transaction of shiftTx) {
-      const amount = Number(transaction.amount);
-      if (transaction.source_type === "sale") sales += amount;
-      else if (transaction.source_type === "return") refunds += amount;
-      else if (transaction.source_type === "service_order") services += amount;
-      else if (transaction.source_type === "voucher") {
-        if (amount >= 0) receipts += amount;
-        else payments += amount;
-      }
-    }
-    return { sales, receipts, payments, refunds, services };
-  }, [shiftTx]);
+  const shiftBreakdown = useMemo(() => summarizeShiftByCurrency(shiftTx), [shiftTx]);
 
   const shiftOpeningMap = useMemo(() => {
     const raw = (openShift?.opening ?? {}) as Record<string, unknown>;
@@ -311,12 +306,15 @@ function CashPage() {
     return out;
   }, [openShift]);
 
+  const historyCurrencies = [
+    ...new Set(transactions.map(({ currency_code }) => currency_code)),
+  ].sort();
   const filteredTransactions = transactions.filter((t) => {
+    if (currencyFilter !== "all" && t.currency_code !== currencyFilter) return false;
     if (typeFilter === "all") return true;
     if (typeFilter === "in") return Number(t.amount) > 0;
     if (typeFilter === "out") return Number(t.amount) < 0;
-    if (typeFilter === "voucher")
-      return !["sale", "return", "service_order"].includes(t.source_type);
+    if (typeFilter === "voucher") return t.source_type === "voucher";
     return t.source_type === typeFilter;
   });
 
@@ -621,25 +619,32 @@ function CashPage() {
                   );
                 })}
               </div>
-              <div className="flex flex-wrap gap-4 rounded-lg bg-muted/50 p-3 text-xs">
-                <span>
-                  مبيعات: <b>{shiftBreakdown.sales.toFixed(2)}</b>
-                </span>
-                <span>
-                  صافي الأعمال: <b>{shiftBreakdown.services.toFixed(2)}</b>
-                </span>
-                <span>
-                  مقبوضات: <b className="text-success">{shiftBreakdown.receipts.toFixed(2)}</b>
-                </span>
-                <span>
-                  مصروفات/صرف:{" "}
-                  <b className="text-destructive">{shiftBreakdown.payments.toFixed(2)}</b>
-                </span>
-                <span>
-                  مرتجعات/ردود:{" "}
-                  <b className="text-destructive">{shiftBreakdown.refunds.toFixed(2)}</b>
-                </span>
-              </div>
+              {shiftBreakdown.map(([currency, values]) => (
+                <div
+                  key={currency}
+                  className="flex flex-wrap items-baseline gap-x-4 gap-y-2 rounded-lg bg-muted/50 p-3 text-xs"
+                >
+                  <span className="font-bold">{currency}</span>
+                  <span>
+                    مبيعات: <bdi>{formatMoney(values.sales, currency)}</bdi>
+                  </span>
+                  <span>
+                    صافي الأعمال: <bdi>{formatMoney(values.services, currency)}</bdi>
+                  </span>
+                  <span>
+                    مقبوضات:{" "}
+                    <bdi className="text-success">{formatMoney(values.receipts, currency)}</bdi>
+                  </span>
+                  <span>
+                    مصروفات/صرف:{" "}
+                    <bdi className="text-destructive">{formatMoney(values.payments, currency)}</bdi>
+                  </span>
+                  <span>
+                    مرتجعات/ردود:{" "}
+                    <bdi className="text-destructive">{formatMoney(values.refunds, currency)}</bdi>
+                  </span>
+                </div>
+              ))}
               <div className="space-y-1">
                 <Label>ملاحظات الإقفال</Label>
                 <Input
@@ -833,6 +838,27 @@ function CashPage() {
                   <option value="out">المدفوعات فقط</option>
                 </select>
               </div>
+              <div className="space-y-1">
+                <Label htmlFor="cash-history-currency">عملة الحركة</Label>
+                <select
+                  id="cash-history-currency"
+                  className="h-11 w-full rounded-md border bg-card px-3 text-sm"
+                  value={currencyFilter}
+                  onChange={(event) => setCurrencyFilter(event.target.value)}
+                >
+                  <option value="all">كل العملات</option>
+                  {[
+                    ...new Set([
+                      ...historyCurrencies,
+                      ...(currencyFilter === "all" ? [] : [currencyFilter]),
+                    ]),
+                  ].map((code) => (
+                    <option key={code} value={code}>
+                      {code}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
               {activeCurrencies.map((currency) => {
@@ -891,6 +917,19 @@ function CashPage() {
           </div>
           {loading ? (
             <p className="p-8 text-center text-muted-foreground">جارٍ تحميل الحركة…</p>
+          ) : historyError ? (
+            <div role="alert" className="space-y-2 p-6 text-center text-muted-foreground">
+              <p>تعذّر تحميل شاشة الحركة كاملة.</p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setHistoryRequest((previous) => previous + 1)}
+              >
+                إعادة المحاولة
+              </Button>
+            </div>
+          ) : !businessDate ? (
+            <p className="p-6 text-center text-muted-foreground">حدد تاريخًا لعرض الحركة.</p>
           ) : filteredTransactions.length === 0 ? (
             <p className="p-8 text-center text-muted-foreground">
               لا توجد حركات مطابقة لهذا التاريخ والنوع.

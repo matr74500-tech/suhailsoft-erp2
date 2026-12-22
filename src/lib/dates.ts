@@ -99,9 +99,10 @@ function formatDateValue(p: Parts, format: string | null): string {
   return `${day}/${month}/${year}`;
 }
 
-function partsTime(value: Date, use24h = true): Parts {
+function partsTime(value: Date, use24h: boolean, timezone?: string): Parts {
   return Object.fromEntries(
     new Intl.DateTimeFormat("ar-EG", {
+      timeZone: timezone,
       hour: "2-digit",
       minute: "2-digit",
       hour12: !use24h,
@@ -123,8 +124,9 @@ export function formatSystemDate(
   const timezone = effectiveTimezone(setting);
   const d = partsOf(date, timezone);
   if (mode === "date") return formatDateValue(d, setting?.date_format ?? "DD/MM/YYYY");
-  const use24h = setting?.use_24h_format ?? setting?.time_format !== "12h";
-  const t = partsTime(date, use24h);
+  const use24h =
+    setting?.use_24h_format ?? !["hh:mm A", "12h"].includes(setting?.time_format ?? "");
+  const t = partsTime(date, use24h, timezone);
   const time = use24h
     ? `${t["hour"] ?? "00"}:${t["minute"] ?? "00"}`
     : `${t["hour"] ?? "00"}:${t["minute"] ?? "00"} ${t["dayPeriod"] ?? ""}`.trim();

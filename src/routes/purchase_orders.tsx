@@ -18,7 +18,7 @@ import { errorMessage } from "@/lib/utils";
 import { useInventory, type Product } from "@/hooks/use-inventory";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
-import { enqueueRpc } from "@/lib/offline/rpc-queue";
+import { getRpcQueue, sendOrQueueRpc } from "@/lib/offline/rpc-queue";
 
 import { uniqueChannelName } from "@/lib/realtime";
 export const Route = createFileRoute("/purchase_orders")({
@@ -47,7 +47,7 @@ type PurchaseOrderItem = Tables<"purchase_order_items">;
 type OrderLine = { product: Product; quantity: string; unitCost: string };
 
 function PurchaseOrdersPage() {
-  const { canAction } = useAuth();
+  const { canAction, session } = useAuth();
   const { products, warehouses } = useInventory();
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [orders, setOrders] = useState<PurchaseOrder[]>([]);
@@ -60,6 +60,9 @@ function PurchaseOrdersPage() {
   const [draftId, setDraftId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [genBusy, setGenBusy] = useState(false);
+  const busyRef = useRef(false);
+  const operationRef = useRef<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState("all");
 
   const loadAll = useCallback(async () => {
     const [supplierResult, orderResult, itemResult] = await Promise.all([
@@ -104,7 +107,7 @@ function PurchaseOrdersPage() {
         const drafts = res.drafts ?? 0;
         const submitted = res.submitted ?? 0;
         if (drafts > 0 || submitted > 0) {
-          toast.success(`تم توليد ${drafts} طلب شراء وإرسال ${submitted} تلقائيًا للموردين`);
+          toast.success(`تم توليد ${drafts} طلب شراء وتسجيل ${submitted} بحالة «مرسل» تلقائيًا`);
           await loadAll();
         }
       } catch (error) {
@@ -127,7 +130,7 @@ function PurchaseOrdersPage() {
     setProductToAdd("");
   }
 
-  async function saveDraft(): Promise<string | null> {
+  async function saveDraft(): Promise<{ id: string; pending: boolean } | null> {
     if (
       !supplierId?.trim() ||
       !warehouseId?.trim() ||
@@ -155,7 +158,7 @@ function PurchaseOrdersPage() {
       toast.error("تحقق من الكميات والتكاليف المدخلة");
       return null;
     }
-    const operationId = draftId ?? crypto.randomUUID();
+    const operationId = (operationRef.current ??= draftId ?? crypto.randomUUID());
     const safeSupplierId = supplierId?.trim() || "";
     const safeWarehouseId = warehouseId?.trim() || "";
     const args = {
@@ -165,73 +168,102 @@ function PurchaseOrdersPage() {
       _notes: notes.trim() || "",
       _items: items,
     };
-    if (!navigator.onLine) {
-      await enqueueRpc({ id: operationId, name: "save_purchase_order_draft_offline", args });
-      setDraftId(operationId);
-      toast.success("تم حفظ أمر الشراء محليًا وستتم مزامنته عند عودة الاتصال");
-      return operationId;
-    }
-    const { data, error } = await supabase.rpc("save_purchase_order_draft", args);
-    if (error) {
-      if (/network|fetch|offline|failed/i.test(error.message)) {
-        await enqueueRpc({ id: operationId, name: "save_purchase_order_draft_offline", args });
-        setDraftId(operationId);
-        toast.success("تعذر الاتصال؛ حُفظ أمر الشراء محليًا للمزامنة");
-        return operationId;
+    const pending = (await getRpcQueue()).find((item) => item.id === operationId);
+    if (pending) {
+      if (
+        !session?.user.id ||
+        pending.ownerId !== session.user.id ||
+        pending.status === "manual" ||
+        pending.conflict
+      ) {
+        throw new Error("راجع أمر الشراء المعلّق في شاشة المزامنة");
       }
-      toast.error(`تعذر حفظ أمر الشراء: ${error.message}`);
+      toast.info("توجد مسودة محفوظة بانتظار المزامنة؛ انتظر تأكيدها قبل تعديلها أو إرسالها");
       return null;
     }
-    setDraftId(data);
-    return data;
+    const result = await sendOrQueueRpc(
+      { id: operationId, name: "save_purchase_order_draft_offline", args },
+      () => supabase.rpc("save_purchase_order_draft_offline", args),
+    );
+    setDraftId(operationId);
+    return { id: operationId, pending: result === "queued" };
   }
 
-  async function handleSave(event: FormEvent) {
+  async function runOrderOperation(work: () => Promise<void>) {
+    if (busyRef.current || !canAction("purchase_orders.manage")) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await work();
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  function handleSave(event: FormEvent) {
     event.preventDefault();
-    setBusy(true);
-    try {
-      const id = await saveDraft();
-      if (id) toast.success("تم حفظ الأمر كمسودة");
-    } finally {
-      setBusy(false);
-    }
+    return runOrderOperation(async () => {
+      const saved = await saveDraft();
+      if (!saved) return;
+      if (saved.pending) toast.success("حُفظت المسودة على هذا الجهاز بانتظار المزامنة");
+      else {
+        toast.success("تم حفظ الأمر كمسودة");
+        await loadAll();
+      }
+    });
   }
 
-  async function submitOrder() {
-    setBusy(true);
-    try {
-      const id = await saveDraft();
-      if (!id) return;
-      const { error } = await supabase.rpc("submit_purchase_order", { _id: id });
-      if (error) {
-        toast.error(`حُفظ الأمر كمسودة، لكن تعذر إرساله: ${error.message}`);
+  function submitOrder() {
+    return runOrderOperation(async () => {
+      const saved = await saveDraft();
+      if (!saved) return;
+      if (saved.pending) {
+        toast.info("حُفظت المسودة محليًا. سجّل الإرسال بعد تأكيد المزامنة.");
         return;
       }
-      toast.success("تم إرسال أمر الشراء للمورد");
-      setDraftId(null);
-      setLines([]);
-      setNotes("");
-    } finally {
-      setBusy(false);
-    }
+      const { error } = await supabase.rpc("submit_purchase_order", { _id: saved.id });
+      if (error) {
+        const { data } = await supabase
+          .from("purchase_orders")
+          .select("status")
+          .eq("id", saved.id)
+          .maybeSingle();
+        if (data?.status !== "ordered") {
+          toast.error(
+            `تعذر تأكيد الإرسال؛ راجع حالة المسودة قبل المحاولة مجددًا: ${error.message}`,
+          );
+          await loadAll();
+          return;
+        }
+      }
+      toast.success("تم تسجيل أمر الشراء بحالة «مرسل للمورد»");
+      closeDraft();
+      await loadAll();
+    });
   }
 
-  async function receiveOrder(id: string) {
-    if (!canAction("purchases.post") || !canAction("purchase_orders.manage")) return;
-    setBusy(true);
-    try {
+  function receiveOrder(id: string) {
+    if (!canAction("purchases.post")) return;
+    return runOrderOperation(async () => {
       const { error } = await supabase.rpc("receive_purchase_order", { _id: id });
-      if (error) {
-        toast.error(`تعذر استلام الأمر: ${error.message}`);
-        return;
-      }
+      if (error) throw error;
       toast.success("تم استلام الطلب وإنشاء فاتورة الشراء وتحديث المخزون");
-    } finally {
-      setBusy(false);
-    }
+      await loadAll();
+    });
+  }
+
+  function closeDraft() {
+    operationRef.current = null;
+    setDraftId(null);
+    setLines([]);
+    setNotes("");
   }
 
   async function loadDraft(order: PurchaseOrder) {
+    if (busyRef.current) return;
     const savedItems = orderItems.filter((item) => item.order_id === order.id);
     if (!savedItems.length) {
       toast.error("لا توجد أصناف محفوظة في هذا الأمر");
@@ -246,6 +278,7 @@ function PurchaseOrdersPage() {
       }
       restored.push({ product, quantity: String(item.quantity), unitCost: String(item.unit_cost) });
     }
+    operationRef.current = order.id;
     setDraftId(order.id);
     setSupplierId(order.supplier_id);
     setWarehouseId(order.warehouse_id);
@@ -261,6 +294,10 @@ function PurchaseOrdersPage() {
     cancelled: "ملغي",
   };
 
+  const visibleOrders = orders.filter(
+    (order) => statusFilter === "all" || order.status === statusFilter,
+  );
+
   return (
     <AppShell title="أوامر الشراء والنواقص">
       <div className="space-y-5">
@@ -268,8 +305,8 @@ function PurchaseOrdersPage() {
           <div className="flex-1">
             <div className="font-bold">التوريد التلقائي</div>
             <p className="text-xs text-muted-foreground">
-              توليد طلبات شراء تلقائية لكل مورد حسب الأصناف التي بلغت حد الطلب، ثم إرسالها تلقائيًا
-              أو إبقاؤها كمسودة للمراجعة حسب طريقة كل مورد.
+              توليد طلبات شراء حسب الأصناف التي بلغت حد الطلب، ثم تسجيلها بحالة «مرسل» أو إبقاؤها
+              كمسودة حسب إعداد المورد. لا ترسل هذه العملية رسالة للمورد.
             </p>
           </div>
           <Button
@@ -287,6 +324,9 @@ function PurchaseOrdersPage() {
         </div>
         <form onSubmit={handleSave} className="rounded-xl bg-card p-5 shadow-card space-y-4">
           <h2 className="font-bold">{draftId ? "تعديل مسودة أمر الشراء" : "إنشاء أمر شراء"}</h2>
+          <p className="text-sm text-muted-foreground">
+            يسجّل النظام حالة الإرسال. تواصل مع المورد بالطريقة المتفق عليها معه.
+          </p>
           <div className="grid gap-3 md:grid-cols-2">
             <div className="space-y-1">
               <Label>المورد</Label>
@@ -409,18 +449,10 @@ function PurchaseOrdersPage() {
               onClick={submitOrder}
               disabled={busy || !canAction("purchase_orders.manage")}
             >
-              {busy ? "جارٍ الحفظ…" : "حفظ وإرسال للمورد"}
+              {busy ? "جارٍ الحفظ…" : "حفظ وتسجيل الإرسال"}
             </Button>
             {draftId && (
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => {
-                  setDraftId(null);
-                  setLines([]);
-                  setNotes("");
-                }}
-              >
+              <Button type="button" variant="ghost" disabled={busy} onClick={closeDraft}>
                 إلغاء المسودة الحالية
               </Button>
             )}
@@ -428,9 +460,27 @@ function PurchaseOrdersPage() {
         </form>
 
         <section className="rounded-xl bg-card shadow-card">
-          <h2 className="border-b p-4 font-bold">متابعة أوامر الشراء</h2>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4">
+            <h2 className="font-bold">متابعة أوامر الشراء</h2>
+            <div className="flex items-center gap-2">
+              <Label htmlFor="purchase-order-status">الحالة</Label>
+              <Select value={statusFilter} onValueChange={setStatusFilter}>
+                <SelectTrigger id="purchase-order-status" className="min-w-32">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">كل الحالات</SelectItem>
+                  {Object.entries(statusLabels).map(([value, label]) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
           <div className="divide-y">
-            {orders.map((order) => (
+            {visibleOrders.map((order) => (
               <div key={order.id} className="flex flex-wrap items-center gap-3 p-4 text-sm">
                 <strong>أمر #{order.number}</strong>
                 <span className="flex-1">
@@ -447,7 +497,7 @@ function PurchaseOrdersPage() {
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={!products.length}
+                    disabled={busy || !products.length}
                     onClick={() => void loadDraft(order)}
                   >
                     فتح المسودة
@@ -475,8 +525,10 @@ function PurchaseOrdersPage() {
                 </div>
               </div>
             ))}
-            {orders.length === 0 && (
-              <p className="p-8 text-center text-muted-foreground">لا توجد أوامر شراء حتى الآن.</p>
+            {visibleOrders.length === 0 && (
+              <p className="p-8 text-center text-muted-foreground">
+                لا توجد أوامر شراء مطابقة للحالة المحددة.
+              </p>
             )}
           </div>
         </section>

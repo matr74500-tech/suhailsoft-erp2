@@ -29,6 +29,7 @@ export const PAGES = [
   ["settings", "الإعدادات"],
   ["backup", "النسخ الاحتياطي"],
   ["notifications", "التنبيهات"],
+  ["loyalty", "برنامج الولاء"],
   ["users", "المستخدمون"],
 ] as const;
 export const ACTIONS = [
@@ -101,7 +102,7 @@ export function defaultPermissions(roles: string[]): PermissionSet {
       (k) =>
         roles.includes("admin") ||
         (manager
-          ? !["backup", "users"].includes(k)
+          ? !["backup", "users", "loyalty"].includes(k)
           : [
               "dashboard",
               "inventory",

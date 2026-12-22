@@ -1,13 +1,12 @@
 import { SettingsNav } from "@/components/SettingsNav";
 import { useCallback, useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Clock, Save, Loader2 } from "lucide-react";
+import { Save, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/use-auth";
 import { supabase } from "@/integrations/supabase/client";
-import type { Tables } from "@/integrations/supabase/types";
-import { Input } from "@/components/ui/input";
+import { formatSystemDate, setSystemTimezone, type SystemTimezone } from "@/lib/dates";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
@@ -36,7 +35,17 @@ export const Route = createFileRoute("/system_timezone")({
   component: SystemTimezonePage,
 });
 
-type SystemTimezone = Tables<"system_timezone">;
+type TimezoneDraft = Pick<
+  SystemTimezone,
+  "timezone" | "auto_detect" | "use_24h_format" | "date_format"
+>;
+const defaults: TimezoneDraft = {
+  timezone: "Asia/Aden",
+  auto_detect: true,
+  use_24h_format: true,
+  date_format: "DD/MM/YYYY",
+};
+const rowDefaults = { ...defaults, id: 1, time_format: "HH:mm", created_at: "", updated_at: "" };
 
 const TIMEZONES: { value: string; label: string }[] = [
   { value: "Asia/Aden", label: "عدن (توقيت اليمن UTC+3)" },
@@ -53,13 +62,21 @@ const DATE_FORMATS: { value: string; label: string }[] = [
 ];
 
 const TIME_FORMATS: { value: string; label: string }[] = [
-  { value: "24h", label: "24 ساعة" },
-  { value: "12h", label: "12 ساعة" },
+  { value: "HH:mm", label: "24 ساعة" },
+  { value: "hh:mm A", label: "12 ساعة" },
 ];
 
 function SystemTimezonePage() {
-  const { canAction } = useAuth();
-  const [setting, setSetting] = useState<SystemTimezone | null>(null);
+  const { canPage, canAction } = useAuth();
+  const canManage = canPage("settings") && canAction("settings.manage");
+  const [saved, setSaved] = useState<SystemTimezone | null>(null);
+  const [draft, setDraft] = useState<Partial<TimezoneDraft>>({});
+  const [loadError, setLoadError] = useState("");
+  const merged = { ...rowDefaults, ...saved, ...draft };
+  const setting = { ...merged, time_format: merged.use_24h_format ? "HH:mm" : "hh:mm A" };
+  function edit(field: Partial<TimezoneDraft>) {
+    setDraft((current) => ({ ...current, ...field }));
+  }
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
 
@@ -67,9 +84,10 @@ function SystemTimezonePage() {
     const { data, error } = await supabase
       .from("system_timezone")
       .select("*")
-      .limit(1)
+      .eq("id", 1)
       .maybeSingle();
-    if (!error) setSetting(data ?? null);
+    setLoadError(error?.message ?? "");
+    if (!error) setSaved(data);
     setLoading(false);
   }, []);
 
@@ -87,14 +105,14 @@ function SystemTimezonePage() {
   }, [loadData]);
 
   async function saveSetting() {
-    if (!setting || !canAction("settings.manage")) {
+    if (busy) return;
+    if (!canManage || loadError) {
       toast.error("ليس لديك صلاحية إدارة الإعدادات");
       return;
     }
     setBusy(true);
     try {
       const { error } = await supabase.rpc("save_system_timezone", {
-        _id: setting.id,
         _timezone: setting.timezone,
         _auto_detect: setting.auto_detect,
         _use_24h_format: setting.use_24h_format,
@@ -102,8 +120,11 @@ function SystemTimezonePage() {
         _time_format: setting.time_format,
       });
       if (error) throw error;
+      const next = { ...setting, updated_at: new Date().toISOString() };
+      setSaved(next);
+      setSystemTimezone(next);
+      setDraft({});
       toast.success("تم حفظ إعدادات التوقيت الزمني");
-      void loadData();
     } catch (error) {
       const msg =
         error instanceof Error
@@ -119,13 +140,22 @@ function SystemTimezonePage() {
     }
   }
 
-  if (loading || !setting) {
+  if (loading || loadError) {
     return (
       <AppShell title="التوقيت الزمني للنظام" roles={["storekeeper"]}>
         <SettingsNav current="/system_timezone" />
-        <div className="flex items-center justify-center py-10">
-          <Loader2 className="size-8 animate-spin text-muted-foreground" />
-        </div>
+        {loading ? (
+          <p role="status" className="p-4">
+            جارٍ تحميل إعدادات التوقيت…
+          </p>
+        ) : (
+          <div className="space-y-2">
+            <p role="alert">تعذر تحميل إعدادات التوقيت: {loadError}</p>
+            <Button variant="outline" onClick={() => void loadData()}>
+              إعادة المحاولة
+            </Button>
+          </div>
+        )}
       </AppShell>
     );
   }
@@ -151,15 +181,19 @@ function SystemTimezonePage() {
           className="rounded-xl bg-card p-6 shadow-card space-y-4 max-w-xl"
         >
           <div className="space-y-2">
-            <Label>التوقيت الزمني</Label>
+            <Label htmlFor="system-timezone">التوقيت الزمني</Label>
             <Select
               value={setting.timezone}
-              onValueChange={(v) => setSetting({ ...setting, timezone: v })}
+              disabled={busy || !canManage || setting.auto_detect}
+              onValueChange={(timezone) => edit({ timezone })}
             >
-              <SelectTrigger>
+              <SelectTrigger id="system-timezone">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
+                {!TIMEZONES.some(({ value }) => value === setting.timezone) && (
+                  <SelectItem value={setting.timezone}>{setting.timezone}</SelectItem>
+                )}
                 {TIMEZONES.map((t) => (
                   <SelectItem key={t.value} value={t.value}>
                     {t.label}
@@ -169,29 +203,34 @@ function SystemTimezonePage() {
             </Select>
           </div>
 
-          <div className="space-y-1">
+          <div className="flex items-center gap-2">
             <Checkbox
-              checked={Boolean(setting.auto_detect)}
-              onCheckedChange={(v: boolean) => setSetting({ ...setting, auto_detect: v })}
+              id="timezone-auto"
+              checked={setting.auto_detect}
+              disabled={busy || !canManage}
+              onCheckedChange={(value) => edit({ auto_detect: value === true })}
             />
-            <span className="text-sm">اكتشاف الموقع تلقائياً</span>
+            <Label htmlFor="timezone-auto">استخدام المنطقة الزمنية للجهاز</Label>
           </div>
 
-          <div className="space-y-1">
+          <div className="flex items-center gap-2">
             <Checkbox
-              checked={Boolean(setting.use_24h_format)}
-              onCheckedChange={(v: boolean) => setSetting({ ...setting, use_24h_format: v })}
+              id="timezone-24h"
+              checked={setting.use_24h_format}
+              disabled={busy || !canManage}
+              onCheckedChange={(value) => edit({ use_24h_format: value === true })}
             />
-            <span className="text-sm">استخدام نظام 24 ساعة</span>
+            <Label htmlFor="timezone-24h">استخدام نظام 24 ساعة</Label>
           </div>
 
           <div className="space-y-2">
-            <Label>تنسيق التاريخ</Label>
+            <Label htmlFor="system-date-format">تنسيق التاريخ</Label>
             <Select
               value={setting.date_format}
-              onValueChange={(v) => setSetting({ ...setting, date_format: v })}
+              disabled={busy || !canManage}
+              onValueChange={(date_format) => edit({ date_format })}
             >
-              <SelectTrigger>
+              <SelectTrigger id="system-date-format">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -205,12 +244,13 @@ function SystemTimezonePage() {
           </div>
 
           <div className="space-y-2">
-            <Label>تنسيق الوقت</Label>
+            <Label htmlFor="system-time-format">تنسيق الوقت</Label>
             <Select
               value={setting.time_format}
-              onValueChange={(v) => setSetting({ ...setting, time_format: v })}
+              disabled={busy || !canManage}
+              onValueChange={(value) => edit({ use_24h_format: value === "HH:mm" })}
             >
-              <SelectTrigger>
+              <SelectTrigger id="system-time-format">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -223,8 +263,20 @@ function SystemTimezonePage() {
             </Select>
           </div>
 
+          <div className="rounded-lg border bg-muted/30 p-3 text-sm">
+            <span className="text-muted-foreground">معاينة التاريخ والوقت: </span>
+            <strong dir="ltr">{formatSystemDate(new Date(), setting)}</strong>
+          </div>
+          {!canManage && (
+            <p className="text-sm text-muted-foreground">
+              يمكنك عرض التوقيت. التعديل يحتاج إلى صلاحية إدارة الإعدادات.
+            </p>
+          )}
           <div className="pt-4 flex justify-end">
-            <Button type="submit" disabled={busy || !canAction("settings.manage")}>
+            <Button
+              type="submit"
+              disabled={busy || !canManage || (!Object.keys(draft).length && saved !== null)}
+            >
               {busy ? (
                 <Loader2 className="size-4 animate-spin mr-2" />
               ) : (

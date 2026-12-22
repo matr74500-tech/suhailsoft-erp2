@@ -1,19 +1,10 @@
-type BalanceRow = {
-  id: string;
-  code: string;
-  name_ar: string;
-  account_type: string;
-  balance?: number;
-  amount?: number;
-};
-
 import { useState, useEffect } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { supabase } from "@/integrations/supabase/client";
+import { fetchPeriodIncome } from "@/lib/income-summary";
+import { todayISO, useSystemTimezone } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { useTranslation } from "@/lib/i18n";
 
@@ -33,20 +24,36 @@ export const Route = createFileRoute("/accounting/income-statement")({
 
 function IncomeStatementPage() {
   const { t } = useTranslation();
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [revenue, setRevenue] = useState<BalanceRow[]>([]);
-  const [expenses, setExpenses] = useState<BalanceRow[]>([]);
+  const zone = useSystemTimezone();
+  const today = todayISO(zone);
+  const [dateFrom, setFrom] = useState("");
+  const [dateTo, setTo] = useState("");
+  const from = dateFrom || today.slice(0, 7) + "-01";
+  const to = dateTo || today;
+  const [summary, setSummary] = useState<Awaited<ReturnType<typeof fetchPeriodIncome>> | null>(
+    null,
+  );
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    if (!to) return;
-    supabase.rpc("get_balances_at_date", { p_date: to }).then(({ data }) => {
-      setRevenue((data ?? []).filter((r) => r.account_type === "revenue"));
-      setExpenses((data ?? []).filter((r) => r.account_type === "expense"));
-    });
-  }, [to]);
+    let active = true;
+    setSummary(null);
+    setFailed(false);
+    void fetchPeriodIncome(from, to)
+      .then((data) => {
+        if (active) setSummary(data);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [from, to]);
 
-  const sum = (arr: BalanceRow[]) => arr.reduce((s, r) => s + (r.amount || 0), 0);
+  const revenue = summary?.revenue ?? [];
+  const expenses = summary?.expenses ?? [];
+  const sum = (arr: typeof revenue) => arr.reduce((s, r) => s + (r.amount || 0), 0);
   const net = sum(revenue) - sum(expenses);
 
   return (
@@ -63,40 +70,50 @@ function IncomeStatementPage() {
             <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
           </div>
         </div>
-        <div className="border p-4">
-          <h3 className="font-bold mb-2">{t("revenue")}</h3>
-          {revenue.map((r) => (
-            <div key={r.id} className="flex justify-between">
-              <span>
-                {r.code} {r.name_ar}
-              </span>
-              <span>{formatMoney(r.amount ?? 0)}</span>
+        {failed && (
+          <p role="alert">{from > to ? "تاريخ البداية بعد النهاية" : "تعذّر تحميل قائمة الدخل"}</p>
+        )}
+        {!failed && !summary && <p role="status">جارٍ تحميل قائمة الدخل…</p>}
+        {summary && (
+          <div className="space-y-4">
+            <div className="border p-4">
+              <h3 className="font-bold mb-2">{t("revenue")}</h3>
+              {revenue.map((r) => (
+                <div key={r.id} className="flex justify-between">
+                  <span>
+                    {r.code} {r.name_ar}
+                  </span>
+                  <span>{formatMoney(r.amount ?? 0)}</span>
+                </div>
+              ))}
+              <div className="border-t pt-2 font-bold flex justify-between">
+                <span>{t("totalRevenue")}</span>
+                <span>{formatMoney(sum(revenue))}</span>
+              </div>
             </div>
-          ))}
-          <div className="border-t pt-2 font-bold flex justify-between">
-            <span>{t("totalRevenue")}</span>
-            <span>{formatMoney(sum(revenue))}</span>
-          </div>
-        </div>
-        <div className="border p-4">
-          <h3 className="font-bold mb-2">{t("expenses")}</h3>
-          {expenses.map((e) => (
-            <div key={e.id} className="flex justify-between">
-              <span>
-                {e.code} {e.name_ar}
-              </span>
-              <span>{formatMoney(e.amount ?? 0)}</span>
+            <div className="border p-4">
+              <h3 className="font-bold mb-2">{t("expenses")}</h3>
+              {expenses.map((e) => (
+                <div key={e.id} className="flex justify-between">
+                  <span>
+                    {e.code} {e.name_ar}
+                  </span>
+                  <span>{formatMoney(e.amount ?? 0)}</span>
+                </div>
+              ))}
+              <div className="border-t pt-2 font-bold flex justify-between">
+                <span>{t("totalExpenses")}</span>
+                <span>{formatMoney(sum(expenses))}</span>
+              </div>
             </div>
-          ))}
-          <div className="border-t pt-2 font-bold flex justify-between">
-            <span>{t("totalExpenses")}</span>
-            <span>{formatMoney(sum(expenses))}</span>
+            <div className="font-bold text-lg border-t pt-2 flex justify-between">
+              <span>{t("netProfitLoss")}</span>
+              <span className={net >= 0 ? "text-green-600" : "text-red-600"}>
+                {formatMoney(net)}
+              </span>
+            </div>
           </div>
-        </div>
-        <div className="font-bold text-lg border-t pt-2 flex justify-between">
-          <span>{t("netProfitLoss")}</span>
-          <span className={net >= 0 ? "text-green-600" : "text-red-600"}>{formatMoney(net)}</span>
-        </div>
+        )}
       </div>
     </AppShell>
   );

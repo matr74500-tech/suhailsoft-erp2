@@ -1,5 +1,11 @@
-import { saveSaleDraft } from "@/lib/sales-documents";
-import { useState, useEffect, useMemo, useCallback } from "react";
+import {
+  escapeCompanionPrint,
+  persistCompanionSalesDocument,
+  restoreCompanionItems,
+} from "@/lib/companion-sales";
+import { matchesSearch } from "@/lib/arabic";
+import { convertCompanionSalesDocument } from "@/lib/sales-documents";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   Search,
@@ -184,6 +190,11 @@ function SalesOrdersPage() {
   const [deliveryDate, setDeliveryDate] = useState("");
   const [notes, setNotes] = useState("");
   const [terms, setTerms] = useState("");
+  const [recordsQuery, setRecordsQuery] = useState("");
+  const [customerQuery, setCustomerQuery] = useState("");
+  const [recordsError, setRecordsError] = useState("");
+  const mutation = useRef(false);
+  const pendingId = useRef<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [showProductSearch, setShowProductSearch] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -203,7 +214,9 @@ function SalesOrdersPage() {
       .order("created_at", { ascending: false })
       .limit(100);
     if (filterStatus !== "all") query = query.eq("status", filterStatus);
-    const { data } = await query;
+    const { data, error } = await query;
+    setRecordsError(error ? errorMessage(error) : "");
+    if (error) return;
     setOrders(data ?? []);
   }, [filterStatus]);
 
@@ -219,9 +232,11 @@ function SalesOrdersPage() {
       setCustomers(c.data ?? []);
       setReps(r.data ?? []);
       setWarehouses(w.data ?? []);
-      if (w.data?.[0]) setSelectedWarehouse(w.data[0].id);
+      if (w.data?.[0]) setSelectedWarehouse((current) => current || w.data?.[0]?.id || "");
     });
-    loadOrders();
+  }, []);
+  useEffect(() => {
+    void loadOrders();
   }, [loadOrders]);
 
   const filteredProducts = useMemo(() => {
@@ -236,13 +251,11 @@ function SalesOrdersPage() {
     );
   }, [products, searchQuery]);
 
-  const filteredOrders = useMemo(() => {
-    if (!searchQuery.trim()) return orders;
-    const q = searchQuery.trim().toLowerCase();
-    return orders.filter(
-      (o) => o.number?.toString().includes(q) || o.customer_name?.toLowerCase().includes(q),
-    );
-  }, [orders, searchQuery]);
+  const filteredOrders = useMemo(
+    () =>
+      orders.filter((row) => matchesSearch([String(row.number), row.customer_name], recordsQuery)),
+    [orders, recordsQuery],
+  );
 
   const totals = useMemo(() => {
     let subtotal = 0,
@@ -345,99 +358,104 @@ function SalesOrdersPage() {
     };
   }
 
-  async function saveDraft() {
-    if (!cart.length) {
-      toast.error("أضف أصنافاً أولاً");
+  async function persistDocument(target: typeof status = status) {
+    if (mutation.current) return;
+    if (!canAction("sales.draft")) {
+      toast.error("غير مصرح بحفظ المستند");
       return;
     }
-    if (!selectedWarehouse) {
-      toast.error("اختر مستودع");
+    if (!cart.length || !warehouses.some((row) => row.id === selectedWarehouse)) {
+      toast.error("اختر المستودع وأضف أصنافًا أولًا");
       return;
     }
+    if (orderId && true && status === "invoiced") {
+      toast.error("هذا المستند محوّل؛ أنشئ نسخة للتعديل");
+      return;
+    }
+    mutation.current = true;
     setIsSaving(true);
     try {
-      const payload = buildPayload("draft");
-      if (orderId) {
-        await supabase.from("sales_orders").update(payload).eq("id", orderId);
-        await supabase.from("sales_order_items").delete().eq("order_id", orderId);
-      } else {
-        const { data: inv } = await supabase.from("sales_orders").insert(payload).select().single();
-        if (!inv) throw new Error("فشل الحفظ");
-        setOrderId(inv.id);
-        setOrderNumber(inv.number?.toString() || "");
-      }
-      const items = cart.map((item, idx) => ({
-        order_id: orderId!,
-        product_id: item.product.id,
-        quantity: item.qty,
-        unit_price_yer: item.price,
-        price_tier: item.tier,
-        total_yer: item.price * item.qty,
-      }));
-      await supabase.from("sales_order_items").insert(items);
-      toast.success("حُفظ كمسودة");
-      loadOrders();
-    } catch (e: unknown) {
-      toast.error(errorMessage(e));
+      const stableId = orderId ?? (pendingId.current ??= crypto.randomUUID());
+      const saved = await persistCompanionSalesDocument(
+        "order",
+        stableId,
+        buildPayload(target),
+        cart.map((item) => ({
+          product_id: item.product.id,
+          quantity: item.qty,
+          unit_price_yer: item.price,
+          price_tier: item.tier,
+          unit_name: item.unitName,
+          line_discount_yer: item.lineDiscountYER,
+          note: item.note,
+        })),
+      );
+      setOrderId(saved.id);
+      setOrderNumber(String(saved.number));
+      setStatus(target);
+      toast.success(target === status ? "تم حفظ المستند وبنوده" : "تم حفظ المستند وتحديث حالته");
+      void loadOrders();
+    } catch (error) {
+      toast.error(errorMessage(error));
     } finally {
+      mutation.current = false;
+      setIsSaving(false);
+    }
+  }
+  const saveDraft = () => void persistDocument();
+  const changeStatus = (target: typeof status) => void persistDocument(target);
+
+  async function convertToInvoice() {
+    if (!orderId || mutation.current || !canAction("sales.post")) return;
+    mutation.current = true;
+    setIsSaving(true);
+    try {
+      const invoice = await convertCompanionSalesDocument("order", orderId);
+      setStatus("invoiced");
+      toast.success(`تم إنشاء مسودة الفاتورة #${invoice.number}`);
+      void loadOrders();
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      mutation.current = false;
       setIsSaving(false);
     }
   }
 
-  async function changeStatus(newStatus: typeof status) {
-    if (!orderId) {
-      await saveDraft();
-      if (!orderId) return;
-    }
-    await supabase.from("sales_orders").update({ status: newStatus }).eq("id", orderId);
-    setStatus(newStatus);
-    toast.success(
-      `تم تحديث الحالة إلى ${ORDER_STATUSES.find((s) => s.value === newStatus)?.label}`,
-    );
-    loadOrders();
-  }
-
-  async function convertToInvoice() {
-    if (!orderId || (status !== "delivered" && status !== "ready")) {
-      toast.error("يمكن تحويل الطلبات المسلمة أو الجاهزة فقط");
+  function openDocument(row: SalesOrder & { sales_order_items?: Tables<"sales_order_items">[] }) {
+    if (mutation.current) return;
+    if (
+      cart.length &&
+      !window.confirm("فتح مستند آخر؟ احفظ تعديلات المستند الحالي أولًا إذا أردت الاحتفاظ بها.")
+    )
       return;
-    }
-    if (!canAction("sales.post")) {
-      toast.error("غير مصرح");
-      return;
-    }
-    const { data: order } = await supabase
-      .from("sales_orders")
-      .select("*, sales_order_items(*)")
-      .eq("id", orderId)
-      .single();
-    if (!order) return;
-    let inv: { id: string; number: string };
     try {
-      inv = await saveSaleDraft({
-        customerId: order.customer_id,
-        customerName: order.customer_name,
-        warehouseId: order.warehouse_id,
-        currencyCode: order.currency_code,
-        paymentMethod: "credit",
-        onCredit: true,
-        headerDiscountYer: Number(order.discount_yer ?? 0),
-        headerTaxYer: Number(order.tax_yer ?? 0),
-        notes: `محول من أمر #${order.number}`,
-        lines: (order.sales_order_items || []).map((item) => ({
-          productId: item.product_id,
-          quantity: Number(item.quantity),
-          unitPriceYer: Number(item.unit_price_yer),
-          tier: item.price_tier,
-        })),
-      });
-    } catch (e: unknown) {
-      toast.error(errorMessage(e));
-      return;
+      const restored = restoreCompanionItems(
+        row.sales_order_items ?? [],
+        products,
+        row.warehouse_id,
+        Number(row.discount_yer),
+      );
+      if (row.customer_id && !customers.some((customer) => customer.id === row.customer_id))
+        throw new Error("العميل المرتبط بالمستند غير متاح");
+      pendingId.current = null;
+      setOrderId(row.id);
+      setOrderNumber(String(row.number));
+      setSelectedCustomer(customers.find((item) => item.id === row.customer_id) ?? null);
+      setSelectedWarehouse(row.warehouse_id);
+      setSelectedRep(row.sales_rep_id ?? "");
+      setNotes(row.notes);
+      setStatus(
+        (ORDER_STATUSES.find((option) => option.value === row.status)?.value ??
+          "draft") as typeof status,
+      );
+      setCart(restored);
+      setOrderDate(row.order_date ?? todayISO(tz));
+      setDeliveryDate(row.delivery_date ?? "");
+      setTerms(row.terms);
+    } catch (error) {
+      toast.error(errorMessage(error));
     }
-    await supabase.from("sales_orders").update({ status: "invoiced" }).eq("id", orderId);
-    toast.success(`تم إنشاء فاتورة #${inv.number} من الأمر`);
-    loadOrders();
   }
 
   function printOrder() {
@@ -460,9 +478,9 @@ function SalesOrdersPage() {
       </style></head><body onload="window.print()">
         <div class="header"><div><div class="title">أمر بيع</div><div>#${orderNumber}</div></div><div style="text-align:left">${new Date().toLocaleString("ar-SA")}</div></div>
         <div class="info">
-          <div><b>العميل:</b> ${selectedCustomer?.name || "نقدي"}</div>
-          <div><b>المندوب:</b> ${reps.find((r) => r.id === selectedRep)?.name || "-"}</div>
-          <div><b>المستودع:</b> ${warehouses.find((w) => w.id === selectedWarehouse)?.name || "-"}</div>
+          <div><b>العميل:</b> ${escapeCompanionPrint(selectedCustomer?.name || "نقدي")}</div>
+          <div><b>المندوب:</b> ${escapeCompanionPrint(reps.find((r) => r.id === selectedRep)?.name || "-")}</div>
+          <div><b>المستودع:</b> ${escapeCompanionPrint(warehouses.find((w) => w.id === selectedWarehouse)?.name || "-")}</div>
           <div><b>تاريخ الأمر:</b> ${orderDate}</div>
           <div><b>تاريخ التسليم:</b> ${deliveryDate || "-"}</div>
           <div><b>الحالة:</b> ${statusConfig.label}</div>
@@ -471,11 +489,11 @@ function SalesOrdersPage() {
         <tbody>${cart
           .map(
             (item, idx) => `
-          <tr><td>${idx + 1}</td><td>${item.product.name}${item.note ? "<br><small>" + item.note + "</small>" : ""}</td><td>${item.unitName}</td><td>${item.qty}</td><td>${item.price.toFixed(2)}</td><td>${item.lineDiscountPct}%</td><td>${item.lineDiscountYER.toFixed(2)}</td><td>${(item.price * item.qty - item.lineDiscountYER).toFixed(2)}</td></tr>`,
+          <tr><td>${idx + 1}</td><td>${escapeCompanionPrint(item.product.name)}${item.note ? "<br><small>" + escapeCompanionPrint(item.note) + "</small>" : ""}</td><td>${escapeCompanionPrint(item.unitName)}</td><td>${item.qty}</td><td>${item.price.toFixed(2)}</td><td>${item.lineDiscountPct}%</td><td>${item.lineDiscountYER.toFixed(2)}</td><td>${(item.price * item.qty - item.lineDiscountYER).toFixed(2)}</td></tr>`,
           )
           .join("")}</tbody></table>
         <table class="totals"><tr><td>المجموع</td><td>${totals.subtotal.toFixed(2)}</td></tr>${totals.discount > 0 ? `<tr><td>خصم</td><td>-${totals.discount.toFixed(2)}</td></tr>` : ""}<tr><td>ضريبة (15%)</td><td>${totals.tax.toFixed(2)}</td></tr><tr class="total-row"><td>الإجمالي</td><td>${totals.total.toFixed(2)}</td></tr></table>
-        ${terms ? `<div><b>الشروط:</b> ${terms}</div>` : ""}${notes ? `<div><b>ملاحظات:</b> ${notes}</div>` : ""}<script>window.onload=()=>{window.print()}</script></body></html>
+        ${terms ? `<div><b>الشروط:</b> ${escapeCompanionPrint(terms)}</div>` : ""}${notes ? `<div><b>ملاحظات:</b> ${escapeCompanionPrint(notes)}</div>` : ""}<script>window.onload=()=>{window.print()}</script></body></html>
     `);
     win.document.close();
   }
@@ -485,6 +503,7 @@ function SalesOrdersPage() {
       toast.error("لا يوجد أمر للنسخ");
       return;
     }
+    pendingId.current = null;
     setOrderId(null);
     setOrderNumber("");
     setStatus("draft");
@@ -499,6 +518,7 @@ function SalesOrdersPage() {
     setDeliveryDate("");
     setNotes("");
     setTerms("");
+    pendingId.current = null;
     setOrderId(null);
     setOrderNumber("");
     setStatus("draft");
@@ -516,7 +536,7 @@ function SalesOrdersPage() {
             {orderNumber && (
               <>
                 {" "}
-                <Badge variant="secondary">#${orderNumber}</Badge>{" "}
+                <Badge variant="secondary">#{orderNumber}</Badge>{" "}
               </>
             )}
             <Badge className={statusConfig.color}>
@@ -526,7 +546,12 @@ function SalesOrdersPage() {
           </div>
           <div className="flex-1" />
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" onClick={saveDraft} disabled={isSaving}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={saveDraft}
+              disabled={isSaving || !canAction("sales.draft") || status === "invoiced"}
+            >
               <Save className="h-4 w-4 mr-1" /> حفظ مسودة
             </Button>
             <Button variant="outline" size="sm" onClick={printOrder} disabled={!orderId}>
@@ -538,7 +563,7 @@ function SalesOrdersPage() {
             <Button
               className="bg-primary text-primary-foreground"
               onClick={saveDraft}
-              disabled={isSaving}
+              disabled={isSaving || !canAction("sales.draft") || status === "invoiced"}
             >
               <CheckCircle2 className="h-4 w-4 mr-1" /> حفظ
             </Button>
@@ -557,7 +582,7 @@ function SalesOrdersPage() {
                       <Label>العميل</Label>
                       <div className="flex gap-2">
                         <Select
-                          value={selectedCustomer?.id || ""}
+                          value={selectedCustomer?.id || "cash-customer"}
                           onValueChange={(v) =>
                             setSelectedCustomer(customers.find((c) => c.id === v) || null)
                           }
@@ -566,7 +591,7 @@ function SalesOrdersPage() {
                             <SelectValue placeholder="اختر عميل" />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="">نقدي</SelectItem>
+                            <SelectItem value="cash-customer">نقدي</SelectItem>
                             {customers.map((c) => (
                               <SelectItem key={c.id} value={c.id}>
                                 {c.name} - ${formatNumber(c.balance_yer || 0)}
@@ -827,7 +852,7 @@ function SalesOrdersPage() {
                   <Button
                     variant="outline"
                     onClick={saveDraft}
-                    disabled={isSaving}
+                    disabled={isSaving || !canAction("sales.draft") || status === "invoiced"}
                     className="col-span-2"
                   >
                     <Save className="h-4 w-4 mr-1" /> حفظ مسودة
@@ -905,6 +930,18 @@ function SalesOrdersPage() {
                   <CardTitle className="text-lg">الأوامر المحفوظة</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-2">
+                  <Input
+                    aria-label="بحث في سجل المستندات"
+                    placeholder="رقم المستند أو اسم العميل"
+                    value={recordsQuery}
+                    onChange={(event) => setRecordsQuery(event.target.value)}
+                  />
+                  {recordsError && (
+                    <p role="alert" className="py-2 text-destructive">
+                      تعذّر تحميل السجل: {recordsError}
+                    </p>
+                  )}
+
                   <div className="flex gap-2 mb-2">
                     <Select value={filterStatus} onValueChange={setFilterStatus}>
                       <SelectTrigger className="w-40">
@@ -932,13 +969,11 @@ function SalesOrdersPage() {
                           key={o.id}
                           variant="outline"
                           className="w-full justify-start gap-3 text-start p-2"
-                          onClick={() => {
-                            /* load order */
-                          }}
+                          onClick={() => openDocument(o)}
                         >
                           <div className="flex-1 text-start">
                             <div className="font-medium text-sm">
-                              #${o.number} - ${o.customer_name}
+                              #{o.number} · {o.customer_name}
                             </div>
                             <div className="text-xs text-muted-foreground">
                               ${formatNumber(o.total_yer || 0)} • $
@@ -972,7 +1007,7 @@ function SalesOrdersPage() {
           <div className="space-y-3 p-4">
             <Input
               placeholder="بحث..."
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => setCustomerQuery(e.target.value)}
               autoFocus
             />
             <div className="max-h-64 overflow-y-auto space-y-1">
@@ -987,7 +1022,7 @@ function SalesOrdersPage() {
                 <User className="h-4 w-4 mr-2" /> نقدي
               </Button>
               {customers
-                .filter((c) => c.name.toLowerCase().includes(searchQuery.toLowerCase()))
+                .filter((c) => c.name.toLowerCase().includes(customerQuery.toLowerCase()))
                 .map((c) => (
                   <Button
                     key={c.id}

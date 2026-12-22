@@ -4,6 +4,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Building2, Loader2, Save } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
+import { useInventory } from "@/hooks/use-inventory";
 import { useAuth } from "@/lib/use-auth";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -26,22 +27,11 @@ export const Route = createFileRoute("/settings_establishment")({
   component: SettingsEstablishmentPage,
 });
 
-type AppSettingsRow = {
-  id: number;
-  shop_name: string | null;
-  phone: string | null;
-  payment_methods: unknown;
-  business_name?: string | null;
-  business_activity?: string | null;
-  address?: string | null;
-  contact_numbers?: string | null;
-  logo_url?: string | null;
-  marketing_slogans?: string[];
-  active_marketing_slogan_index?: number;
-};
-
 function SettingsEstablishmentPage() {
-  const { canAction } = useAuth();
+  const { can, canAction } = useAuth();
+  const canWrite = can("admin") && canAction("settings.manage");
+  const { reload } = useInventory();
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [shopName, setShopName] = useState("");
@@ -61,12 +51,12 @@ function SettingsEstablishmentPage() {
       .select("*")
       .eq("id", 1)
       .maybeSingle();
+    setLoadError(error?.message ?? null);
     if (error) {
-      toast.error(error.message);
       setLoading(false);
       return;
     }
-    const row = data as AppSettingsRow | null;
+    const row = data;
     setShopName(row?.shop_name ?? "");
     setPhone(row?.phone ?? "");
     setBusinessName(row?.business_name ?? row?.shop_name ?? "");
@@ -74,7 +64,9 @@ function SettingsEstablishmentPage() {
     setAddress(row?.address ?? "");
     setContactNumbers(row?.contact_numbers ?? row?.phone ?? "");
     setLogoUrl(row?.logo_url ?? "");
-    const sl = Array.isArray(row?.marketing_slogans) ? (row!.marketing_slogans as string[]) : [];
+    const sl = Array.isArray(row?.marketing_slogans)
+      ? row.marketing_slogans.filter((item) => typeof item === "string")
+      : [];
     setSlogansText(sl.join("\n"));
     setActiveIdx(Math.max(0, Number(row?.active_marketing_slogan_index ?? 0)));
     setLoading(false);
@@ -86,7 +78,8 @@ function SettingsEstablishmentPage() {
 
   async function save(e: FormEvent) {
     e.preventDefault();
-    if (!canAction("settings.manage")) {
+    if (busy || loadError) return;
+    if (!canWrite) {
       toast.error("ليس لديك صلاحية إدارة الإعدادات");
       return;
     }
@@ -96,26 +89,25 @@ function SettingsEstablishmentPage() {
       .map((s) => s.trim())
       .filter(Boolean);
     const idx = Math.min(Math.max(0, activeIdx), Math.max(0, slogans.length - 1));
-    const { error } = await supabase
-      .from("app_settings")
-      .update({
-        shop_name: shopName.trim(),
-        phone: phone.trim() || null,
-        business_name: businessName.trim() || null,
-        business_activity: businessActivity.trim() || null,
-        address: address.trim() || null,
-        contact_numbers: contactNumbers.trim() || null,
-        logo_url: logoUrl.trim() || null,
-        marketing_slogans: slogans,
-        active_marketing_slogan_index: slogans.length ? idx : 0,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", 1);
+    const { error } = await supabase.from("app_settings").upsert({
+      id: 1,
+      shop_name: shopName.trim(),
+      phone: phone.trim() || null,
+      business_name: businessName.trim() || null,
+      business_activity: businessActivity.trim() || null,
+      address: address.trim() || null,
+      contact_numbers: contactNumbers.trim() || null,
+      logo_url: logoUrl.trim() || null,
+      marketing_slogans: slogans,
+      active_marketing_slogan_index: slogans.length ? idx : 0,
+      updated_at: new Date().toISOString(),
+    });
     setBusy(false);
     if (error) {
       toast.error(error.message);
       return;
     }
+    await reload();
     toast.success("تم حفظ بيانات المنشأة");
     void load();
   }
@@ -130,6 +122,13 @@ function SettingsEstablishmentPage() {
         </div>
         {loading ? (
           <Loader2 className="size-6 animate-spin text-muted-foreground" />
+        ) : loadError ? (
+          <div className="space-y-2">
+            <p role="alert">تعذر تحميل بيانات المنشأة: {loadError}</p>
+            <Button variant="outline" onClick={() => void load()}>
+              إعادة المحاولة
+            </Button>
+          </div>
         ) : (
           <form onSubmit={save} className="space-y-4">
             <div className="space-y-2">
@@ -180,7 +179,7 @@ function SettingsEstablishmentPage() {
                 onChange={(e) => setActiveIdx(Number(e.target.value) || 0)}
               />
             </div>
-            <Button type="submit" disabled={busy || !canAction("settings.manage")}>
+            <Button type="submit" disabled={busy || !canWrite}>
               {busy ? (
                 <Loader2 className="size-4 animate-spin ml-2" />
               ) : (

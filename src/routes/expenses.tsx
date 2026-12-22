@@ -1,3 +1,4 @@
+import { catalogPages } from "@/lib/catalog-pages";
 import { FinancePageHeader } from "@/components/FinanceWorkspace";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
@@ -87,27 +88,42 @@ function ExpensesPage() {
   const [filterType, setFilterType] = useState<string>("all");
   const [filterDateFrom, setFilterDateFrom] = useState("");
   const [filterDateTo, setFilterDateTo] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const lastRequest = useRef(0);
+  const invalidateLoad = useCallback(() => {
+    lastRequest.current += 1;
+  }, []);
   const loadExpenses = useCallback(async () => {
-    let query = supabase
-      .from("general_expenses")
-      .select("*")
-      .order("expense_date", { ascending: false })
-      .order("created_at", { ascending: false });
-
-    if (filterType !== "all") {
-      query = query.eq("expense_type", filterType);
+    const request = ++lastRequest.current;
+    setLoading(true);
+    setLoadError("");
+    setExpenses([]);
+    try {
+      if (filterDateFrom && filterDateTo && filterDateFrom > filterDateTo) {
+        throw new Error("تاريخ البداية بعد تاريخ النهاية");
+      }
+      const { data } = await catalogPages(
+        (first, last) => {
+          const query = supabase
+            .from("general_expenses")
+            .select("*", { count: "exact" })
+            .order("expense_date", { ascending: false })
+            .order("created_at", { ascending: false })
+            .order("id")
+            .range(first, last);
+          if (filterType !== "all") query.eq("expense_type", filterType);
+          if (filterDateFrom) query.gte("expense_date", filterDateFrom);
+          if (filterDateTo) query.lte("expense_date", filterDateTo);
+          return query;
+        },
+        (row) => row.id,
+      );
+      if (request === lastRequest.current) setExpenses(data);
+    } catch (error) {
+      if (request === lastRequest.current) setLoadError(errorMessage(error));
+    } finally {
+      if (request === lastRequest.current) setLoading(false);
     }
-    if (filterDateFrom) {
-      query = query.gte("expense_date", filterDateFrom);
-    }
-    if (filterDateTo) {
-      query = query.lte("expense_date", filterDateTo);
-    }
-
-    const { data, error } = await query;
-    if (error) toast.error(`تعذر تحميل المصروفات: ${error.message}`);
-    else setExpenses(data ?? []);
-    setLoading(false);
   }, [filterType, filterDateFrom, filterDateTo]);
 
   useEffect(() => {
@@ -121,9 +137,10 @@ function ExpensesPage() {
       )
       .subscribe();
     return () => {
+      invalidateLoad();
       void supabase.removeChannel(channel);
     };
-  }, [loadExpenses]);
+  }, [loadExpenses, invalidateLoad]);
 
   const totalExpenses = useMemo(
     () => expenses.reduce((sum, e) => sum + Number(e.amount), 0),
@@ -351,6 +368,13 @@ function ExpensesPage() {
           </div>
           {loading ? (
             <p className="p-8 text-center text-muted-foreground">جارٍ التحميل…</p>
+          ) : loadError ? (
+            <div role="alert" className="space-y-2 p-6 text-center text-muted-foreground">
+              <p>تعذّر تحميل سجل المصروفات: {loadError}</p>
+              <Button variant="outline" size="sm" onClick={() => void loadExpenses()}>
+                إعادة المحاولة
+              </Button>
+            </div>
           ) : filteredExpenses.length === 0 ? (
             <p className="p-8 text-center text-muted-foreground">لا توجد مصروفات مدرجة.</p>
           ) : (
@@ -375,8 +399,16 @@ function ExpensesPage() {
                     <span
                       className={`font-medium ${Number(exp.amount) >= 0 ? "text-destructive" : ""}`}
                     >
-                      -{formatMoney(Math.abs(Number(exp.amount)), exp.currency_code)}
+                      -{formatMoney(Math.abs(Number(exp.amount)), "YER")}
                     </span>
+                    {exp.currency_code !== "YER" && Number(exp.rate_to_yer) > 0 && (
+                      <span className="text-xs text-muted-foreground">
+                        {formatMoney(
+                          Number(exp.amount) / Number(exp.rate_to_yer),
+                          exp.currency_code,
+                        )}
+                      </span>
+                    )}
                     {exp.cash_transaction_id && (
                       <span className="text-xs text-muted-foreground">مرتبط بالصندوق</span>
                     )}
@@ -508,7 +540,7 @@ function DialogForm({
           </div>
           <div className="grid gap-3 md:grid-cols-2">
             <div className="space-y-1">
-              <Label>المبلغ</Label>
+              <Label>المبلغ بالريال اليمني</Label>
               <Input
                 type="number"
                 step="any"

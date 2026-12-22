@@ -1,3 +1,4 @@
+import { firstUnavailableSaleItem, reservedSaleQuantity } from "@/lib/sale-warehouse";
 import { useSaleWarehouse } from "@/hooks/use-sale-warehouse";
 import { useActiveSaleOwner } from "@/hooks/use-active-sale-owner";
 import { useUnconfirmedSales } from "@/hooks/use-unconfirmed-sales";
@@ -30,6 +31,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
+import { isScannerPage } from "@/hooks/use-scanner-settings";
 import { BarcodeScanner } from "@/components/BarcodeScanner";
 import { QuickServiceButton } from "@/components/services/ServiceOrderForm";
 import { useInventory, type Product } from "@/hooks/use-inventory";
@@ -211,7 +213,7 @@ function SalesPage() {
 }
 
 function SalesScreen() {
-  const { canAction, canField, session } = useAuth();
+  const { canAction, canField, canPage, session } = useAuth();
   const unconfirmed = useUnconfirmedSales(session?.user.id);
   const isCurrentSaleOwner = useActiveSaleOwner(session?.user.id);
   const { setting: uiSetting } = useUiTheme();
@@ -484,11 +486,11 @@ function SalesScreen() {
       (isQuick && salesSettings.apply_to_quick_sales) ||
       (!isQuick && salesSettings.apply_to_new_invoice);
     if (!allowed) return;
-    if (salesSettings.default_warehouse_id) {
+    if (!salesSettings.is_warehouse_required && salesSettings.default_warehouse_id) {
       const exists = warehouses.some((w) => w.id === salesSettings.default_warehouse_id);
       if (exists) setWarehouse((prev) => prev ?? salesSettings.default_warehouse_id ?? undefined);
     }
-    if (salesSettings.default_customer_id && !customerId) {
+    if (!salesSettings.is_customer_required && salesSettings.default_customer_id && !customerId) {
       setCustomerId(salesSettings.default_customer_id);
     }
     if (
@@ -605,13 +607,27 @@ function SalesScreen() {
         return false;
       }
       const baseUnit = "حبة";
+      if (canField("quantity") && delta > 0 && lineWh) {
+        const matched = cart.find(
+          (line) =>
+            line.product.id === p.id &&
+            line.tier === tier &&
+            line.warehouseId === lineWh &&
+            (whId !== undefined || line.unitName === baseUnit),
+        );
+        const required = delta * unitFactor(p, matched?.unitName ?? baseUnit);
+        if (reservedSaleQuantity(cart, p.id, lineWh) + required > qty(p.id, lineWh)) {
+          toast.error(`الكمية تتجاوز المخزون المتاح للصنف ${p.name}`);
+          return false;
+        }
+      }
       setCart((items) => {
         const idx = items.findIndex(
           (i) =>
             i.product.id === p.id &&
             i.tier === tier &&
             i.warehouseId === lineWh &&
-            (!autoWarehouse || whId !== undefined || i.unitName === baseUnit),
+            (whId !== undefined || i.unitName === baseUnit),
         );
         if (idx >= 0) {
           const next = [...items];
@@ -646,7 +662,7 @@ function SalesScreen() {
       setQ("");
       return true;
     },
-    [defaultTier, warehouse, warehouses, autoWarehouse, pickWarehouse],
+    [defaultTier, warehouse, warehouses, autoWarehouse, pickWarehouse, canField, qty, cart],
   );
 
   const onScan = useCallback(
@@ -692,8 +708,12 @@ function SalesScreen() {
       }
       if (action === "open_page") {
         const target = scannerSetting?.target_page;
-        if (target) window.location.href = target;
-        else toast.error("لم يتم تحديد صفحة الهدف في إعدادات الماسح");
+        if (!autoExec) {
+          setQ(p?.name ?? trimmed);
+          toast.info("تم المسح؛ التنفيذ التلقائي معطّل");
+        } else if (target && isScannerPage(target) && canPage(target.slice(1))) {
+          window.location.assign(target);
+        } else toast.error("صفحة الهدف غير متاحة لك");
         return;
       }
       if (!p) {
@@ -743,6 +763,7 @@ function SalesScreen() {
       addToCart,
       defaultTier,
       scannerSetting,
+      canPage,
       salesDefault,
       salesSettings,
       qty,
@@ -1168,6 +1189,13 @@ function SalesScreen() {
       return;
     }
     if (!receivedAmountIsValid()) return;
+    if (canField("quantity")) {
+      const unavailable = firstUnavailableSaleItem(cart, qty);
+      if (unavailable) {
+        toast.error(`الكمية تتجاوز المخزون المتاح للصنف ${unavailable.product.name}`);
+        return;
+      }
+    }
     setBusy(true);
     try {
       const id = await saveDraft();
@@ -1915,8 +1943,8 @@ function SalesScreen() {
                       </p>
                     )}
                     <p className="text-xs text-muted-foreground">
-                      ستظهر قيمة الفاتورة فقط في مستند العميل، وتُسجل الزيادة كدخل إضافي. للمسح أثناء
-                      إدخال المبلغ اضبط الماسح على F8 قبل الباركود و Enter بعده.
+                      ستظهر قيمة الفاتورة فقط في مستند العميل، وتُسجل الزيادة كدخل إضافي. للمسح
+                      أثناء إدخال المبلغ اضبط الماسح على F8 قبل الباركود و Enter بعده.
                     </p>
                   </div>
                 )}

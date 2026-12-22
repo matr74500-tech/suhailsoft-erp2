@@ -46,3 +46,55 @@ export function selectSaleWarehouse(
     ({ id }) => qty(productId, id) >= required + (reserved.get(`${productId}:${id}`) ?? 0),
   )?.id;
 }
+
+/** Reserve stock in base units, including bonuses and other lines of the same item. */
+export function reservedSaleQuantity(
+  lines: readonly (Line & { id?: string })[],
+  productId: string,
+  warehouseId: string,
+  excludeLineId?: string,
+) {
+  return lines.reduce((total, line) => {
+    if (
+      line.product.id !== productId ||
+      line.warehouseId !== warehouseId ||
+      (excludeLineId !== undefined && line.id === excludeLineId)
+    )
+      return total;
+    return total + (line.qty + (line.bonusQty ?? 0)) * unitFactor(line.product, line.unitName);
+  }, 0);
+}
+
+export function canIncreaseSaleReservation(
+  current: Line & { id: string },
+  next: Line & { id: string },
+  lines: readonly (Line & { id?: string })[],
+  qty: (productId: string, warehouseId: string) => number,
+) {
+  const needed = reservedSaleQuantity([next], next.product.id, next.warehouseId);
+  if (!Number.isFinite(needed) || next.qty <= 0 || (next.bonusQty ?? 0) < 0) return false;
+  if (
+    current.warehouseId === next.warehouseId &&
+    needed <= reservedSaleQuantity([current], current.product.id, current.warehouseId)
+  )
+    return true;
+  const reserved = reservedSaleQuantity(lines, next.product.id, next.warehouseId, current.id);
+  return needed + reserved <= qty(next.product.id, next.warehouseId);
+}
+
+export function firstUnavailableSaleItem<T extends Line>(
+  lines: readonly T[],
+  qty: (productId: string, warehouseId: string) => number,
+) {
+  const reserved = warehouseReservations(lines);
+  return lines.find((line) => {
+    const total = reserved.get(`${line.product.id}:${line.warehouseId}`) ?? 0;
+    return (
+      !line.warehouseId ||
+      !Number.isFinite(total) ||
+      line.qty <= 0 ||
+      (line.bonusQty ?? 0) < 0 ||
+      total > qty(line.product.id, line.warehouseId)
+    );
+  });
+}

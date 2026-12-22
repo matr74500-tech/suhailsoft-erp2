@@ -1,3 +1,5 @@
+import { useAuth } from "@/lib/use-auth";
+import { errorMessage } from "@/lib/utils";
 /**
  * email-sms-notifications-settings.tsx
  * مكون إعدادات إشعارات العملاء عبر البريد الإلكتروني والرسائل النصية (SMS).
@@ -58,6 +60,10 @@ const EVENT_LABELS: Record<EmailSMSEventType, { label: string; description: stri
 };
 
 export function EmailSMSNotificationSettings() {
+  const { canPage, canAction } = useAuth();
+  const canManage = canPage("settings") && canAction("settings.manage");
+  const [loadError, setLoadError] = useState("");
+  const [attempt, setAttempt] = useState(0);
   const [settings, setSettings] = useState<EmailSMSSettings | null>(null);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -68,25 +74,29 @@ export function EmailSMSNotificationSettings() {
 
   useEffect(() => {
     let active = true;
-    getEmailSMSSettings().then((s) => {
-      if (active) {
-        setSettings(s);
-        setLoading(false);
-      }
-    });
+    getEmailSMSSettings()
+      .then((value) => {
+        if (active) setSettings(value);
+      })
+      .catch((error) => {
+        if (active) setLoadError(errorMessage(error));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
     return () => {
       active = false;
     };
-  }, []);
+  }, [attempt]);
 
   async function handleSave() {
-    if (!settings) return;
+    if (!settings || saving || !canManage) return;
     setSaving(true);
     try {
       await saveEmailSMSSettings(settings);
       toast.success("تم حفظ إعدادات الإشعارات عبر البريد الإلكتروني والرسائل النصية بنجاح");
-    } catch {
-      toast.error("فشل حفظ الإعدادات");
+    } catch (error) {
+      toast.error(`فشل حفظ الإعدادات: ${errorMessage(error)}`);
     } finally {
       setSaving(false);
     }
@@ -110,6 +120,24 @@ export function EmailSMSNotificationSettings() {
       };
     });
     setResetDialog(null);
+  }
+
+  if (loadError) {
+    return (
+      <div className="space-y-2">
+        <p role="alert">تعذر تحميل إعدادات الإشعارات: {loadError}</p>
+        <Button
+          variant="outline"
+          onClick={() => {
+            setLoading(true);
+            setLoadError("");
+            setAttempt((previous) => previous + 1);
+          }}
+        >
+          إعادة المحاولة
+        </Button>
+      </div>
+    );
   }
 
   if (loading || !settings) {
@@ -266,7 +294,11 @@ export function EmailSMSNotificationSettings() {
               يتم فتح تطبيق البريد أو الرسائل على جهاز المستخدم لإتمام الإرسال. لا يتم الإرسال عبر
               خادم خارجي.
             </span>
-            <Button onClick={handleSave} disabled={saving} className="flex items-center gap-2">
+            <Button
+              onClick={handleSave}
+              disabled={saving || !canManage}
+              className="flex items-center gap-2"
+            >
               {saving ? (
                 <>
                   <Send className="h-4 w-4 animate-spin" />

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Tags, Save, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { SettingsNav } from "@/components/SettingsNav";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/use-auth";
 import { errorMessage } from "@/lib/utils";
@@ -132,6 +133,7 @@ function BarcodeLabelSettingsPage() {
   if (loading || !setting) {
     return (
       <AppShell title="إعدادات ملصقات الباركود" roles={["storekeeper"]}>
+        <SettingsNav current="/barcode_labels" />
         <div className="flex items-center justify-center py-10">
           <Loader2 className="size-8 animate-spin text-muted-foreground" />
         </div>
@@ -141,6 +143,7 @@ function BarcodeLabelSettingsPage() {
 
   return (
     <AppShell title="إعدادات ملصقات الباركود" roles={["storekeeper"]}>
+      <SettingsNav current="/barcode_labels" />
       <div className="space-y-5">
         <div className="flex items-center justify-between gap-3">
           <div>

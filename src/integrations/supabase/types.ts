@@ -954,6 +954,9 @@ export type Database = {
       };
       delivery_note_items: {
         Row: {
+          line_discount_yer: number;
+          note: string | null;
+          unit_name: string | null;
           delivery_id: string;
           id: string;
           price_tier: string;
@@ -964,6 +967,9 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          line_discount_yer?: number;
+          note?: string | null;
+          unit_name?: string | null;
           delivery_id: string;
           id?: string;
           price_tier?: string;
@@ -973,6 +979,9 @@ export type Database = {
           unit_price_yer?: number;
         };
         Update: {
+          line_discount_yer?: number;
+          note?: string | null;
+          unit_name?: string | null;
           delivery_id?: string;
           id?: string;
           price_tier?: string;
@@ -1826,6 +1835,41 @@ export type Database = {
           },
         ];
       };
+      loyalty_program: {
+        Row: {
+          id: number;
+          enabled: boolean;
+          points_per_yer: number;
+          min_points: number;
+          yer_per_point: number;
+          max_discount_percent: number;
+        };
+        Insert: Partial<Database["public"]["Tables"]["loyalty_program"]["Row"]>;
+        Update: Partial<Database["public"]["Tables"]["loyalty_program"]["Row"]>;
+        Relationships: [];
+      };
+      loyalty_rewards: {
+        Row: {
+          id: string;
+          name: string;
+          description: string;
+          points_cost: number;
+          type: string;
+          value: number;
+          active: boolean;
+        };
+        Insert: Omit<Database["public"]["Tables"]["loyalty_rewards"]["Row"], "id"> & {
+          id?: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["loyalty_rewards"]["Row"]>;
+        Relationships: [];
+      };
+      notification_preferences: {
+        Row: { user_id: string; kind: string; enabled: boolean };
+        Insert: { user_id?: string; kind: string; enabled: boolean };
+        Update: { user_id?: string; kind?: string; enabled?: boolean };
+        Relationships: [];
+      };
       offline_operation_receipts: {
         Row: {
           created_at: string;
@@ -2528,6 +2572,9 @@ export type Database = {
       };
       quotation_items: {
         Row: {
+          line_discount_yer: number;
+          note: string | null;
+          unit_name: string | null;
           id: string;
           price_tier: string;
           product_id: string;
@@ -2538,6 +2585,9 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          line_discount_yer?: number;
+          note?: string | null;
+          unit_name?: string | null;
           id?: string;
           price_tier?: string;
           product_id: string;
@@ -2547,6 +2597,9 @@ export type Database = {
           unit_price_yer?: number;
         };
         Update: {
+          line_discount_yer?: number;
+          note?: string | null;
+          unit_name?: string | null;
           id?: string;
           price_tier?: string;
           product_id?: string;
@@ -2574,6 +2627,7 @@ export type Database = {
       };
       quotations: {
         Row: {
+          converted_invoice_id: string | null;
           created_at: string;
           currency_code: string;
           customer_id: string | null;
@@ -2595,6 +2649,7 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          converted_invoice_id?: string | null;
           created_at?: string;
           currency_code?: string;
           customer_id?: string | null;
@@ -2615,6 +2670,7 @@ export type Database = {
           warehouse_id: string;
         };
         Update: {
+          converted_invoice_id?: string | null;
           created_at?: string;
           currency_code?: string;
           customer_id?: string | null;
@@ -3189,6 +3245,9 @@ export type Database = {
       };
       sales_order_items: {
         Row: {
+          line_discount_yer: number;
+          note: string | null;
+          unit_name: string | null;
           id: string;
           order_id: string;
           price_tier: string;
@@ -3199,6 +3258,9 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          line_discount_yer?: number;
+          note?: string | null;
+          unit_name?: string | null;
           id?: string;
           order_id: string;
           price_tier?: string;
@@ -3208,6 +3270,9 @@ export type Database = {
           unit_price_yer?: number;
         };
         Update: {
+          line_discount_yer?: number;
+          note?: string | null;
+          unit_name?: string | null;
           id?: string;
           order_id?: string;
           price_tier?: string;
@@ -3235,6 +3300,7 @@ export type Database = {
       };
       sales_orders: {
         Row: {
+          converted_invoice_id: string | null;
           created_at: string;
           currency_code: string;
           customer_id: string | null;
@@ -3256,6 +3322,7 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          converted_invoice_id?: string | null;
           created_at?: string;
           currency_code?: string;
           customer_id?: string | null;
@@ -3276,6 +3343,7 @@ export type Database = {
           warehouse_id: string;
         };
         Update: {
+          converted_invoice_id?: string | null;
           created_at?: string;
           currency_code?: string;
           customer_id?: string | null;
@@ -4999,6 +5067,16 @@ export type Database = {
         };
         Returns: string;
       };
+      save_purchase_order_draft_offline: {
+        Args: {
+          _id: string;
+          _items: Json;
+          _notes: string;
+          _supplier_id: string;
+          _warehouse: string;
+        };
+        Returns: string;
+      };
       save_reorder_limits: { Args: { _items: Json }; Returns: number };
       save_sale_draft: {
         Args: {
@@ -5095,6 +5173,27 @@ export type Database = {
           _target_page: string;
           _vibrate_on_scan: boolean;
         };
+        Returns: undefined;
+      };
+      dashboard_receipt_collections: {
+        Args: { _from: string; _to: string };
+        Returns: number | null;
+      };
+      loyalty_balance: { Args: { _customer_id: string }; Returns: number };
+      set_loyalty_draft_reward: {
+        Args: { _invoice_id: string; _reward_id: string };
+        Returns: undefined;
+      };
+      save_companion_sales_document: {
+        Args: { _kind: string; _id: string; _header: Json; _items: Json };
+        Returns: { id: string; number: number }[];
+      };
+      convert_companion_sales_document: {
+        Args: { _kind: string; _id: string };
+        Returns: { id: string; number: number }[];
+      };
+      save_customer_notification_settings: {
+        Args: { _channels: Json };
         Returns: undefined;
       };
       save_share_settings: {

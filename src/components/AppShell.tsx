@@ -40,6 +40,7 @@ import { cn } from "@/lib/utils";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { useTranslation } from "@/lib/i18n";
 import { GlobalSearch } from "@/components/GlobalSearch";
+import { AssistantChat } from "@/components/AssistantChat";
 import { LowStockWatcher } from "@/components/LowStockWatcher";
 import { type Role } from "@/lib/auth";
 import { useAuth } from "@/lib/use-auth";
@@ -322,6 +323,9 @@ export function AppShellFn(props: AppShellProps) {
                 <Search />
                 <span>{searchLabel}</span>
               </Button>
+            )}
+            {allowed && location.pathname === "/" && canPage(pageForPath("/assistant")) && (
+              <AssistantChat key={session.user.id} launcher />
             )}
             <LanguageSwitcher />
             {!branchesLoading && branches.length > 0 && (
