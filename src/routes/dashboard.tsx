@@ -26,6 +26,7 @@ import {
   CreditCard,
   WalletCards,
   Star,
+  Download,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { addDaysISO, todayISO, useSystemTimezone } from "@/lib/dates";
@@ -225,6 +226,32 @@ function DashboardPage() {
                 </button>
               ))}
             </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 text-xs whitespace-nowrap gap-1.5"
+              onClick={() => {
+                const rows: string[] = [];
+                rows.push("المؤشر,القيمة");
+                rows.push(`المبيعات,${kpis.sales.toLocaleString("en-US")}`);
+                rows.push(`المرتجعات,${kpis.returns.toLocaleString("en-US")}`);
+                rows.push(`صافي المبيعات,${kpis.netSales.toLocaleString("en-US")}`);
+                rows.push(`المقبوضات,${(collections ?? 0).toLocaleString("en-US")}`);
+                rows.push(`النواقص,${kpis.lowStock}`);
+                const blob = new Blob(["\\uFEFF" + rows.join("\\n")], {
+                  type: "text/csv;charset=utf-8;",
+                });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `dashboard-${period}.csv`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+            >
+              <Download className="size-3.5" />
+              تصدير
+            </Button>
             <Button variant="outline" size="sm" asChild className="h-8 text-xs whitespace-nowrap">
               <Link to="/">
                 <Home className="size-3.5" />
