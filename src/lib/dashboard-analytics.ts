@@ -34,6 +34,10 @@ export type SalesSummary = {
   totalInvoices: number;
   avgInvoiceValue: number;
   dateRange: string;
+  /** بيانات الفترة المقابلة من المدة السابقة للمقارنة */
+  previousTotalSales: number;
+  previousTotalInvoices: number;
+  previousDateRange: string;
 };
 
 /** بيانات الرسم البياني (مبيعات يومية) */
@@ -91,18 +95,56 @@ async function getShopName(): Promise<string> {
   }
 }
 
-/** جلب ملخص المبيعات لفترة زمنية */
+/** يحسب حدود الفترة السابقة للمقارنة (نفس المدة الزمنية، لل الفترة التي تسبق الحالية مباشرة) */
+function previousPeriodBounds(
+  period: DashboardPeriod,
+  timezone: string,
+): { start: string; end: string } {
+  const end = todayISO(timezone);
+  const day = new Date(end + "T00:00:00Z").getUTCDay();
+
+  if (period === "today") {
+    // أمس بالكامل
+    const yesterday = addDaysISO(end, -1);
+    return { start: yesterday, end: addDaysISO(yesterday, 1) };
+  }
+  if (period === "week") {
+    // الأسبوع السابق: نفس أيام الأسبوع قبل 7 أيام
+    const weekStart = addDaysISO(end, -((day + 6) % 7));
+    const prevStart = addDaysISO(weekStart, -7);
+    const prevEnd = addDaysISO(end, -7);
+    return { start: prevStart, end: addDaysISO(prevEnd, 1) };
+  }
+  // "month": الشهر السابق بالكامل
+  const firstOfCurrent = end.slice(0, 7) + "-01";
+  const firstOfPrevious = addDaysISO(firstOfCurrent, -1).slice(0, 7) + "-01";
+  return { start: firstOfPrevious, end: firstOfCurrent };
+}
+
+/** جلب ملخص المبيعات لفترة زمنية مع بيانات الفترة السابقة للمقارنة */
 async function fetchSalesSummary(period: DashboardPeriod): Promise<SalesSummary> {
   try {
+    const timezone = await loadSystemTimezoneSetting();
     const { start, end, total, count } = await getAssistantSalesTotals(
       period === "today" ? "day" : period,
     );
+
+    const { start: prevStart, end: prevEnd } = previousPeriodBounds(period, timezone);
+    const { data: prevInvoices } = await loadReportInvoices(prevStart, prevEnd);
+    const prevTotal = prevInvoices.reduce((sum, row) => sum + Number(row.total_yer), 0);
+
     return {
       period,
       totalSales: total,
       totalInvoices: count,
       avgInvoiceValue: count ? total / count : 0,
       dateRange: start === end ? end : `${start} — ${end}`,
+      previousTotalSales: prevTotal,
+      previousTotalInvoices: prevInvoices.length,
+      previousDateRange:
+        prevStart === addDaysISO(prevEnd, -1)
+          ? prevEnd
+          : `${prevStart} — ${addDaysISO(prevEnd, -1)}`,
     };
   } catch (error) {
     toast.error(`تعذر جلب ملخص المبيعات: ${errorMessage(error)}`);
@@ -112,6 +154,9 @@ async function fetchSalesSummary(period: DashboardPeriod): Promise<SalesSummary>
       totalInvoices: 0,
       avgInvoiceValue: 0,
       dateRange: "",
+      previousTotalSales: 0,
+      previousTotalInvoices: 0,
+      previousDateRange: "",
     };
   }
 }
@@ -306,7 +351,16 @@ export async function fetchDashboardKPIs(access: {
   reorders: boolean;
 }): Promise<DashboardKPIs> {
   function noSales(period: DashboardPeriod): SalesSummary {
-    return { period, totalSales: 0, totalInvoices: 0, avgInvoiceValue: 0, dateRange: "" };
+    return {
+      period,
+      totalSales: 0,
+      totalInvoices: 0,
+      avgInvoiceValue: 0,
+      dateRange: "",
+      previousTotalSales: 0,
+      previousTotalInvoices: 0,
+      previousDateRange: "",
+    };
   }
   try {
     const [
