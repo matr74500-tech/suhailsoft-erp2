@@ -20,6 +20,11 @@ import {
   Clock,
   Home,
   TrendingUp,
+  Activity,
+  Receipt,
+  RotateCcw,
+  CreditCard,
+  WalletCards,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { addDaysISO, todayISO, useSystemTimezone } from "@/lib/dates";
@@ -415,6 +420,73 @@ function DashboardPage() {
               </section>
             )}
           </div>
+        )}
+
+        {/* Recent Activity Feed */}
+        {kpis.recentActivity.length > 0 && (
+          <section
+            aria-label="الحركات الأخيرة"
+            className="rounded-lg border border-border bg-card p-4"
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-sm font-bold text-foreground">آخر الحركات</h2>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {kpis.recentActivity.length} حركة
+              </span>
+            </div>
+            <ul className="space-y-2">
+              {kpis.recentActivity.map((activity) => {
+                const iconMap: Record<string, React.ComponentType<{ className?: string }>> = {
+                  sale: DollarSign,
+                  return: RotateCcw,
+                  receipt: Receipt,
+                  payment: CreditCard,
+                  expense: WalletCards,
+                };
+                const Icon = iconMap[activity.type] ?? FileText;
+                const toneMap: Record<string, string> = {
+                  sale: "bg-success-soft text-success",
+                  return: "bg-warning-soft text-warning-foreground",
+                  receipt: "bg-info-soft text-info",
+                  payment: "bg-destructive/10 text-destructive",
+                  expense: "bg-secondary text-primary",
+                };
+                return (
+                  <li
+                    key={activity.id}
+                    className="flex items-center gap-3 rounded-md border border-border/50 bg-muted/20 px-3 py-2 text-sm"
+                  >
+                    <span
+                      className={cn(
+                        "flex size-8 shrink-0 items-center justify-center rounded-md",
+                        toneMap[activity.type] ?? "bg-secondary text-primary",
+                      )}
+                      aria-hidden="true"
+                    >
+                      <Icon className="size-4" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-medium text-foreground">{activity.label}</div>
+                      {activity.customerName && (
+                        <div className="truncate text-[11px] text-muted-foreground">
+                          {activity.customerName}
+                        </div>
+                      )}
+                    </div>
+                    <div className="shrink-0 text-end">
+                      <div dir="ltr" className="font-semibold tabular-nums">
+                        {activity.amount.toLocaleString("en-US", {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}
+                      </div>
+                      <div className="text-[10px] text-muted-foreground">{activity.date}</div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
         )}
 
         {/* Compact Quick Actions */}

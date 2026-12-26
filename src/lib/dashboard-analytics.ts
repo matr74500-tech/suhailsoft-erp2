@@ -66,6 +66,17 @@ export type TopCustomer = {
   invoiceCount: number;
 };
 
+/** حركة أخيرة في النظام (فاتورة، سند، مصروف، مرتجع) */
+export type RecentActivity = {
+  id: string;
+  date: string;
+  type: "sale" | "return" | "receipt" | "payment" | "expense";
+  label: string;
+  customerName: string | null;
+  amount: number;
+  status: string;
+};
+
 /** ملخص لوحة التحكم الكامل */
 export type DashboardKPIs = {
   todaySales: SalesSummary;
@@ -80,6 +91,7 @@ export type DashboardKPIs = {
   dailySalesChart: DailySalesPoint[];
   topProducts: TopProduct[];
   topCustomers: TopCustomer[];
+  recentActivity: RecentActivity[];
 };
 
 /** 가져 اسم المتجر من الإعدادات */
@@ -342,6 +354,93 @@ async function fetchCustomerStats(): Promise<{
   }
 }
 
+/** جلب الحركات الأخيرة (آخر 10) عبر الفواتير، المرتجعات، السندات، والمصروفات */
+async function fetchRecentActivity(): Promise<RecentActivity[]> {
+  try {
+    const [invoices, returns, vouchers, expenses] = await Promise.all([
+      supabase
+        .from("sales_invoices")
+        .select("id, document_date, total_yer, status, customer_name, number")
+        .eq("status", "posted")
+        .order("document_date", { ascending: false })
+        .limit(5),
+      supabase
+        .from("sales_returns")
+        .select("id, document_date, total_yer, status, customer_name")
+        .eq("status", "posted")
+        .order("document_date", { ascending: false })
+        .limit(5),
+      supabase
+        .from("vouchers")
+        .select("id, document_date, amount, status, customer_name, kind")
+        .eq("status", "posted")
+        .order("document_date", { ascending: false })
+        .limit(5),
+      supabase
+        .from("expenses")
+        .select("id, document_date, amount, status, description")
+        .eq("status", "posted")
+        .order("document_date", { ascending: false })
+        .limit(5),
+    ]);
+
+    const activities: RecentActivity[] = [];
+
+    invoices.data?.forEach((inv) => {
+      activities.push({
+        id: inv.id,
+        date: inv.document_date,
+        type: "sale",
+        label: `فاتورة مبيعات${inv.number ? ` #${inv.number}` : ""}`,
+        customerName: inv.customer_name ?? null,
+        amount: Number(inv.total_yer ?? 0),
+        status: inv.status,
+      });
+    });
+
+    returns.data?.forEach((ret) => {
+      activities.push({
+        id: ret.id,
+        date: ret.document_date,
+        type: "return",
+        label: "مرتجع مبيعات",
+        customerName: ret.customer_name ?? null,
+        amount: Number(ret.total_yer ?? 0),
+        status: ret.status,
+      });
+    });
+
+    vouchers.data?.forEach((v) => {
+      const isReceipt = v.kind === "receipt";
+      activities.push({
+        id: v.id,
+        date: v.document_date,
+        type: isReceipt ? "receipt" : "payment",
+        label: isReceipt ? "سند قبض" : "سند صرف",
+        customerName: v.customer_name ?? null,
+        amount: Number(v.amount ?? 0),
+        status: v.status,
+      });
+    });
+
+    expenses.data?.forEach((e) => {
+      activities.push({
+        id: e.id,
+        date: e.document_date,
+        type: "expense",
+        label: e.description ?? "مصروف",
+        customerName: null,
+        amount: Number(e.amount ?? 0),
+        status: e.status,
+      });
+    });
+
+    return activities.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 10);
+  } catch {
+    return [];
+  }
+}
+
 /** جلب جميع مؤشرات لوحة التحكم (KPIs) */
 export async function fetchDashboardKPIs(access: {
   sales: boolean;
@@ -387,6 +486,7 @@ export async function fetchDashboardKPIs(access: {
       access.sales ? fetchDailySalesChart() : [],
       access.sales && access.inventory ? fetchTopProducts(5) : [],
       access.sales && access.customers ? fetchTopCustomers(5) : [],
+      access.sales ? fetchRecentActivity() : [],
     ]);
 
     return {
@@ -402,6 +502,7 @@ export async function fetchDashboardKPIs(access: {
       dailySalesChart,
       topProducts,
       topCustomers,
+      recentActivity,
     };
   } catch (error) {
     toast.error(`تعذر جلب بيانات لوحة التحكم: ${errorMessage(error)}`);
@@ -436,6 +537,7 @@ export async function fetchDashboardKPIs(access: {
       dailySalesChart: [],
       topProducts: [],
       topCustomers: [],
+      recentActivity: [],
     };
   }
 }
