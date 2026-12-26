@@ -1,17 +1,25 @@
 import { matchesSearch } from "@/lib/arabic";
 import { Input } from "@/components/ui/input";
 import { formatSystemDate, useSystemTimezone } from "@/lib/dates";
+import { formatMoney } from "@/lib/money";
 import { errorMessage } from "@/lib/utils";
 import { useAuth } from "@/lib/use-auth";
-import { useRef, useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
-import { PackageCheck, Loader2, Truck } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { ArrowUpLeft, Eye, Loader2, Package, PackageCheck, ShoppingBag, Truck } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { useInventory } from "@/hooks/use-inventory";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { ReorderAiPanel } from "@/components/ReorderAiPanel";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 
 export const Route = createFileRoute("/reorders")({
   head: () => ({
@@ -28,17 +36,23 @@ export const Route = createFileRoute("/reorders")({
 });
 
 function ReordersPage() {
-  const { canAction, canField } = useAuth();
-  const { reorders, products, warehouses, loading, reload } = useInventory();
+  const { canAction, canField, canPage } = useAuth();
+  const { reorders, products, warehouses, qty, minimums, loading, reload } = useInventory();
   const [busy, setBusy] = useState<string | null>(null);
   const submitting = useRef(false);
   const [received, setReceived] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [warehouse, setWarehouse] = useState("all");
+  const [inspectedReorder, setInspectedReorder] = useState<(typeof reorders)[number] | null>(null);
   const tz = useSystemTimezone();
-  const pName = (id: string) => products.find((p) => p.id === id)?.name ?? "—";
-  const wName = (id: string) => warehouses.find((w) => w.id === id)?.name ?? "—";
+  const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
+  const warehouseById = useMemo(() => new Map(warehouses.map((w) => [w.id, w])), [warehouses]);
+  const pName = (id: string) => productById.get(id)?.name ?? "—";
+  const wName = (id: string) => warehouseById.get(id)?.name ?? "—";
+  const canCreatePurchase = canPage("purchases") && canAction("purchases.post");
+  const canViewInventory = canPage("inventory");
+  const canQuantity = canField("quantity");
 
   const isPending = (row: (typeof reorders)[number]) =>
     row.status === "pending" && !received.has(row.id);
@@ -53,6 +67,22 @@ function ReordersPage() {
       (a, b) =>
         Number(isPending(b)) - Number(isPending(a)) || b.created_at.localeCompare(a.created_at),
     );
+
+  const summary = useMemo(() => {
+    let pendingCount = 0;
+    let receivedCount = 0;
+    let pendingUnits = 0;
+    for (const row of visible) {
+      if (isPending(row)) {
+        pendingCount++;
+        pendingUnits += Number(row.quantity || 0);
+      } else {
+        receivedCount++;
+      }
+    }
+    return { pendingCount, receivedCount, pendingUnits };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, received]);
 
   async function receive(id: string) {
     if (submitting.current || received.has(id) || !canAction("reorders.receive")) return;
@@ -71,6 +101,8 @@ function ReordersPage() {
       setBusy(null);
     }
   }
+
+  const inspectedProduct = inspectedReorder ? productById.get(inspectedReorder.product_id) : null;
 
   return (
     <AppShell title="طلبات التوريد" roles={["storekeeper"]}>
@@ -109,45 +141,259 @@ function ReordersPage() {
           ))}
         </select>
       </div>
-      <p role="status" className="mb-2 text-sm text-muted-foreground">
-        {loading ? "جارٍ تحميل طلبات التوريد…" : `${visible.length} طلب مطابق`}
-      </p>
+
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground tabular-nums">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <span role="status">
+            {loading ? "جارٍ تحميل طلبات التوريد…" : `${visible.length} طلب مطابق`}
+          </span>
+          <span>
+            قيد الانتظار:{" "}
+            <strong className="text-warning-foreground">{summary.pendingCount}</strong>
+          </span>
+          <span>
+            المستلمة: <strong className="text-success">{summary.receivedCount}</strong>
+          </span>
+          {canQuantity && summary.pendingUnits > 0 && (
+            <span>
+              إجمالي الكميات المطلوبة:{" "}
+              <strong className="text-foreground">{summary.pendingUnits}</strong>
+            </span>
+          )}
+        </div>
+        {(query || filter !== "all" || warehouse !== "all") && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7"
+            onClick={() => {
+              setQuery("");
+              setFilter("all");
+              setWarehouse("all");
+            }}
+          >
+            مسح التصفية
+          </Button>
+        )}
+      </div>
+
       <div className="rounded-xl bg-card shadow-card divide-y">
         {visible.map((r) => (
-          <div key={r.id} className="flex flex-wrap items-center gap-3 p-4">
-            <Truck className={`size-5 ${isPending(r) ? "text-warning" : "text-success"}`} />
-            <div className="flex-1">
+          <div
+            key={r.id}
+            role="button"
+            tabIndex={0}
+            onClick={() => setInspectedReorder(r)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                setInspectedReorder(r);
+              }
+            }}
+            className="flex flex-wrap items-center gap-3 p-4 hover:bg-muted/35 transition-colors cursor-pointer"
+          >
+            <Truck
+              className={`size-5 shrink-0 ${isPending(r) ? "text-warning" : "text-success"}`}
+            />
+            <div className="flex-1 min-w-44">
               <div className="font-medium">{pName(r.product_id)}</div>
-              <div className="text-xs text-muted-foreground">
-                {wName(r.warehouse_id)}{" "}
-                {canField("quantity") && `· الكمية المطلوبة: ${Number(r.quantity)}`} ·{" "}
-                {formatSystemDate(r.created_at, tz, "date")}
+              <div className="text-xs text-muted-foreground tabular-nums">
+                {wName(r.warehouse_id)} {canQuantity && `· الكمية المطلوبة: ${Number(r.quantity)}`}{" "}
+                · {formatSystemDate(r.created_at, tz, "date")}
               </div>
             </div>
-            {isPending(r) ? (
+            <div className="flex flex-wrap items-center gap-2" onClick={(e) => e.stopPropagation()}>
+              {canCreatePurchase && (
+                <Button asChild size="sm" variant="outline" className="h-8 text-xs">
+                  <Link to="/purchases" search={{ productId: r.product_id }}>
+                    <ShoppingBag className="size-3.5 me-1" />
+                    شراء
+                  </Link>
+                </Button>
+              )}
+              {isPending(r) ? (
+                <Button
+                  size="sm"
+                  className="h-8"
+                  onClick={() => receive(r.id)}
+                  disabled={!canAction("reorders.receive") || busy !== null}
+                >
+                  {busy === r.id ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <PackageCheck className="size-4" />
+                  )}{" "}
+                  استلام
+                </Button>
+              ) : (
+                <span className="text-xs rounded-md bg-success/15 text-success px-2.5 py-1 font-medium">
+                  مُستلم
+                </span>
+              )}
               <Button
-                size="sm"
-                onClick={() => receive(r.id)}
-                disabled={!canAction("reorders.receive") || busy !== null}
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-8 shrink-0"
+                aria-label={`معاينة ${pName(r.product_id)}`}
+                onClick={() => setInspectedReorder(r)}
               >
-                {busy === r.id ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : (
-                  <PackageCheck className="size-4" />
-                )}{" "}
-                استلام
+                <Eye className="size-4 text-muted-foreground" />
               </Button>
-            ) : (
-              <span className="text-xs rounded-full bg-success/15 text-success px-3 py-1">
-                مُستلم
-              </span>
-            )}
+            </div>
           </div>
         ))}
         {!loading && visible.length === 0 && (
           <p className="p-8 text-center text-muted-foreground">لا توجد طلبات توريد تطابق الفلاتر</p>
         )}
       </div>
+
+      {/* Slide-Over Reorder Product Stock Inspector */}
+      <Sheet
+        open={Boolean(inspectedReorder)}
+        onOpenChange={(open) => !open && setInspectedReorder(null)}
+      >
+        <SheetContent side="left" className="w-full overflow-y-auto sm:max-w-md" dir="rtl">
+          <SheetHeader>
+            <SheetTitle className="flex items-center gap-2">
+              <Package className="size-4 text-primary" />
+              <span>{inspectedReorder ? pName(inspectedReorder.product_id) : ""}</span>
+            </SheetTitle>
+            <SheetDescription>
+              {inspectedReorder ? wName(inspectedReorder.warehouse_id) : ""} ·{" "}
+              {inspectedReorder ? formatSystemDate(inspectedReorder.created_at, tz, "date") : ""}
+            </SheetDescription>
+          </SheetHeader>
+          {inspectedReorder && (
+            <div className="mt-4 space-y-4 text-sm">
+              <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-border bg-muted/30 p-3">
+                <div>
+                  <div className="text-xs text-muted-foreground">الحالة</div>
+                  <div
+                    className={`font-bold ${
+                      isPending(inspectedReorder) ? "text-warning-foreground" : "text-success"
+                    }`}
+                  >
+                    {isPending(inspectedReorder) ? "قيد الانتظار" : "مُستلم"}
+                  </div>
+                </div>
+                {canQuantity && (
+                  <div>
+                    <div className="text-xs text-muted-foreground">الكمية المطلوبة</div>
+                    <div className="text-lg font-bold text-primary tabular-nums">
+                      {Number(inspectedReorder.quantity)} {inspectedProduct?.unit ?? ""}
+                    </div>
+                  </div>
+                )}
+                {inspectedProduct && canField("cost") && (
+                  <div>
+                    <div className="text-xs text-muted-foreground">التكلفة</div>
+                    <div className="font-semibold tabular-nums">
+                      {formatMoney(Number(inspectedProduct.cost))}
+                    </div>
+                  </div>
+                )}
+                {inspectedProduct && canField("price") && (
+                  <div>
+                    <div className="text-xs text-muted-foreground">سعر البيع</div>
+                    <div className="font-semibold tabular-nums">
+                      {formatMoney(Number(inspectedProduct.price))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {canQuantity && (
+                <div className="space-y-2">
+                  <h4 className="font-bold">توزيع المخزون عبر المستودعات</h4>
+                  <div className="overflow-hidden rounded-lg border border-border">
+                    <table className="w-full text-xs [&_th]:bg-muted/50 [&_th]:px-2.5 [&_th]:py-2 [&_th]:text-start [&_td]:px-2.5 [&_td]:py-2">
+                      <thead>
+                        <tr className="border-b border-border">
+                          <th>المستودع</th>
+                          <th className="text-end">المتاح</th>
+                          {canField("reorder_level") && <th className="text-end">حد الطلب</th>}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {warehouses.map((w) => {
+                          const currentQty = qty(inspectedReorder.product_id, w.id);
+                          const whMin = minimums.find(
+                            (m) =>
+                              m.product_id === inspectedReorder.product_id &&
+                              m.warehouse_id === w.id,
+                          );
+                          const limit =
+                            whMin && Number(whMin.min_qty) > 0
+                              ? Number(whMin.min_qty)
+                              : Number(inspectedProduct?.reorder_level || 0);
+                          return (
+                            <tr
+                              key={w.id}
+                              className={
+                                w.id === inspectedReorder.warehouse_id ? "bg-muted/35" : ""
+                              }
+                            >
+                              <td className="font-medium">{w.name}</td>
+                              <td
+                                className={`text-end font-semibold tabular-nums ${
+                                  currentQty <= 0
+                                    ? "text-destructive"
+                                    : limit > 0 && currentQty <= limit
+                                      ? "text-warning-foreground"
+                                      : ""
+                                }`}
+                              >
+                                {currentQty}
+                              </td>
+                              {canField("reorder_level") && (
+                                <td className="text-end tabular-nums text-muted-foreground">
+                                  {limit || "—"}
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2 border-t border-border pt-3">
+                {canCreatePurchase && (
+                  <Button asChild size="sm" className="flex-1">
+                    <Link to="/purchases" search={{ productId: inspectedReorder.product_id }}>
+                      <ShoppingBag className="size-3.5 me-1.5" />
+                      فتح فاتورة مشتريات
+                    </Link>
+                  </Button>
+                )}
+                {isPending(inspectedReorder) && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void receive(inspectedReorder.id)}
+                    disabled={!canAction("reorders.receive") || busy !== null}
+                  >
+                    <PackageCheck className="size-3.5 me-1" />
+                    استلام فوري
+                  </Button>
+                )}
+                {canViewInventory && inspectedProduct && (
+                  <Button asChild size="sm" variant="outline">
+                    <Link to="/inventory" search={{ q: inspectedProduct.name }}>
+                      أرصدة المخزون
+                      <ArrowUpLeft className="size-3.5 ms-1" />
+                    </Link>
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+        </SheetContent>
+      </Sheet>
     </AppShell>
   );
 }

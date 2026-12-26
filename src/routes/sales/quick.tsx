@@ -1,3 +1,4 @@
+import { useConfirmDialog } from "@/components/ConfirmDialog";
 import { useScannerSettings } from "@/hooks/use-scanner-settings";
 import {
   canIncreaseSaleReservation,
@@ -13,6 +14,7 @@ import { useActiveSaleOwner } from "@/hooks/use-active-sale-owner";
 import { useUnconfirmedSales } from "@/hooks/use-unconfirmed-sales";
 import { UnconfirmedSalesNotice } from "@/components/UnconfirmedSalesNotice";
 import { SaleLineWarehouse } from "@/components/SaleLineWarehouse";
+import { PriceTierHint } from "@/components/PriceTierHint";
 import { BarcodeScanner } from "@/components/BarcodeScanner";
 import { NewSalesCustomerDialog } from "@/components/NewSalesCustomerDialog";
 import { usePrefixedBarcode } from "@/hooks/use-prefixed-barcode";
@@ -180,8 +182,19 @@ function QuickSaleScreen() {
   const isCurrentSaleOwner = useActiveSaleOwner(session?.user.id);
   const { products, qty, settings, warehouses, exchangeRates, shelfStock, reload } = useInventory();
   const tz = useSystemTimezone();
+  const { confirmAction, confirmDialog } = useConfirmDialog();
   const { customers, offline, missingOffline, upsertCustomer } = useSalesCustomers();
   const [cart, setCart] = useState<CartItem[]>([]);
+
+  useEffect(() => {
+    if (cart.length === 0) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [cart.length]);
   useEffect(() => {
     setCart((items) =>
       items.map((item) => {
@@ -557,7 +570,8 @@ function QuickSaleScreen() {
   }
 
   function clearAll(skipConfirm = false) {
-    if (cart.length && (skipConfirm || confirm("مسح السلة بالكامل؟"))) {
+    if (!cart.length) return;
+    const reset = () => {
       setCart([]);
       setReceivedAmount(null);
       setSelectedCustomer(undefined);
@@ -568,7 +582,19 @@ function QuickSaleScreen() {
       setTaxRate(0);
       setNotes("");
       setReferenceNo("");
+    };
+    if (skipConfirm) {
+      reset();
+      return;
     }
+    void confirmAction({
+      title: "مسح السلة بالكامل؟",
+      description: "سيتم حذف جميع الأصناف وإعادة ضبط بيانات الفاتورة الحالية.",
+      confirmLabel: "مسح السلة",
+      variant: "destructive",
+    }).then((confirmed) => {
+      if (confirmed) reset();
+    });
   }
 
   async function postSale(printAfterPosting = true) {
@@ -628,6 +654,7 @@ function QuickSaleScreen() {
         notes: [notes || `بيع سريع - ${paymentMethod}`, referenceNo ? `مرجع: ${referenceNo}` : ""]
           .filter(Boolean)
           .join(" · "),
+        referenceNo: referenceNo.trim() || null,
         lines: cart.map((item) => ({
           productId: item.product.id,
           quantity: item.qty,
@@ -1033,27 +1060,28 @@ function QuickSaleScreen() {
   return (
     <AppShell title="المبيعات السريعة">
       <UnconfirmedSalesNotice {...unconfirmed} />
-      <div className="space-y-6" dir="rtl">
+      <div className="space-y-3" dir="rtl">
         <SalesDocumentHeader
           mode="quick"
           status={
-            <Badge variant="secondary" className="bg-success-soft text-success">
+            <Badge
+              variant="secondary"
+              className="rounded bg-success-soft px-2 py-0.5 text-[11px] font-medium text-success"
+            >
               فاتورة جديدة
             </Badge>
           }
           actions={
             <>
-              <div className="flex flex-wrap items-center gap-3">
-                <Label htmlFor="quick-warehouse" className="text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <Label htmlFor="quick-warehouse" className="text-xs font-medium text-foreground">
                   {autoWarehouse ? "مستودع رأس الفاتورة" : "المستودع"}
                 </Label>
-                {autoWarehouse && (
-                  <span className="text-xs text-muted-foreground">
-                    اختيار تلقائي للبنود الجديدة
-                  </span>
-                )}
                 <Select value={selectedWarehouse} onValueChange={setSelectedWarehouse}>
-                  <SelectTrigger id="quick-warehouse" className="w-56 max-w-full">
+                  <SelectTrigger
+                    id="quick-warehouse"
+                    className="h-8 w-44 max-w-full bg-card text-xs"
+                  >
                     <SelectValue placeholder="اختر المستودع" />
                   </SelectTrigger>
                   <SelectContent>
@@ -1064,200 +1092,351 @@ function QuickSaleScreen() {
                     ))}
                   </SelectContent>
                 </Select>
+                {autoWarehouse && (
+                  <span className="hidden text-[11px] text-muted-foreground xl:inline">
+                    تلقائي للبنود الجديدة
+                  </span>
+                )}
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <QuickServiceButton source="quick" disabled={isPosting} />
-                <Button variant="outline" onClick={() => setShowCalculator(true)}>
-                  <Calculator />
+                <span className="h-4 w-px bg-border" aria-hidden="true" />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8 rounded-md border-info/40 bg-info-soft px-2.5 text-xs font-semibold text-info shadow-2xs hover:bg-info/20 hover:text-info"
+                  onClick={() => setShowCalculator(true)}
+                >
+                  <Calculator className="size-3.5" />
                   حاسبة المبلغ
                 </Button>
                 <Button
                   variant="outline"
+                  size="sm"
+                  className="h-8 rounded-md border-warning/50 bg-warning-soft px-2.5 text-xs font-semibold text-warning-foreground shadow-2xs hover:bg-warning/25 hover:text-warning-foreground"
                   onClick={() => setShowHoldDialog(true)}
                   disabled={!heldCarts.length}
                 >
-                  <Receipt />
+                  <Receipt className="size-3.5" />
                   الفواتير المعلقة ({heldCarts.length})
                 </Button>
               </div>
             </>
           }
         />
-        <main className="grid items-start gap-6 lg:grid-cols-[minmax(16rem,0.85fr)_minmax(0,1.8fr)]">
-          <div className="min-w-0 space-y-5">
-            <section className="space-y-4" aria-label="قائمة الأصناف">
-              <h2 className="text-lg font-bold">الأصناف</h2>
-              <div className="grid gap-3">
-                <div className="space-y-2">
-                  <Label htmlFor="quick-search">البحث عن صنف</Label>
-                  <div className="relative">
-                    <Search className="absolute start-3 top-1/2 size-5 -translate-y-1/2 text-primary" />
-                    <Input
-                      id="quick-search"
-                      ref={searchInputRef}
-                      placeholder="اسم الصنف أو الكود أو الباركود"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      className="ps-11"
-                      onKeyDown={(e) => handleProductSearch(e)}
-                    />
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    اضغط Enter لإضافة نتيجة واحدة أو مسح كود مطابق
-                  </p>
+
+        <main className="grid items-start gap-3 pb-24 lg:grid-cols-[20rem_minmax(0,1fr)] xl:grid-cols-[22rem_minmax(0,1fr)] lg:pb-0">
+          {/* Side A (Start/Right in RTL): Dedicated Sticky Product Search & Results Pane */}
+          <aside
+            className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-primary/25 bg-card shadow-xs lg:sticky lg:top-16 lg:max-h-[calc(100vh-10rem)]"
+            aria-label="قائمة الأصناف"
+          >
+            <div className="space-y-2.5 border-b border-border bg-primary/5 p-3">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <Label
+                    htmlFor="quick-search"
+                    className="flex items-center gap-1.5 text-xs font-semibold text-foreground"
+                  >
+                    <Search className="size-3.5 text-primary" />
+                    البحث عن صنف
+                  </Label>
+                  {searchQuery && (
+                    <Badge
+                      variant="secondary"
+                      className="rounded bg-secondary px-1.5 py-0 text-[10px] font-semibold text-secondary-foreground tabular-nums"
+                    >
+                      {matchingProducts.length} نتيجة
+                    </Badge>
+                  )}
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="quick-barcode">الباركود</Label>
-                  <div className="flex items-center gap-2">
-                    <div className="relative min-w-0 flex-1">
-                      <Barcode className="absolute start-3 top-1/2 size-5 -translate-y-1/2 text-primary" />
-                      <Input
-                        id="quick-barcode"
-                        ref={barcodeInputRef}
-                        placeholder="رقم الباركود"
-                        onKeyDown={(e) => handleProductSearch(e, true)}
-                        className="ps-11"
-                      />
-                    </div>
-                    <BarcodeScanner
-                      onDetected={addScannedProduct}
-                      focusAfterScan={() => receivedInputRef.current?.focus()}
-                    />
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    للمسح أثناء إدخال المبلغ اضبط الماسح لإرسال F8 قبل الرمز و Enter بعده.
-                  </p>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-primary" />
+                  <Input
+                    id="quick-search"
+                    ref={searchInputRef}
+                    placeholder="اسم الصنف أو الكود أو الباركود"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className={cn(
+                      "h-9 border-primary/35 bg-card ps-9 text-xs shadow-2xs transition-colors focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20",
+                      searchQuery && "pe-8",
+                    )}
+                    onKeyDown={(e) => handleProductSearch(e)}
+                  />
+                  {searchQuery && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="absolute end-1 top-1/2 size-7 -translate-y-1/2 rounded-md text-muted-foreground hover:bg-danger-soft hover:text-destructive"
+                      aria-label="مسح البحث"
+                      title="مسح البحث"
+                      onClick={() => {
+                        setSearchQuery("");
+                        searchInputRef.current?.focus();
+                      }}
+                    >
+                      <X className="size-3.5" />
+                    </Button>
+                  )}
                 </div>
               </div>
-              <div
-                className="max-h-[40vh] overflow-auto border rounded-lg divide-y lg:max-h-[65vh]"
-                aria-label="نتائج بحث الأصناف"
-              >
-                {orderedProducts.slice(0, 50).map((p) => (
+
+              <div className="space-y-1">
+                <Label
+                  htmlFor="quick-barcode"
+                  className="flex items-center gap-1.5 text-xs font-semibold text-foreground"
+                >
+                  <Barcode className="size-3.5 text-info" />
+                  الباركود
+                </Label>
+                <div className="flex items-center gap-1.5">
+                  <div className="relative min-w-0 flex-1">
+                    <Barcode className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-info" />
+                    <Input
+                      id="quick-barcode"
+                      ref={barcodeInputRef}
+                      placeholder="رقم الباركود"
+                      onKeyDown={(e) => handleProductSearch(e, true)}
+                      className="h-9 border-info/40 bg-card ps-9 text-xs shadow-2xs transition-colors focus-visible:border-info focus-visible:ring-2 focus-visible:ring-info/20"
+                    />
+                  </div>
+                  <BarcodeScanner
+                    onDetected={addScannedProduct}
+                    focusAfterScan={() => receivedInputRef.current?.focus()}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-muted-foreground">
+                <span>
+                  <kbd className="rounded border border-border bg-card px-1 py-0.5 font-sans font-semibold text-foreground">
+                    Enter
+                  </kbd>{" "}
+                  لإضافة نتيجة واحدة
+                </span>
+                <span>
+                  <kbd className="rounded border border-border bg-card px-1 py-0.5 font-sans font-semibold text-foreground">
+                    F8
+                  </kbd>{" "}
+                  للمسح السريع
+                </span>
+              </div>
+            </div>
+
+            <div
+              className="min-h-48 max-h-64 flex-1 divide-y divide-border/60 overflow-y-auto lg:max-h-none"
+              aria-label="نتائج بحث الأصناف"
+            >
+              {orderedProducts.slice(0, 50).map((p) => {
+                const stockVal =
+                  canField("quantity") && !autoWarehouse ? qty(p.id, selectedWarehouse) : null;
+                return (
                   <Button
                     key={p.id}
                     variant="ghost"
-                    className="w-full justify-between gap-3 rounded-none px-4 py-3 text-start"
+                    className="h-auto w-full justify-between gap-2 rounded-none px-3 py-2 text-start transition-colors hover:bg-primary/5"
                     onClick={() => {
                       if (addToCart(p)) setSearchQuery("");
                     }}
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="font-bold">{p.name}</div>
-                      <div className="text-xs text-muted-foreground">
-                        {p.code}
-                        {canField("quantity") &&
-                          !autoWarehouse &&
-                          ` · المتوفر: ${formatNumber(qty(p.id, selectedWarehouse))}`}
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="truncate text-xs font-semibold text-foreground">{p.name}</div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                        {p.code && <span className="tabular-nums">{p.code}</span>}
+                        {stockVal !== null && (
+                          <span
+                            className={cn(
+                              "rounded px-1.5 py-0 text-[10px] font-medium tabular-nums",
+                              stockVal > 0
+                                ? "bg-success-soft text-success"
+                                : "bg-danger-soft text-destructive",
+                            )}
+                          >
+                            المتوفر: {formatNumber(stockVal)}
+                          </span>
+                        )}
                       </div>
                     </div>
-                    <span className="font-bold tabular-nums text-primary">
-                      {formatMoney(p.price)}
-                    </span>
-                    <Plus className="size-4" />
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span dir="ltr" className="text-xs font-bold text-primary tabular-nums">
+                        {formatMoney(p.price)}
+                      </span>
+                      <span className="flex size-5 items-center justify-center rounded bg-primary/10 text-primary">
+                        <Plus className="size-3" />
+                      </span>
+                    </div>
                   </Button>
-                ))}
-                {matchingProducts.length === 0 && (
-                  <p className="p-4 text-center text-muted-foreground">لا توجد أصناف مطابقة</p>
-                )}
-              </div>
-              {matchingProducts.length > 50 && (
-                <p className="text-xs text-muted-foreground">
-                  تظهر أول 50 نتيجة؛ ابحث لتضييق القائمة.
+                );
+              })}
+              {matchingProducts.length === 0 && (
+                <p className="py-6 text-center text-xs text-muted-foreground">
+                  لا توجد أصناف مطابقة
                 </p>
               )}
-            </section>
-          </div>
-          <div className="grid min-w-0 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
-            <div className="min-w-0 space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-3 bg-secondary px-4 py-3">
-                <div className="flex items-center gap-3">
-                  <User className="size-5 text-primary" />
-                  <div>
-                    <div className="text-xs text-muted-foreground">العميل</div>
-                    <div className="font-bold">{selectedCustomer?.name || "عميل نقدي"}</div>
+            </div>
+            {matchingProducts.length > 50 && (
+              <p className="border-t border-border/60 bg-muted/20 px-3 py-1.5 text-[10px] text-muted-foreground">
+                تظهر أول 50 نتيجة؛ ابحث لتضييق القائمة.
+              </p>
+            )}
+          </aside>
+
+          {/* Side B (End/Left in RTL): Customer + Cart + Compact 2-Column Checkout Card */}
+          <div className="min-w-0 flex-1 space-y-3">
+            {/* Compact Customer Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-secondary text-primary">
+                  <Contact className="size-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-[10px] font-medium text-muted-foreground">العميل</div>
+                  <div className="truncate text-xs font-bold text-foreground">
+                    {selectedCustomer?.name || "عميل نقدي"}
                   </div>
                 </div>
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setCustomerQuery("");
-                    setShowCustomerDialog(true);
-                  }}
-                >
-                  <Contact />
-                  تغيير العميل
-                </Button>
               </div>
-              <section aria-label="أصناف البيع" className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h2 className="flex items-center gap-2 text-lg font-bold">
-                    <ShoppingCart className="size-5 text-primary" />
-                    أصناف الفاتورة <Badge variant="secondary">{cart.length}</Badge>
-                  </h2>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 shrink-0 rounded-md border-primary/35 bg-secondary px-2.5 text-xs font-semibold text-secondary-foreground shadow-2xs hover:bg-primary/15 hover:text-primary"
+                onClick={() => {
+                  setCustomerQuery("");
+                  setShowCustomerDialog(true);
+                }}
+              >
+                <Contact className="size-3.5" />
+                تغيير العميل
+              </Button>
+            </div>
+
+            {/* Cart Section */}
+            <section
+              aria-label="أصناف البيع"
+              className="overflow-hidden rounded-lg border border-border bg-card"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/25 px-3 py-2">
+                <h2 className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-foreground">
+                  <ShoppingCart className="size-4 text-primary" />
+                  أصناف الفاتورة
+                  <Badge variant="secondary" className="h-5 px-1.5 text-[11px] tabular-nums">
+                    {cart.length}
+                  </Badge>
+                  {cart.length > 0 && (
+                    <span
+                      dir="ltr"
+                      className="rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-bold text-primary tabular-nums"
+                    >
+                      {formatMoney(totals.total)}
+                    </span>
+                  )}
+                </h2>
+                <div className="flex flex-wrap items-center gap-1.5">
                   <Button
                     variant="outline"
+                    size="sm"
+                    className="h-7 rounded-md border-primary/35 bg-secondary px-2.5 text-xs font-semibold text-secondary-foreground shadow-2xs hover:bg-primary/15 hover:text-primary"
                     onClick={() => {
                       setSearchQuery("");
                       setShowProductDialog(true);
                     }}
                   >
-                    <Plus />
+                    <Plus className="size-3.5" />
+                    اختيار صنف
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 rounded-md border-warning/50 bg-warning-soft px-2.5 text-xs font-semibold text-warning-foreground shadow-2xs hover:bg-warning/25 hover:text-warning-foreground"
+                    onClick={holdCart}
+                    disabled={!cart.length || Boolean(chosenReward)}
+                  >
+                    <ArrowLeftRight className="size-3.5" />
+                    تعليق الفاتورة
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 rounded-md border-destructive/35 bg-danger-soft px-2.5 text-xs font-semibold text-destructive shadow-2xs hover:bg-destructive hover:text-destructive-foreground"
+                    onClick={() => clearAll()}
+                    disabled={!cart.length}
+                  >
+                    <Trash2 className="size-3.5" />
+                    مسح الفاتورة
+                  </Button>
+                </div>
+              </div>
+
+              {!cart.length ? (
+                <div className="flex min-h-40 flex-col items-center justify-center gap-2.5 px-4 py-8 text-center text-muted-foreground">
+                  <ShoppingCart className="size-9 opacity-25" />
+                  <p className="text-sm font-semibold text-foreground/80">
+                    لا توجد أصناف في الفاتورة
+                  </p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-8 rounded-md border-primary/35 bg-secondary px-3 text-xs font-semibold text-secondary-foreground hover:bg-primary/15 hover:text-primary"
+                    onClick={() => {
+                      setSearchQuery("");
+                      setShowProductDialog(true);
+                    }}
+                  >
+                    <Plus className="size-3.5" />
                     اختيار صنف
                   </Button>
                 </div>
-                {!cart.length ? (
-                  <div className="flex min-h-64 flex-col items-center justify-center gap-3 border border-dashed rounded-lg bg-card text-muted-foreground">
-                    <ShoppingCart className="size-12 text-primary/40" />
-                    <p className="text-lg font-bold">لا توجد أصناف في الفاتورة</p>
-                    <Button
-                      variant="outline"
-                      onClick={() => {
-                        setSearchQuery("");
-                        setShowProductDialog(true);
-                      }}
+              ) : (
+                <div className="divide-y divide-border/70">
+                  {cart.map((item, index) => (
+                    <article
+                      key={item.id}
+                      className="grid items-center gap-3 px-3 py-2.5 transition-colors hover:bg-muted/15 sm:grid-cols-[minmax(0,1fr)_auto_auto]"
                     >
-                      <Plus />
-                      اختيار صنف
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="divide-y border-y">
-                    {cart.map((item, index) => (
-                      <article
-                        key={item.id}
-                        className="grid items-center gap-4 bg-card py-4 sm:grid-cols-[minmax(0,1fr)_9rem_9rem]"
-                      >
-                        <div className="flex gap-3">
-                          <span className="flex size-8 shrink-0 items-center justify-center rounded bg-secondary text-sm font-bold text-primary">
-                            {index + 1}
-                          </span>
-                          <div className="min-w-0">
-                            <h3 className="text-base font-bold">{item.product.name}</h3>
-                            <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                              <span>{item.product.code}</span>
-                              <span>{item.unitName}</span>
-                              <span className="flex items-baseline gap-1">
-                                سعر الوحدة:
-                                {canAction("sales.override_price") ? (
-                                  <Input
-                                    type="number"
-                                    step="0.01"
-                                    min={getMinimumSalePrice(item.product, item.unitName)}
-                                    value={item.price}
-                                    onChange={(e) => {
-                                      const n = Number(e.target.value) || 0;
-                                      updateLine(item.id, { price: n });
-                                    }}
-                                    className="w-24 text-xs text-center font-bold tabular-nums"
-                                    readOnly={!canAction("sales.override_price")}
-                                  />
-                                ) : (
-                                  <b className="text-foreground">{item.price.toFixed(2)}</b>
-                                )}
-                                <span className="text-muted-foreground">ر.ي</span>
+                      <div className="flex min-w-0 gap-2.5">
+                        <span className="flex size-6 shrink-0 items-center justify-center rounded bg-muted text-xs font-semibold text-muted-foreground tabular-nums">
+                          {index + 1}
+                        </span>
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                            <h3 className="text-sm font-semibold text-foreground">
+                              {item.product.name}
+                            </h3>
+                            <span className="text-[11px] text-muted-foreground">
+                              {item.product.code} · {item.unitName}
+                            </span>
+                            {item.lineDiscountPct > 0 && (
+                              <span className="text-[11px] font-medium text-success">
+                                خصم {item.lineDiscountPct}%
                               </span>
-                            </div>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                            <span className="inline-flex items-center gap-1">
+                              <span>سعر الوحدة:</span>
+                              {canAction("sales.override_price") ? (
+                                <Input
+                                  type="number"
+                                  step="0.01"
+                                  min={getMinimumSalePrice(item.product, item.unitName)}
+                                  value={item.price}
+                                  onChange={(e) => {
+                                    const n = Number(e.target.value) || 0;
+                                    updateLine(item.id, { price: n });
+                                  }}
+                                  className="h-7 w-20 px-1.5 text-center text-xs font-semibold tabular-nums"
+                                  readOnly={!canAction("sales.override_price")}
+                                />
+                              ) : (
+                                <b dir="ltr" className="text-foreground tabular-nums">
+                                  {item.price.toFixed(2)}
+                                </b>
+                              )}
+                              <span>ر.ي</span>
+                            </span>
                             <SaleLineWarehouse
                               productName={item.product.name}
                               productId={item.product.id}
@@ -1267,387 +1446,512 @@ function QuickSaleScreen() {
                               canSeeQuantity={canField("quantity")}
                               onChange={(warehouseId) => updateLine(item.id, { warehouseId })}
                             />
-                            {item.lineDiscountPct > 0 && (
-                              <span className="text-xs text-success">
-                                خصم {item.lineDiscountPct}%
-                              </span>
-                            )}
+                          </div>
+
+                          <PriceTierHint
+                            product={item.product}
+                            currentPrice={item.price}
+                            activeTier={item.tier}
+                            factor={warehouseUnitFactor(item.product, item.unitName)}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex h-8 w-fit items-center rounded-md border border-border bg-background">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="size-7 rounded-none hover:bg-danger-soft hover:text-destructive"
+                          onClick={() => updateQty(item.id, -1)}
+                          aria-label={`تقليل كمية ${item.product.name}`}
+                          title="تقليل الكمية"
+                        >
+                          <Minus className="size-3.5" />
+                        </Button>
+                        <span className="w-8 text-center text-sm font-bold tabular-nums">
+                          {item.qty}
+                        </span>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="size-7 rounded-none hover:bg-success-soft hover:text-success"
+                          onClick={() => updateQty(item.id, 1)}
+                          aria-label={`زيادة كمية ${item.product.name}`}
+                          title="زيادة الكمية"
+                        >
+                          <Plus className="size-3.5" />
+                        </Button>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 sm:justify-end">
+                        <div className="text-end">
+                          <div className="text-[10px] text-muted-foreground">إجمالي الصنف</div>
+                          <div dir="ltr" className="text-sm font-bold text-primary tabular-nums">
+                            {(item.price * item.qty - item.lineDiscountYER).toFixed(2)}
                           </div>
                         </div>
-                        <div className="flex h-11 items-center justify-between rounded-md border bg-card">
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => updateQty(item.id, -1)}
-                            aria-label={`تقليل كمية ${item.product.name}`}
-                            title="تقليل الكمية"
-                          >
-                            <Minus />
-                          </Button>
-                          <span className="w-10 text-center text-lg font-bold tabular-nums">
-                            {item.qty}
-                          </span>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => updateQty(item.id, 1)}
-                            aria-label={`زيادة كمية ${item.product.name}`}
-                            title="زيادة الكمية"
-                          >
-                            <Plus />
-                          </Button>
-                        </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <div>
-                            <div className="text-xs text-muted-foreground">إجمالي الصنف</div>
-                            <div dir="ltr" className="text-lg font-bold tabular-nums text-primary">
-                              {(item.price * item.qty - item.lineDiscountYER).toFixed(2)}
-                            </div>
-                          </div>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => removeItem(item.id)}
-                            className="text-destructive"
-                            aria-label={`حذف ${item.product.name}`}
-                            title="حذف الصنف"
-                          >
-                            <Trash2 />
-                          </Button>
-                        </div>
-                      </article>
-                    ))}
-                  </div>
-                )}
-                <div className="flex flex-wrap justify-between gap-3">
-                  <Button
-                    variant="outline"
-                    onClick={holdCart}
-                    disabled={!cart.length || Boolean(chosenReward)}
-                  >
-                    <ArrowLeftRight />
-                    تعليق الفاتورة
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    className="text-destructive"
-                    onClick={() => clearAll()}
-                    disabled={!cart.length}
-                  >
-                    <Trash2 />
-                    مسح الفاتورة
-                  </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => removeItem(item.id)}
+                          className="size-8 text-muted-foreground hover:bg-danger-soft hover:text-destructive"
+                          aria-label={`حذف ${item.product.name}`}
+                          title="حذف الصنف"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </Button>
+                      </div>
+                    </article>
+                  ))}
                 </div>
-              </section>
-              {loyalty && activeCustomerId && (
-                <div className="space-y-2 rounded-md border p-3">
-                  <Label htmlFor="quick-reward">
-                    مكافأة الولاء · الرصيد {Math.max(0, loyalty.balance)} نقطة
+              )}
+            </section>
+
+            {/* Loyalty Reward */}
+            {loyalty && activeCustomerId && (
+              <div className="space-y-2 rounded-lg border border-border bg-card p-3">
+                <Label htmlFor="quick-reward" className="text-xs font-semibold">
+                  مكافأة الولاء · الرصيد {Math.max(0, loyalty.balance)} نقطة
+                </Label>
+                <Select
+                  value={chosenReward?.id ?? "none"}
+                  onValueChange={(id) =>
+                    setRewardChoice(id === "none" ? null : { id, customerId: activeCustomerId })
+                  }
+                >
+                  <SelectTrigger id="quick-reward" className="h-9 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">بدون مكافأة</SelectItem>
+                    {loyalty.rewards.map((r) => (
+                      <SelectItem key={r.id} value={r.id}>
+                        {r.name} · {r.points_cost} نقطة
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {chosenReward && (
+                  <p className="text-[11px] text-muted-foreground">
+                    تحل المكافأة محل خصم الفاتورة اليدوي. تُخصم النقاط عند نجاح الترحيل.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Collapsible Discount, Notes & Reference */}
+            <details className="rounded-lg border border-border bg-card">
+              <summary className="cursor-pointer select-none px-3.5 py-2 text-xs font-semibold text-foreground hover:bg-muted/30">
+                الخصم والملاحظات والمرجع
+              </summary>
+              <div className="grid grid-cols-1 gap-3 border-t border-border p-3 sm:grid-cols-3">
+                <div className="space-y-1">
+                  <Label htmlFor="quick-discount" className="text-xs font-medium">
+                    خصم على الفاتورة
                   </Label>
-                  <Select
-                    value={chosenReward?.id ?? "none"}
-                    onValueChange={(id) =>
-                      setRewardChoice(id === "none" ? null : { id, customerId: activeCustomerId })
-                    }
-                  >
-                    <SelectTrigger id="quick-reward">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">بدون مكافأة</SelectItem>
-                      {loyalty.rewards.map((r) => (
-                        <SelectItem key={r.id} value={r.id}>
-                          {r.name} · {r.points_cost} نقطة
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  {chosenReward && (
-                    <p className="text-xs text-muted-foreground">
-                      تحل المكافأة محل خصم الفاتورة اليدوي. تُخصم النقاط عند نجاح الترحيل.
+                  <div className="flex gap-1.5">
+                    <Select
+                      value={discountMode}
+                      onValueChange={(value) => {
+                        if (value === "percent" || value === "amount") setDiscountMode(value);
+                      }}
+                    >
+                      <SelectTrigger className="h-9 w-20 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="percent">%</SelectItem>
+                        <SelectItem value="amount">مبلغ</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Input
+                      id="quick-discount"
+                      type="number"
+                      step={discountMode === "percent" ? "0.1" : "0.01"}
+                      min="0"
+                      max={discountMode === "percent" ? 100 : totals.subtotal - totals.discount}
+                      value={discountMode === "percent" ? invoiceDiscountPct : invoiceDiscountYER}
+                      onChange={(e) => {
+                        const base = Math.max(0, totals.subtotal - totals.discount);
+                        const val = Math.max(
+                          0,
+                          Math.min(
+                            discountMode === "percent" ? 100 : base,
+                            parseFloat(e.target.value) || 0,
+                          ),
+                        );
+                        if (discountMode === "percent") {
+                          setInvoiceDiscountPct(val);
+                          setInvoiceDiscountYER(Math.round(((base * val) / 100) * 100) / 100);
+                        } else {
+                          setInvoiceDiscountYER(val);
+                          setInvoiceDiscountPct(
+                            base > 0 ? Math.round((val / base) * 100 * 100) / 100 : 0,
+                          );
+                        }
+                      }}
+                      className="h-9 flex-1 text-xs tabular-nums"
+                    />
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      className="size-9 shrink-0 border-destructive/35 bg-danger-soft text-destructive hover:bg-destructive hover:text-destructive-foreground"
+                      onClick={() => {
+                        setInvoiceDiscountPct(0);
+                        setInvoiceDiscountYER(0);
+                      }}
+                      title="إزالة الخصم"
+                    >
+                      <X className="size-3.5" />
+                    </Button>
+                  </div>
+                  {totals.invoiceDiscount > 0 && (
+                    <p className="text-[11px] text-success tabular-nums">
+                      خصم: {totals.invoiceDiscount.toFixed(2)} ({invoiceDiscountPct}%)
                     </p>
                   )}
                 </div>
-              )}
-              <details className="border-t pt-4">
-                <summary className="cursor-pointer font-bold text-muted-foreground">
-                  الخصم والملاحظات والمرجع
-                </summary>
-                <div className="max-w-lg py-3">
-                  {" "}
-                  {/* Discount Section */}
-                  <div className="pt-2 border-t space-y-1">
-                    <Label htmlFor="quick-discount">خصم على الفاتورة</Label>
-                    <div className="flex gap-2">
-                      <Select
-                        value={discountMode}
-                        onValueChange={(value) => {
-                          if (value === "percent" || value === "amount") setDiscountMode(value);
-                        }}
-                      >
-                        <SelectTrigger className="w-24">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="percent">%</SelectItem>
-                          <SelectItem value="amount">مبلغ</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <Input
-                        id="quick-discount"
-                        type="number"
-                        step={discountMode === "percent" ? "0.1" : "0.01"}
-                        min="0"
-                        max={discountMode === "percent" ? 100 : totals.subtotal - totals.discount}
-                        value={discountMode === "percent" ? invoiceDiscountPct : invoiceDiscountYER}
-                        onChange={(e) => {
-                          const base = Math.max(0, totals.subtotal - totals.discount);
-                          const val = Math.max(
-                            0,
-                            Math.min(
-                              discountMode === "percent" ? 100 : base,
-                              parseFloat(e.target.value) || 0,
-                            ),
-                          );
-                          if (discountMode === "percent") {
-                            setInvoiceDiscountPct(val);
-                            setInvoiceDiscountYER(Math.round(((base * val) / 100) * 100) / 100);
-                          } else {
-                            setInvoiceDiscountYER(val);
-                            setInvoiceDiscountPct(
-                              base > 0 ? Math.round((val / base) * 100 * 100) / 100 : 0,
-                            );
+
+                <div className="space-y-1">
+                  <Label htmlFor="quick-reference" className="text-xs font-medium">
+                    رقم المرجع
+                  </Label>
+                  <Input
+                    id="quick-reference"
+                    value={referenceNo}
+                    onChange={(e) => setReferenceNo(e.target.value)}
+                    placeholder="رقم مرجع (PO، عقد)..."
+                    className="h-9 text-xs"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <Label htmlFor="quick-notes" className="text-xs font-medium">
+                    ملاحظات
+                  </Label>
+                  <Input
+                    id="quick-notes"
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="ملاحظات..."
+                    className="h-9 text-xs"
+                  />
+                </div>
+              </div>
+            </details>
+
+            {/* Compact 2-Column Checkout Card directly below Cart */}
+            <section
+              className="grid gap-3.5 rounded-lg border border-border bg-card p-3.5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]"
+              aria-label="إتمام البيع والدفع"
+            >
+              {/* Start Column: Totals & Optional Tax */}
+              <div className="space-y-3">
+                <SalesTotals
+                  subtotal={totals.subtotal}
+                  discount={totals.discount + totals.invoiceDiscount}
+                  tax={totals.tax}
+                  total={totals.total}
+                  count={cart.length}
+                />
+
+                <div className="space-y-2 border-t border-border/70 pt-2.5">
+                  <div className="flex items-center gap-2">
+                    <Checkbox
+                      id="quick-tax-enabled"
+                      checked={taxEnabled}
+                      onCheckedChange={(checked) => setTaxEnabled(checked === true)}
+                    />
+                    <Label htmlFor="quick-tax-enabled" className="text-xs font-medium">
+                      إضافة ضريبة اختيارية
+                    </Label>
+                  </div>
+                  {taxEnabled && (
+                    <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/20 px-2.5 py-1.5">
+                      <Label htmlFor="quick-tax-rate" className="text-xs text-muted-foreground">
+                        نسبة الضريبة (%)
+                      </Label>
+                      <div className="flex items-center gap-2">
+                        <Input
+                          id="quick-tax-rate"
+                          type="number"
+                          step="0.1"
+                          min="0"
+                          max="100"
+                          value={taxRate}
+                          onChange={(e) =>
+                            setTaxRate(Math.max(0, Math.min(100, Number(e.target.value) || 0)))
                           }
-                        }}
-                        className="flex-1"
-                      />
+                          className="h-7 w-16 bg-card px-1.5 text-center text-xs font-semibold tabular-nums"
+                        />
+                        <span
+                          dir="ltr"
+                          className="text-[11px] font-medium text-foreground tabular-nums"
+                        >
+                          {formatMoney(totals.tax)}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* End Column: Colored Payment Tiles + Received + Action Buttons + Share Row */}
+              <div className="space-y-2.5 md:border-s md:border-border/70 md:ps-3.5">
+                <fieldset className="space-y-1.5">
+                  <legend className="mb-1 text-xs font-semibold text-foreground">
+                    طريقة الدفع
+                  </legend>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {PAYMENT_METHODS.map((m) => {
+                      const active = paymentMethod === m.id;
+                      const styleClass =
+                        m.id === "cash"
+                          ? active
+                            ? "border-success bg-success-soft text-success ring-1 ring-success/40"
+                            : "border-success/30 bg-card text-foreground hover:bg-success-soft/60"
+                          : m.id === "card"
+                            ? active
+                              ? "border-primary bg-secondary text-primary ring-1 ring-primary/40"
+                              : "border-primary/30 bg-card text-foreground hover:bg-secondary/70"
+                            : m.id === "wallet"
+                              ? active
+                                ? "border-info bg-info-soft text-info ring-1 ring-info/40"
+                                : "border-info/30 bg-card text-foreground hover:bg-info-soft/60"
+                              : active
+                                ? "border-warning bg-warning-soft text-warning-foreground ring-1 ring-warning/50"
+                                : "border-warning/35 bg-card text-foreground hover:bg-warning-soft/60";
+                      const iconClass =
+                        m.id === "cash"
+                          ? "text-success"
+                          : m.id === "card"
+                            ? "text-primary"
+                            : m.id === "wallet"
+                              ? "text-info"
+                              : "text-warning-foreground";
+                      return (
+                        <Button
+                          key={m.id}
+                          variant="outline"
+                          aria-pressed={active}
+                          className={cn(
+                            "h-8 justify-start gap-2 rounded-md px-2.5 text-xs font-semibold shadow-2xs transition-colors",
+                            styleClass,
+                          )}
+                          onClick={() => setPaymentMethod(m.id)}
+                        >
+                          <m.icon className={cn("size-3.5 shrink-0", iconClass)} />
+                          <span className="truncate">{m.name}</span>
+                          {active && <CheckCircle2 className="ms-auto size-3.5 shrink-0" />}
+                        </Button>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+
+                {paymentMethod !== "credit" ? (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label htmlFor="quick-received" className="text-xs font-medium">
+                        المبلغ المستلم / ر.ي
+                      </Label>
                       <Button
                         variant="outline"
-                        size="icon"
-                        onClick={() => {
-                          setInvoiceDiscountPct(0);
-                          setInvoiceDiscountYER(0);
-                        }}
-                        title="إزالة الخصم"
+                        size="sm"
+                        className="h-6 rounded border-info/40 bg-info-soft px-2 text-[11px] font-semibold text-info hover:bg-info/20 hover:text-info"
+                        onClick={() => setReceivedAmount(totals.total)}
+                        disabled={!cart.length}
                       >
-                        <X className="h-4 w-4" />
+                        المبلغ كاملًا
                       </Button>
                     </div>
-                    {totals.invoiceDiscount > 0 && (
-                      <p className="text-xs text-success text-center">
-                        خصم: {totals.invoiceDiscount.toFixed(2)} ({invoiceDiscountPct}%)
-                      </p>
-                    )}
-
-                    <Label htmlFor="quick-notes">ملاحظات</Label>
+                    <div className="grid grid-cols-4 gap-1" aria-label="فئات نقدية سريعة">
+                      {[500, 1000, 5000, 10000].map((amount) => (
+                        <Button
+                          key={amount}
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-6 rounded border-success/30 bg-success-soft/60 px-1 text-[10px] font-semibold text-success hover:bg-success-soft"
+                          onClick={() =>
+                            setReceivedAmount(
+                              Math.round(((manualReceived ?? 0) + amount) * 100) / 100,
+                            )
+                          }
+                        >
+                          <span dir="ltr">+{amount.toLocaleString("en-US")}</span>
+                        </Button>
+                      ))}
+                    </div>
                     <Input
-                      id="quick-notes"
-                      value={notes}
-                      onChange={(e) => setNotes(e.target.value)}
-                      placeholder="ملاحظات..."
+                      id="quick-received"
+                      ref={receivedInputRef}
+                      type="number"
+                      step="0.1"
+                      value={manualReceived ?? ""}
+                      onChange={(e) =>
+                        setReceivedAmount(e.target.value === "" ? null : e.target.valueAsNumber)
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key !== "Enter" || e.repeat || e.nativeEvent.isComposing) return;
+                        e.preventDefault();
+                        void postSale(false);
+                      }}
+                      className="h-10 border-primary/35 text-center text-lg font-bold tabular-nums focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20"
+                      placeholder={totals.total.toFixed(2)}
+                      autoComplete="off"
                     />
-                    <Label htmlFor="quick-reference">رقم المرجع</Label>
-                    <Input
-                      id="quick-reference"
-                      value={referenceNo}
-                      onChange={(e) => setReferenceNo(e.target.value)}
-                      placeholder="رقم مرجع (PO، عقد)..."
-                    />
-                  </div>
-                </div>
-              </details>
-            </div>
-            <aside className="min-w-0 space-y-5 border-t pt-5 xl:border-t-0 xl:border-s xl:ps-6 xl:pt-0">
-              <SalesTotals
-                subtotal={totals.subtotal}
-                discount={totals.discount + totals.invoiceDiscount}
-                tax={totals.tax}
-                total={totals.total}
-                count={cart.length}
-              />
-              <section className="space-y-3 border-t pt-3">
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id="quick-tax-enabled"
-                    checked={taxEnabled}
-                    onCheckedChange={(checked) => setTaxEnabled(checked === true)}
-                  />
-                  <Label htmlFor="quick-tax-enabled">إضافة ضريبة اختيارية</Label>
-                </div>
-                {taxEnabled && (
-                  <div className="space-y-2">
-                    <Label htmlFor="quick-tax-rate">نسبة الضريبة (%)</Label>
-                    <div className="flex items-baseline gap-2">
-                      <Input
-                        id="quick-tax-rate"
-                        type="number"
-                        step="0.1"
-                        min="0"
-                        max="100"
-                        value={taxRate}
-                        onChange={(e) =>
-                          setTaxRate(Math.max(0, Math.min(100, Number(e.target.value) || 0)))
-                        }
-                        className="w-24 text-center font-bold tabular-nums"
-                      />
-                      <span className="text-xs text-muted-foreground">
-                        الضريبة: {formatMoney(totals.tax)} (على المجموع بعد الخصم)
+                    <div
+                      className={cn(
+                        "flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs font-semibold",
+                        change >= 0
+                          ? "bg-success-soft text-success"
+                          : "bg-danger-soft text-destructive",
+                      )}
+                    >
+                      <span>
+                        {change < 0
+                          ? "المبلغ الناقص"
+                          : paymentMethod === "cash"
+                            ? "الزيادة النقدية كدخل إضافي"
+                            : "الزيادة كدخل إضافي"}
+                      </span>
+                      <span dir="ltr" className="tabular-nums">
+                        {Math.abs(change).toFixed(2)}
                       </span>
                     </div>
                   </div>
-                )}
-              </section>
-              <fieldset className="space-y-3">
-                <legend className="mb-3 font-bold">طريقة الدفع</legend>
-                <div className="grid grid-cols-2 gap-2">
-                  {PAYMENT_METHODS.map((m) => (
-                    <Button
-                      key={m.id}
-                      variant="outline"
-                      aria-pressed={paymentMethod === m.id}
-                      className={cn(
-                        "min-h-14 justify-start",
-                        paymentMethod === m.id &&
-                          "border-primary bg-secondary text-primary ring-1 ring-primary",
-                      )}
-                      onClick={() => setPaymentMethod(m.id)}
-                    >
-                      <m.icon />
-                      <span>{m.name}</span>
-                      {paymentMethod === m.id && <CheckCircle2 className="ms-auto" />}
-                    </Button>
-                  ))}
-                </div>
-              </fieldset>
-              {paymentMethod !== "credit" ? (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <Label htmlFor="quick-received">المبلغ المستلم / ر.ي</Label>
-                    <Button
-                      variant="link"
-                      size="sm"
-                      onClick={() => setReceivedAmount(totals.total)}
-                      disabled={!cart.length}
-                    >
-                      المبلغ كاملًا
-                    </Button>
+                ) : (
+                  <div className="space-y-1 rounded-md border border-warning/40 bg-warning-soft p-2.5 text-warning-foreground">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold">
+                      <RotateCcw className="size-3.5" />
+                      بيع آجل
+                    </div>
+                    <p className="text-xs">
+                      {selectedCustomer ? selectedCustomer.name : "لم يتم اختيار عميل"}
+                    </p>
                   </div>
-                  <Input
-                    id="quick-received"
-                    ref={receivedInputRef}
-                    type="number"
-                    step="0.1"
-                    value={manualReceived ?? ""}
-                    onChange={(e) =>
-                      setReceivedAmount(e.target.value === "" ? null : e.target.valueAsNumber)
-                    }
-                    onKeyDown={(e) => {
-                      if (e.key !== "Enter" || e.repeat || e.nativeEvent.isComposing) return;
-                      e.preventDefault();
-                      void postSale(false);
-                    }}
-                    className="min-h-14 text-center text-2xl font-bold tabular-nums"
-                    placeholder={totals.total.toFixed(2)}
-                    autoComplete="off"
-                  />
-                  <div
+                )}
+
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[1.4fr_1fr]">
+                  <Button
                     className={cn(
-                      "flex justify-between gap-3 rounded-md px-3 py-3 font-bold",
-                      change >= 0
-                        ? "bg-success-soft text-success"
-                        : "bg-danger-soft text-destructive",
+                      "h-10 w-full rounded-md text-xs font-bold shadow-sm",
+                      paymentMethod === "credit"
+                        ? "bg-warning text-warning-foreground hover:bg-warning/90"
+                        : "bg-success text-success-foreground hover:bg-success/90",
                     )}
+                    onClick={() => postSale()}
+                    disabled={
+                      isPosting ||
+                      cart.length === 0 ||
+                      (paymentMethod !== "credit" && receivedAmount < totals.total)
+                    }
                   >
-                    <span>
-                      {change < 0
-                        ? "المبلغ الناقص"
-                        : paymentMethod === "cash"
-                          ? "الزيادة النقدية كدخل إضافي"
-                          : "الزيادة كدخل إضافي"}
-                    </span>
-                    <span dir="ltr" className="tabular-nums">
-                      {Math.abs(change).toFixed(2)}
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-2 border-s-4 border-warning bg-warning-soft p-4 text-warning-foreground">
-                  <div className="flex items-center gap-2 font-bold">
-                    <RotateCcw className="size-4" />
-                    بيع آجل
-                  </div>
-                  <p className="text-sm">
-                    {selectedCustomer ? selectedCustomer.name : "لم يتم اختيار عميل"}
-                  </p>
-                </div>
-              )}
-              <Button
-                className={cn(
-                  "w-full min-h-14 text-base",
-                  paymentMethod === "credit"
-                    ? "bg-warning text-warning-foreground hover:bg-warning/90"
-                    : "bg-success text-success-foreground hover:bg-success/90",
-                )}
-                onClick={() => postSale()}
-                disabled={
-                  isPosting ||
-                  cart.length === 0 ||
-                  (paymentMethod !== "credit" && receivedAmount < totals.total)
-                }
-              >
-                <CheckCircle2 />
-                {isPosting
-                  ? "جارٍ إتمام البيع…"
-                  : paymentMethod === "credit"
-                    ? "إتمام البيع الآجل وطباعة"
-                    : "إتمام البيع وطباعة"}
-              </Button>
-              <Button
-                variant="outline"
-                className="w-full min-h-12"
-                onClick={() => postSale(false)}
-                disabled={
-                  isPosting ||
-                  cart.length === 0 ||
-                  (paymentMethod !== "credit" && receivedAmount < totals.total)
-                }
-              >
-                ترحيل الفاتورة بدون طباعة
-              </Button>
-              {lastInvoice ? (
-                <Button variant="outline" className="w-full min-h-12" asChild>
-                  <a
-                    href={buildWhatsAppUrl(lastInvoice.text)}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    <CheckCircle2 className="size-4" />
+                    {isPosting
+                      ? "جارٍ إتمام البيع…"
+                      : paymentMethod === "credit"
+                        ? "إتمام البيع الآجل وطباعة"
+                        : "إتمام البيع وطباعة"}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    className="h-10 w-full rounded-md border-primary/45 bg-secondary text-xs font-semibold text-primary shadow-2xs hover:bg-primary hover:text-primary-foreground"
+                    onClick={() => postSale(false)}
+                    disabled={
+                      isPosting ||
+                      cart.length === 0 ||
+                      (paymentMethod !== "credit" && receivedAmount < totals.total)
+                    }
                   >
-                    مشاركة الفاتورة #{lastInvoice.number} عبر واتساب
-                  </a>
-                </Button>
-              ) : (
-                <Button variant="outline" className="w-full min-h-12" disabled>
-                  مشاركة الفاتورة عبر واتساب
-                </Button>
-              )}
-              <Button
-                variant="outline"
-                className="w-full min-h-12"
-                disabled={!lastInvoice || sharingPdf}
-                onClick={() => shareFile("pdf")}
-              >
-                {sharingPdf ? "جارٍ تجهيز الفاتورة…" : "مشاركة أو تنزيل الفاتورة PDF"}
-              </Button>
-              <Button
-                variant="outline"
-                className="w-full min-h-12"
-                disabled={!lastInvoice || sharingPdf}
-                onClick={() => shareFile("image")}
-              >
-                مشاركة أو تنزيل الفاتورة صورة
-              </Button>
-            </aside>
+                    ترحيل الفاتورة بدون طباعة
+                  </Button>
+                </div>
+
+                {/* Compact Colored Post-Sale Share Row */}
+                <div className="grid grid-cols-3 gap-1.5 border-t border-border/70 pt-2">
+                  {lastInvoice ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7 rounded-md border-success/40 bg-success-soft px-1 text-[11px] font-semibold text-success hover:bg-success/20 hover:text-success"
+                      asChild
+                    >
+                      <a
+                        href={buildWhatsAppUrl(lastInvoice.text)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`مشاركة الفاتورة #${lastInvoice.number} عبر واتساب`}
+                      >
+                        واتساب
+                      </a>
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7 rounded-md border-success/40 bg-success-soft px-1 text-[11px] font-semibold text-success"
+                      disabled
+                      aria-label="مشاركة الفاتورة عبر واتساب"
+                    >
+                      واتساب
+                    </Button>
+                  )}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 rounded-md border-destructive/35 bg-danger-soft px-1 text-[11px] font-semibold text-destructive hover:bg-destructive/15 hover:text-destructive"
+                    disabled={!lastInvoice || sharingPdf}
+                    onClick={() => shareFile("pdf")}
+                    aria-label="مشاركة أو تنزيل الفاتورة PDF"
+                  >
+                    {sharingPdf ? "جارٍ…" : "PDF"}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 rounded-md border-accent-foreground/25 bg-accent px-1 text-[11px] font-semibold text-accent-foreground hover:bg-accent/80 hover:text-accent-foreground"
+                    disabled={!lastInvoice || sharingPdf}
+                    onClick={() => shareFile("image")}
+                    aria-label="مشاركة أو تنزيل الفاتورة صورة"
+                  >
+                    صورة
+                  </Button>
+                </div>
+              </div>
+            </section>
           </div>
         </main>
+
+        {cart.length > 0 && (
+          <div className="fixed inset-x-0 bottom-0 z-20 flex items-center justify-between gap-3 border-t border-border bg-card/95 px-4 py-2.5 shadow-lg backdrop-blur lg:hidden">
+            <div className="min-w-0">
+              <div className="text-[11px] text-muted-foreground">الإجمالي ({cart.length} صنف)</div>
+              <div dir="ltr" className="truncate text-start text-base font-bold tabular-nums">
+                {formatMoney(totals.total)}
+              </div>
+            </div>
+            <Button
+              size="default"
+              className={cn(
+                "shrink-0 px-5 font-semibold",
+                paymentMethod === "credit"
+                  ? "bg-warning text-warning-foreground hover:bg-warning/90"
+                  : "bg-success text-success-foreground hover:bg-success/90",
+              )}
+              onClick={() => postSale()}
+              disabled={isPosting || (paymentMethod !== "credit" && receivedAmount < totals.total)}
+            >
+              <CheckCircle2 className="size-4" />
+              {isPosting
+                ? "جارٍ الحفظ…"
+                : paymentMethod === "credit"
+                  ? "إتمام الآجل"
+                  : "إتمام البيع"}
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* Customer Dialog */}
@@ -1673,7 +1977,7 @@ function QuickSaleScreen() {
                   setShowCustomerDialog(false);
                 }}
               >
-                <User className="h-4 w-4 mr-2" /> نقدي (بدون عميل)
+                <User className="me-2 size-4" /> نقدي (بدون عميل)
               </Button>
               {offline && (
                 <p className="text-sm text-muted-foreground">
@@ -1880,6 +2184,7 @@ function QuickSaleScreen() {
           </div>
         </DialogContent>
       </Dialog>
+      {confirmDialog}
     </AppShell>
   );
 }

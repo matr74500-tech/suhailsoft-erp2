@@ -1,3 +1,4 @@
+import { useConfirmDialog } from "@/components/ConfirmDialog";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -61,6 +62,7 @@ function SalesRepsPage() {
   const { canAction, can } = useAuth();
   const { products } = useInventory();
 
+  const { confirmAction, confirmDialog } = useConfirmDialog();
   const [reps, setReps] = useState<SalesRep[]>([]);
   const [commissions, setCommissions] = useState<RepCommission[]>([]);
   const [priceCategories, setPriceCategories] = useState<PriceCategory[]>([]);
@@ -219,7 +221,15 @@ function SalesRepsPage() {
   }
 
   async function deleteRep(id: string) {
-    if (!confirm("تأكيد حذف المندوب؟")) return;
+    if (
+      !(await confirmAction({
+        title: "تأكيد حذف المندوب؟",
+        description: "سيتم حذف سجل المندوب من قائمة المناديب.",
+        confirmLabel: "حذف المندوب",
+        variant: "destructive",
+      }))
+    )
+      return;
     const { error } = await supabase.rpc("delete_sales_representative", { _id: id });
     if (error) toast.error(`تعذر الحذف: ${error.message}`);
     else {
@@ -298,7 +308,15 @@ function SalesRepsPage() {
       toast.error("ليس لديك صلاحية دفع العمولات");
       return;
     }
-    if (!confirm(`تأكيد دفع عمولة قدرها ${commission.commission_amount} للمندوب؟`)) return;
+    if (
+      !(await confirmAction({
+        title: "تأكيد دفع العمولة؟",
+        description: `سيتم تسجيل دفع عمولة قدرها ${commission.commission_amount} للمندوب وإنشاء حركة صندوق.`,
+        confirmLabel: "تأكيد الدفع",
+        variant: "warning",
+      }))
+    )
+      return;
     setBusy(true);
     try {
       const { error } = await supabase.rpc("pay_rep_commission", {
@@ -369,16 +387,16 @@ function SalesRepsPage() {
         <Tabs defaultValue="reps" onValueChange={setActiveTab} className="w-full">
           <TabsList className="flex-wrap">
             <TabsTrigger value="reps">
-              <Users className="size-4 mr-2" /> المناديب
+              <Users className="size-4 me-2" /> المناديب
             </TabsTrigger>
             <TabsTrigger value="commissions">
-              <Percent className="size-4 mr-2" /> العمولات
+              <Percent className="size-4 me-2" /> العمولات
             </TabsTrigger>
             <TabsTrigger value="price_categories">
-              <BadgeDollarSign className="size-4 mr-2" /> فئات الأسعار
+              <BadgeDollarSign className="size-4 me-2" /> فئات الأسعار
             </TabsTrigger>
             <TabsTrigger value="free_prices">
-              <Tag className="size-4 mr-2" /> السعر الحر
+              <Tag className="size-4 me-2" /> السعر الحر
             </TabsTrigger>
           </TabsList>
 
@@ -553,7 +571,7 @@ function SalesRepsPage() {
                         busy || !canAction("sales_reps.manage") || !calcRepId || !calcInvoiceId
                       }
                     >
-                      <Percent className="size-4 mr-2" /> حساب العمولة
+                      <Percent className="size-4 me-2" /> حساب العمولة
                     </Button>
                   </div>
                 </div>
@@ -782,7 +800,7 @@ function SalesRepsPage() {
                         !freePriceValue
                       }
                     >
-                      <Tag className="size-4 mr-2" /> تعيين السعر الحر
+                      <Tag className="size-4 me-2" /> تعيين السعر الحر
                     </Button>
                   </div>
                 </div>
@@ -834,6 +852,7 @@ function SalesRepsPage() {
           </TabsContent>
         </Tabs>
       </div>
+      {confirmDialog}
     </AppShell>
   );
 }

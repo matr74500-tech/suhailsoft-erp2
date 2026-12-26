@@ -61,15 +61,27 @@ export default defineConfig({
           ],
         },
         manifest: {
+          id: "/",
           name: "Smart Inventory ERP",
           short_name: "Smart Inv",
           description: "نظام إدارة المخزون ونقاط البيع",
           start_url: "/",
+          scope: "/",
           display: "standalone",
           orientation: "any",
           background_color: "#f8fafc",
           theme_color: "#0f172a",
-          icons: [{ src: "/favicon.ico", sizes: "any", type: "image/x-icon", purpose: "any" }],
+          icons: [
+            { src: "/favicon.ico", sizes: "any", type: "image/x-icon", purpose: "any" },
+            { src: "/pwa-192x192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+            { src: "/pwa-512x512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+            {
+              src: "/pwa-maskable-512x512.png",
+              sizes: "512x512",
+              type: "image/png",
+              purpose: "maskable",
+            },
+          ],
         },
       }).map((plugin) => ({
         ...plugin,

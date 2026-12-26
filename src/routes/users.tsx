@@ -1,3 +1,4 @@
+import { useConfirmDialog } from "@/components/ConfirmDialog";
 import { SettingsNav } from "@/components/SettingsNav";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
@@ -44,6 +45,7 @@ const ROLE_HINTS: Record<Role, string> = {
 
 function UsersPage() {
   const { session, can } = useAuth();
+  const { confirmAction, confirmDialog } = useConfirmDialog();
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [addOpen, setAddOpen] = useState(false);
@@ -126,7 +128,15 @@ function UsersPage() {
   }
 
   async function onDelete(u: Row) {
-    if (!confirm(`حذف المستخدم ${u.username}؟`)) return;
+    if (
+      !(await confirmAction({
+        title: `حذف المستخدم ${u.username}؟`,
+        description: "سيفقد المستخدم إمكانية الدخول إلى النظام فورًا.",
+        confirmLabel: "حذف المستخدم",
+        variant: "destructive",
+      }))
+    )
+      return;
     try {
       await remove({ data: { userId: u.id } });
       toast.success("تم الحذف");
@@ -244,6 +254,7 @@ function UsersPage() {
           </form>
         </DialogContent>
       </Dialog>
+      {confirmDialog}
     </AppShell>
   );
 }

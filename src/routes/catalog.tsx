@@ -136,7 +136,12 @@ function CatalogPage() {
             >
               <div className="aspect-square w-full rounded-md bg-muted overflow-hidden grid place-items-center mb-2">
                 {p.image_url ? (
-                  <img src={p.image_url} alt={p.name} className="size-full object-contain" />
+                  <img
+                    src={p.image_url}
+                    alt={p.name}
+                    referrerPolicy="no-referrer"
+                    className="size-full object-contain"
+                  />
                 ) : (
                   <Package className="size-10 text-muted-foreground" />
                 )}

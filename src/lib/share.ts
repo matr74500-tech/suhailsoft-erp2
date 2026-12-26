@@ -1,6 +1,3 @@
-import { jsPDF } from "jspdf";
-import html2canvas from "html2canvas";
-
 export type SharePayload = {
   title: string;
   text: string;
@@ -68,6 +65,7 @@ export async function generateStatementPDF(
   currency: string = "ر.ي",
   shopName: string = "متجري",
 ): Promise<Blob> {
+  const { jsPDF } = await import("jspdf");
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
   const pageWidth = doc.internal.pageSize.getWidth();
   const margin = 15;
@@ -196,6 +194,7 @@ export async function generateStatementImage(
   element: HTMLElement,
   filename: string,
 ): Promise<Blob> {
+  const { default: html2canvas } = await import("html2canvas");
   const canvas = await html2canvas(element, {
     scale: 2,
     useCORS: true,

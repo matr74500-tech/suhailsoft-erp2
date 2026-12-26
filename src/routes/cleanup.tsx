@@ -1,3 +1,4 @@
+import { useConfirmDialog } from "@/components/ConfirmDialog";
 import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { toast } from "sonner";
@@ -68,6 +69,7 @@ const scopes = [
 
 function CleanupPage() {
   const { t } = useTranslation();
+  const { confirmAction, confirmDialog } = useConfirmDialog();
   const [scope, setScope] = useState("");
   const [warehouseId, setWarehouseId] = useState("");
   const [confirmText, setConfirmText] = useState("");
@@ -112,14 +114,12 @@ function CleanupPage() {
       ? warehouses.find((warehouse) => warehouse.id === warehouseId)?.name
       : selectedScope.label;
     if (
-      !window.confirm(
-        t("cleanupConfirm") +
-          " " +
-          selectedScope.label +
-          (target ? " — " + target : "") +
-          ".\n" +
-          t("cleanupConfirmUndo"),
-      )
+      !(await confirmAction({
+        title: `${t("cleanupConfirm")} ${selectedScope.label}`,
+        description: `${target ? `${target} — ` : ""}${t("cleanupConfirmUndo")}`,
+        confirmLabel: "تأكيد التنفيذ",
+        variant: "destructive",
+      }))
     ) {
       return;
     }
@@ -226,6 +226,7 @@ function CleanupPage() {
           {busy ? t("executing") : t("executeCleanup")}
         </Button>
       </section>
+      {confirmDialog}
     </AppShell>
   );
 }

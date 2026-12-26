@@ -1,8 +1,9 @@
+import { useConfirmDialog } from "@/components/ConfirmDialog";
 import { matchesSearch } from "@/lib/arabic";
 import { useEffect, useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { searchRecordId } from "@/lib/dashboard-search";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { ArrowUpLeft, Eye, Package, Pencil, Plus, ShoppingBag, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { useInventory } from "@/hooks/use-inventory";
 import { useAuth } from "@/lib/use-auth";
 import { supabase } from "@/integrations/supabase/client";
@@ -50,13 +58,15 @@ type ProductSupplier = Tables<"product_suppliers">;
 
 function SuppliersPage() {
   const { supplierId: supplierTarget } = Route.useSearch();
+  const { confirmAction, confirmDialog } = useConfirmDialog();
   const [foundSupplier, setFoundSupplier] = useState<Supplier | null>(null);
   const { products } = useInventory();
-  const { canAction, session } = useAuth();
+  const { canAction, canPage, session } = useAuth();
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [directoryQuery, setDirectoryQuery] = useState("");
   const [directoryStatus, setDirectoryStatus] = useState("all");
   const [productSuppliers, setProductSuppliers] = useState<ProductSupplier[]>([]);
+  const [inspectedSupplier, setInspectedSupplier] = useState<Supplier | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
@@ -225,7 +235,15 @@ function SuppliersPage() {
   }
 
   async function archiveSupplier(supplier: Supplier) {
-    if (!window.confirm(`أرشفة المورد "${supplier.name}"؟`)) return;
+    if (
+      !(await confirmAction({
+        title: `أرشفة المورد "${supplier.name}"؟`,
+        description: "سيتم إخفاء المورد من القائمة النشطة مع الاحتفاظ ببياناته المرتبطة.",
+        confirmLabel: "أرشفة المورد",
+        variant: "destructive",
+      }))
+    )
+      return;
     const { error } = await supabase.rpc("archive_supplier", { _id: supplier.id });
     if (error) {
       toast.error(`تعذر أرشفة المورد: ${error.message}`);
@@ -393,34 +411,69 @@ function SuppliersPage() {
                   <option value="active">نشط</option>
                   <option value="archived">مؤرشف</option>
                 </select>
-                <span role="status" className="text-sm text-muted-foreground">
-                  {listedSuppliers.length} مورد مطابق
-                </span>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground sm:col-span-2 tabular-nums">
+                  <span role="status">{listedSuppliers.length} مورد مطابق</span>
+                  <span>
+                    نشط:{" "}
+                    <strong className="text-foreground">
+                      {listedSuppliers.filter((s) => s.active).length}
+                    </strong>
+                  </span>
+                  <span>
+                    أصناف مرتبطة:{" "}
+                    <strong className="text-foreground">
+                      {
+                        new Set(
+                          productSuppliers
+                            .filter((ps) => listedSuppliers.some((s) => s.id === ps.supplier_id))
+                            .map((ps) => ps.product_id),
+                        ).size
+                      }
+                    </strong>
+                  </span>
+                </div>
               </div>
             )}
             {listedSuppliers.map((supplier) => (
-              <div key={supplier.id} className="flex items-center gap-2 py-3">
-                <div className="flex-1">
+              <div
+                key={supplier.id}
+                onClick={() => setInspectedSupplier(supplier)}
+                className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-3 transition-colors hover:bg-muted/40"
+              >
+                <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2">
-                    <strong>{supplier.name}</strong>
+                    <strong className="truncate">{supplier.name}</strong>
                     {supplier.code && (
                       <Badge variant="outline" className="text-xs px-2 py-1">
                         {supplier.code}
                       </Badge>
                     )}
                   </div>
-                  <div className="text-xs text-muted-foreground">
+                  <div className="text-xs text-muted-foreground truncate">
                     {supplier.phone} · {supplier.address}
                   </div>
                 </div>
                 {!supplier.active && <span className="text-xs text-muted-foreground">مؤرشف</span>}
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label={`معاينة ${supplier.name}`}
+                  title="بطاقة المورد السريعة"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setInspectedSupplier(supplier);
+                  }}
+                >
+                  <Eye className="size-4 text-muted-foreground" />
+                </Button>
                 {supplier.active && (
                   <Button
                     size="icon"
                     variant="ghost"
                     aria-label="تعديل المورد"
                     disabled={!canAction("suppliers.manage")}
-                    onClick={() => {
+                    onClick={(event) => {
+                      event.stopPropagation();
                       setEditingId(supplier.id);
                       setName(supplier.name);
                       setCode(supplier.code ?? "");
@@ -438,7 +491,10 @@ function SuppliersPage() {
                     variant="ghost"
                     aria-label="أرشفة المورد"
                     disabled={!canAction("suppliers.manage")}
-                    onClick={() => void archiveSupplier(supplier)}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void archiveSupplier(supplier);
+                    }}
                   >
                     <Trash2 className="size-4 text-destructive" />
                   </Button>
@@ -550,6 +606,111 @@ function SuppliersPage() {
           </div>
         </section>
       </div>
+      <Sheet
+        open={Boolean(inspectedSupplier)}
+        onOpenChange={(open) => !open && setInspectedSupplier(null)}
+      >
+        <SheetContent side="left" className="w-full overflow-y-auto sm:max-w-md">
+          <SheetHeader>
+            <SheetTitle>{inspectedSupplier?.name}</SheetTitle>
+            <SheetDescription>
+              {inspectedSupplier?.phone || "بدون هاتف"}
+              {inspectedSupplier?.address ? ` · ${inspectedSupplier.address}` : ""}
+            </SheetDescription>
+          </SheetHeader>
+          {inspectedSupplier && (
+            <div className="mt-4 space-y-4 text-sm">
+              <div className="rounded-xl border border-border bg-muted/30 p-3 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">الرمز</span>
+                  <span className="font-mono font-semibold">{inspectedSupplier.code || "—"}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">الحالة</span>
+                  <Badge variant={inspectedSupplier.active ? "secondary" : "outline"}>
+                    {inspectedSupplier.active ? "نشط" : "مؤرشف"}
+                  </Badge>
+                </div>
+                {inspectedSupplier.notes && (
+                  <div className="border-t border-border/60 pt-2 text-xs text-muted-foreground">
+                    ملاحظات: {inspectedSupplier.notes}
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <h4 className="flex items-center gap-1.5 font-bold">
+                  <Package className="size-4 text-primary" />
+                  الأصناف المرتبطة بالمورد
+                </h4>
+                {productSuppliers.filter((m) => m.supplier_id === inspectedSupplier.id).length ===
+                0 ? (
+                  <div className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
+                    لا توجد أصناف مربوطة بهذا المورد بعد.
+                  </div>
+                ) : (
+                  <div className="divide-y rounded-lg border border-border overflow-hidden text-xs">
+                    {productSuppliers
+                      .filter((m) => m.supplier_id === inspectedSupplier.id)
+                      .map((m) => {
+                        const prod = products.find((p) => p.id === m.product_id);
+                        return (
+                          <div
+                            key={`${m.product_id}-${m.supplier_id}`}
+                            className="flex items-center justify-between px-3 py-2"
+                          >
+                            <div>
+                              <div className="font-semibold">{prod?.name ?? "صنف"}</div>
+                              <div className="text-muted-foreground">
+                                {m.supplier_sku ? `كود المورد: ${m.supplier_sku}` : ""}
+                                {m.is_primary ? " · مورد أساسي" : ""}
+                              </div>
+                            </div>
+                            <span className="font-bold tabular-nums">
+                              {m.last_cost ? formatMoney(m.last_cost) : "—"}
+                            </span>
+                          </div>
+                        );
+                      })}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-2 border-t border-border pt-3">
+                {inspectedSupplier.active && canAction("suppliers.manage") && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const s = inspectedSupplier;
+                      setInspectedSupplier(null);
+                      setEditingId(s.id);
+                      setName(s.name);
+                      setCode(s.code ?? "");
+                      setPhone(s.phone);
+                      setAddress(s.address);
+                      setSupplierNotes(s.notes ?? "");
+                    }}
+                  >
+                    <Pencil className="size-3.5 me-1.5" />
+                    تعديل البيانات
+                  </Button>
+                )}
+                {canPage("purchases") && (
+                  <Button asChild size="sm">
+                    <Link to="/purchases" search={{ supplierName: inspectedSupplier.name }}>
+                      <ShoppingBag className="size-3.5 me-1.5" />
+                      فاتورة مشتريات
+                      <ArrowUpLeft className="size-3.5 ms-1" />
+                    </Link>
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+        </SheetContent>
+      </Sheet>
+      {confirmDialog}
     </AppShell>
   );
 }

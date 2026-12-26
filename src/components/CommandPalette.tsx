@@ -38,10 +38,20 @@ import {
   TrendingUp,
   Calendar,
   ClipboardList,
+  Scale,
+  ChartNoAxesCombined,
 } from "lucide-react";
-import { useNavigate, useLocation } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { useAuth } from "@/lib/use-auth";
 import { pageForPath } from "@/lib/permissions";
+import { ADMIN_ONLY, APP_NAV } from "@/components/app-navigation";
+import {
+  SECTIONS,
+  SECTION_DETAILS,
+  isModuleSectionId,
+  sectionForPath,
+  sectionHubPath,
+} from "@/lib/app-sections";
 
 interface CommandItemData {
   label: string;
@@ -312,9 +322,22 @@ const COMMANDS: CommandItemData[] = [
 export function CommandPalette() {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
-  const location = useLocation();
-  const { canPage } = useAuth();
+  const { canPage, can } = useAuth();
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const filteredSections = useMemo(
+    () =>
+      SECTIONS.filter((section) => {
+        if (section.id === "home" || !isModuleSectionId(section.id)) return false;
+        return APP_NAV.some(
+          (item) =>
+            sectionForPath(item.to) === section.id &&
+            canPage(pageForPath(item.to)) &&
+            (!ADMIN_ONLY.includes(item.to) || can("admin")),
+        );
+      }),
+    [canPage, can],
+  );
 
   const filteredCommands = useMemo(
     () => COMMANDS.filter((cmd) => canPage(pageForPath(cmd.to))),
@@ -345,7 +368,7 @@ export function CommandPalette() {
 
   useEffect(() => {
     if (open) {
-      setTimeout(() => inputRef.current?.focus(), 50);
+      setTimeout(() => inputRef.current?.focus(), 20);
     }
   }, [open]);
 
@@ -358,10 +381,62 @@ export function CommandPalette() {
           <DialogTitle>التنقل السريع</DialogTitle>
         </DialogHeader>
         <Command className="w-full max-w-2xl">
-          <CommandInput ref={inputRef} placeholder="ابحث عن صفحة أو إجراء…" className="text-lg" />
+          <CommandInput
+            ref={inputRef}
+            placeholder="ابحث عن قسم أو صفحة أو إجراء…"
+            className="text-lg"
+          />
           <CommandList>
             <CommandEmpty>لا توجد نتائج</CommandEmpty>
-            <CommandGroup heading="التنقل السريع">
+            {filteredSections.length > 0 && (
+              <CommandGroup heading="بوابات الأقسام">
+                {filteredSections.map((section) => {
+                  const detail = isModuleSectionId(section.id) ? SECTION_DETAILS[section.id] : null;
+                  const SectionIcon =
+                    section.id === "sales" ? (
+                      <ShoppingCart className="h-4 w-4" />
+                    ) : section.id === "purchases" ? (
+                      <Truck className="h-4 w-4" />
+                    ) : section.id === "inventory" ? (
+                      <Boxes className="h-4 w-4" />
+                    ) : section.id === "finance" ? (
+                      <Wallet className="h-4 w-4" />
+                    ) : section.id === "accounting" ? (
+                      <Scale className="h-4 w-4" />
+                    ) : section.id === "reports" ? (
+                      <ChartNoAxesCombined className="h-4 w-4" />
+                    ) : (
+                      <Settings className="h-4 w-4" />
+                    );
+                  return (
+                    <CommandItem
+                      key={section.id}
+                      value={`بوابة ${section.label} ${detail?.description ?? ""}`}
+                      onSelect={() => {
+                        navigate({ to: sectionHubPath(section.id) as never });
+                        setOpen(false);
+                      }}
+                      className="py-2.5"
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-muted">
+                          {SectionIcon}
+                        </div>
+                        <div className="flex-1 text-right">
+                          <div className="font-semibold">بوابة {section.label}</div>
+                          {detail && (
+                            <div className="line-clamp-1 text-xs text-muted-foreground">
+                              {detail.description}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </CommandItem>
+                  );
+                })}
+              </CommandGroup>
+            )}
+            <CommandGroup heading="الشاشات والإجراءات">
               {filteredCommands.map((cmd) => (
                 <CommandItem
                   key={cmd.to}

@@ -11,10 +11,11 @@ type VatReturnData = {
 
 import { useState, useEffect } from "react";
 import { createFileRoute } from "@tanstack/react-router";
+import { Loader2 } from "lucide-react";
+import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
+import { EmptyState, PageHeader } from "@/components/PageState";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { formatMoney } from "@/lib/money";
@@ -54,13 +55,18 @@ function VatReturnPage() {
   const [yearId, setYearId] = useState("");
   const [periodId, setPeriodId] = useState("");
   const [data, setData] = useState<VatReturnData | null>(null);
+  const [calculating, setCalculating] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     supabase
       .from("fiscal_years")
       .select("*")
       .order("start_date", { ascending: false })
-      .then(({ data }) => setYears(data ?? []));
+      .then(({ data, error }) => {
+        if (error) toast.error(`تعذر تحميل السنوات المالية: ${error.message}`);
+        else setYears(data ?? []);
+      });
   }, []);
 
   useEffect(() => {
@@ -71,76 +77,108 @@ function VatReturnPage() {
         .eq("fiscal_year_id", yearId)
         .eq("status", "open")
         .order("period_number")
-        .then(({ data }) => setPeriods(data ?? []));
+        .then(({ data, error }) => {
+          if (error) toast.error(`تعذر تحميل الفترات المالية: ${error.message}`);
+          else setPeriods(data ?? []);
+        });
     }
   }, [yearId]);
 
   async function calculate() {
     if (!periodId) return;
-    const { data: pd } = await supabase
-      .from("fiscal_periods")
-      .select("*")
-      .eq("id", periodId)
-      .single();
-    if (!pd) return;
+    setCalculating(true);
+    try {
+      const { data: pd, error: pdError } = await supabase
+        .from("fiscal_periods")
+        .select("*")
+        .eq("id", periodId)
+        .single();
+      if (pdError || !pd) {
+        toast.error(
+          pdError ? `تعذر تحميل الفترة المالية: ${pdError.message}` : "الفترة غير موجودة",
+        );
+        return;
+      }
 
-    const { data: sales } = await supabase
-      .from("journal_lines")
-      .select("debit_base, credit_base, accounts!inner(code, account_type)")
-      .eq("journal_entries.status", "posted")
-      .gte("journal_entries.entry_date", pd.start_date)
-      .lte("journal_entries.entry_date", pd.end_date)
-      .in("accounts.code", ["4000"]);
+      const [salesRes, purchasesRes] = await Promise.all([
+        supabase
+          .from("journal_lines")
+          .select("debit_base, credit_base, accounts!inner(code, account_type)")
+          .eq("journal_entries.status", "posted")
+          .gte("journal_entries.entry_date", pd.start_date)
+          .lte("journal_entries.entry_date", pd.end_date)
+          .in("accounts.code", ["4000"]),
+        supabase
+          .from("journal_lines")
+          .select("debit_base, credit_base, accounts!inner(code, account_type)")
+          .eq("journal_entries.status", "posted")
+          .gte("journal_entries.entry_date", pd.start_date)
+          .lte("journal_entries.entry_date", pd.end_date)
+          .in("accounts.code", ["1300"]),
+      ]);
 
-    const { data: purchases } = await supabase
-      .from("journal_lines")
-      .select("debit_base, credit_base, accounts!inner(code, account_type)")
-      .eq("journal_entries.status", "posted")
-      .gte("journal_entries.entry_date", pd.start_date)
-      .lte("journal_entries.entry_date", pd.end_date)
-      .in("accounts.code", ["1300"]);
+      if (salesRes.error) {
+        toast.error(`تعذر احتساب ضريبة المبيعات: ${salesRes.error.message}`);
+        return;
+      }
+      if (purchasesRes.error) {
+        toast.error(`تعذر احتساب ضريبة المشتريات: ${purchasesRes.error.message}`);
+        return;
+      }
 
-    const salesVatable = (sales ?? []).reduce(
-      (s, l) => s + (l.credit_base || 0) - (l.debit_base || 0),
-      0,
-    );
-    const outputTax = salesVatable * 0.15;
-    const purchasesVatable = (purchases ?? []).reduce(
-      (s, l) => s + (l.debit_base || 0) - (l.credit_base || 0),
-      0,
-    );
-    const inputTax = purchasesVatable * 0.15;
+      const salesVatable = (salesRes.data ?? []).reduce(
+        (s, l) => s + (l.credit_base || 0) - (l.debit_base || 0),
+        0,
+      );
+      const outputTax = salesVatable * 0.15;
+      const purchasesVatable = (purchasesRes.data ?? []).reduce(
+        (s, l) => s + (l.debit_base || 0) - (l.credit_base || 0),
+        0,
+      );
+      const inputTax = purchasesVatable * 0.15;
 
-    setData({
-      period_from: pd.start_date,
-      period_to: pd.end_date,
-      sales_vatable: salesVatable,
-      sales_exempt: 0,
-      output_tax: outputTax,
-      purchases_vatable: purchasesVatable,
-      input_tax: inputTax,
-      net_tax_due: outputTax - inputTax,
-    });
+      setData({
+        period_from: pd.start_date,
+        period_to: pd.end_date,
+        sales_vatable: salesVatable,
+        sales_exempt: 0,
+        output_tax: outputTax,
+        purchases_vatable: purchasesVatable,
+        input_tax: inputTax,
+        net_tax_due: outputTax - inputTax,
+      });
+    } finally {
+      setCalculating(false);
+    }
   }
 
   async function save() {
     if (!data || !periodId) return;
-    await supabase.from("vat_returns").upsert({
-      fiscal_year_id: yearId,
-      fiscal_period_id: periodId,
-      ...data,
-      status: "draft",
-    });
-    alert(t("saveDraftSuccess"));
+    setSaving(true);
+    try {
+      const { error } = await supabase.from("vat_returns").upsert({
+        fiscal_year_id: yearId,
+        fiscal_period_id: periodId,
+        ...data,
+        status: "draft",
+      });
+      if (error) {
+        toast.error(`تعذر حفظ المسودة: ${error.message}`);
+        return;
+      }
+      toast.success(t("saveDraftSuccess"));
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
     <AppShell title={t("vatReturn")}>
-      <div className="p-4 space-y-4">
-        <h1 className="text-xl font-bold">{t("vatReturn")}</h1>
-        <div className="flex gap-2">
+      <div className="space-y-5 p-4">
+        <PageHeader title={t("vatReturn")} />
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-3">
           <Select value={yearId} onValueChange={setYearId}>
-            <SelectTrigger className="w-48">
+            <SelectTrigger className="w-full sm:w-48">
               <SelectValue placeholder={t("year")} />
             </SelectTrigger>
             <SelectContent>
@@ -152,7 +190,7 @@ function VatReturnPage() {
             </SelectContent>
           </Select>
           <Select value={periodId} onValueChange={setPeriodId}>
-            <SelectTrigger className="w-48">
+            <SelectTrigger className="w-full sm:w-48">
               <SelectValue placeholder={t("period")} />
             </SelectTrigger>
             <SelectContent>
@@ -163,52 +201,64 @@ function VatReturnPage() {
               ))}
             </SelectContent>
           </Select>
-          <Button onClick={calculate}>{t("calculate")}</Button>
-          <Button onClick={save} disabled={!data}>
+          <Button onClick={() => void calculate()} disabled={!periodId || calculating}>
+            {calculating && <Loader2 className="size-4 animate-spin" />}
+            {t("calculate")}
+          </Button>
+          <Button variant="outline" onClick={() => void save()} disabled={!data || saving}>
+            {saving && <Loader2 className="size-4 animate-spin" />}
             {t("saveDraft")}
           </Button>
         </div>
-        {data && (
-          <div className="grid md:grid-cols-2 gap-4">
-            <div className="border p-4">
-              <h3 className="font-bold mb-2">{t("sales")}</h3>
-              <div className="flex justify-between">
-                <span>{t("vatVatable")}</span>
-                <span>{formatMoney(data.sales_vatable)}</span>
+
+        {!data ? (
+          <EmptyState
+            title="اختر السنة والفترة المالية ثم اضغط احتساب"
+            description="سيتم احتساب ضريبة المخرجات والمدخلات وصافي الضريبة المستحقة."
+          />
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="space-y-2 rounded-lg border border-border bg-card p-4">
+              <h3 className="font-bold">{t("sales")}</h3>
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">{t("vatVatable")}</span>
+                <span className="tabular-nums">{formatMoney(data.sales_vatable)}</span>
               </div>
-              <div className="flex justify-between">
-                <span>{t("vatExempt")}</span>
-                <span>{formatMoney(data.sales_exempt)}</span>
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">{t("vatExempt")}</span>
+                <span className="tabular-nums">{formatMoney(data.sales_exempt)}</span>
               </div>
-              <div className="flex justify-between font-bold">
+              <div className="flex justify-between border-t border-border pt-2 font-bold">
                 <span>{t("outputTax")}</span>
-                <span>{formatMoney(data.output_tax)}</span>
+                <span className="tabular-nums">{formatMoney(data.output_tax)}</span>
               </div>
             </div>
-            <div className="border p-4">
-              <h3 className="font-bold mb-2">{t("purchases")}</h3>
-              <div className="flex justify-between">
-                <span>{t("vatVatable")}</span>
-                <span>{formatMoney(data.purchases_vatable)}</span>
+            <div className="space-y-2 rounded-lg border border-border bg-card p-4">
+              <h3 className="font-bold">{t("purchases")}</h3>
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">{t("vatVatable")}</span>
+                <span className="tabular-nums">{formatMoney(data.purchases_vatable)}</span>
               </div>
-              <div className="flex justify-between font-bold">
+              <div className="flex justify-between border-t border-border pt-2 font-bold">
                 <span>{t("inputTax")}</span>
-                <span>{formatMoney(data.input_tax)}</span>
+                <span className="tabular-nums">{formatMoney(data.input_tax)}</span>
               </div>
             </div>
-            <div className="border p-4 md:col-span-2 bg-yellow-50">
-              <h3 className="font-bold mb-2">{t("summary")}</h3>
-              <div className="flex justify-between">
-                <span>{t("totalOutputTax")}</span>
-                <span>{formatMoney(data.output_tax)}</span>
+            <div className="space-y-2 rounded-lg border border-warning bg-warning-soft/70 p-4 md:col-span-2">
+              <h3 className="font-bold text-warning-foreground">{t("summary")}</h3>
+              <div className="flex justify-between text-sm">
+                <span className="text-warning-foreground/80">{t("totalOutputTax")}</span>
+                <span className="tabular-nums">{formatMoney(data.output_tax)}</span>
               </div>
-              <div className="flex justify-between">
-                <span>{t("totalInputTax")}</span>
-                <span>{formatMoney(data.input_tax)}</span>
+              <div className="flex justify-between text-sm">
+                <span className="text-warning-foreground/80">{t("totalInputTax")}</span>
+                <span className="tabular-nums">{formatMoney(data.input_tax)}</span>
               </div>
-              <div className="flex justify-between font-bold text-lg">
+              <div className="flex justify-between border-t border-warning/40 pt-2 text-lg font-bold">
                 <span>{t("netTaxDue")}</span>
-                <span className={data.net_tax_due >= 0 ? "text-red-600" : "text-green-600"}>
+                <span
+                  className={`tabular-nums ${data.net_tax_due >= 0 ? "text-destructive" : "text-success"}`}
+                >
                   {formatMoney(data.net_tax_due)}
                 </span>
               </div>

@@ -2,13 +2,22 @@ import { summarizeShiftByCurrency } from "@/lib/cash-history";
 import { CashAnalysisPanel } from "@/components/CashAnalysisPanel";
 import { FinancePageHeader } from "@/components/FinanceWorkspace";
 import { useEffect, useMemo, useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { format, addDays } from "date-fns";
+import { ExternalLink, Eye } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
+import { PointDatePresets } from "@/components/DateRangePresets";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/use-auth";
 import { errorMessage } from "@/lib/utils";
@@ -18,7 +27,7 @@ import { enqueueRpc } from "@/lib/offline/rpc-queue";
 import { formatMoney } from "@/lib/money";
 
 import { uniqueChannelName } from "@/lib/realtime";
-type ElectronicWalletRow = { id: string; name: string; current_balance: number | string };
+type ElectronicWalletRow = { id: string; name: string; current_balance: number | null };
 
 function ElectronicWalletClosure({ businessDate }: { businessDate: string }) {
   const [wallets, setWallets] = useState<ElectronicWalletRow[]>([]);
@@ -26,10 +35,10 @@ function ElectronicWalletClosure({ businessDate }: { businessDate: string }) {
   const [saving, setSaving] = useState(false);
 
   async function loadWallets() {
-    const { data } = await supabase
-      .from("wallets_with_balance" as never)
-      .select("id,name,current_balance");
-    setWallets((data ?? []) as unknown[] as ElectronicWalletRow[]);
+    const { data } = await supabase.from("wallets_with_balance").select("id,name,current_balance");
+    setWallets(
+      (data ?? []).filter((w): w is ElectronicWalletRow => Boolean(w.id) && Boolean(w.name)),
+    );
   }
   useEffect(() => {
     void loadWallets();
@@ -40,10 +49,11 @@ function ElectronicWalletClosure({ businessDate }: { businessDate: string }) {
     if (!wallet) return;
     const actual = actuals[walletId] ?? Number(wallet.current_balance ?? 0);
     setSaving(true);
-    const { error } = await supabase.rpc(
-      "reconcile_wallet_daily" as never,
-      { p_wallet_id: walletId, p_actual: actual, p_business_date: businessDate } as never,
-    );
+    const { error } = await supabase.rpc("reconcile_wallet_daily", {
+      p_wallet_id: walletId,
+      p_actual: actual,
+      p_business_date: businessDate,
+    });
     setSaving(false);
     if (error) {
       toast.error(error.message);
@@ -112,7 +122,7 @@ type CashClosing = Tables<"daily_cash_closings">;
 type CashShift = Tables<"cash_shifts">;
 
 function CashPage() {
-  const { canAction } = useAuth();
+  const { canAction, canPage } = useAuth();
   const { currencies } = useInventory();
   const [businessDate, setBusinessDate] = useState(() => format(new Date(), "yyyy-MM-dd"));
   const [transactions, setTransactions] = useState<CashTransaction[]>([]);
@@ -129,6 +139,7 @@ function CashPage() {
 
   // Shift (وردية) state.
   const [shifts, setShifts] = useState<CashShift[]>([]);
+  const [inspectedShift, setInspectedShift] = useState<CashShift | null>(null);
   const [shiftOpening, setShiftOpening] = useState<Record<string, string>>({});
   const [shiftCounted, setShiftCounted] = useState<Record<string, string>>({});
   const [shiftNotes, setShiftNotes] = useState("");
@@ -666,7 +677,16 @@ function CashPage() {
                 {closedShifts.slice(0, 10).map((shift) => (
                   <div
                     key={shift.id}
-                    className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setInspectedShift(shift)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setInspectedShift(shift);
+                      }
+                    }}
+                    className="flex flex-wrap items-center justify-between gap-2 py-2 px-1.5 rounded-md text-sm transition-colors hover:bg-muted/40 cursor-pointer"
                   >
                     <div>
                       <div className="font-medium">
@@ -678,17 +698,32 @@ function CashPage() {
                           : ""}
                       </div>
                     </div>
-                    <div className="text-xs">
-                      {Object.entries((shift.difference ?? {}) as Record<string, number>).map(
-                        ([code, diff]) => (
-                          <span
-                            key={code}
-                            className={Number(diff) === 0 ? "text-success" : "text-destructive"}
-                          >
-                            {code}: {Number(diff).toFixed(2)}{" "}
-                          </span>
-                        ),
-                      )}
+                    <div className="flex items-center gap-2 text-xs tabular-nums">
+                      <div>
+                        {Object.entries((shift.difference ?? {}) as Record<string, number>).map(
+                          ([code, diff]) => (
+                            <span
+                              key={code}
+                              className={Number(diff) === 0 ? "text-success" : "text-destructive"}
+                            >
+                              {code}: {Number(diff).toFixed(2)}{" "}
+                            </span>
+                          ),
+                        )}
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="size-7 shrink-0"
+                        aria-label="معاينة تفاصيل الوردية"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setInspectedShift(shift);
+                        }}
+                      >
+                        <Eye className="size-3.5 text-muted-foreground" />
+                      </Button>
                     </div>
                   </div>
                 ))}
@@ -698,19 +733,22 @@ function CashPage() {
         </section>
 
         <section className="rounded-xl bg-card p-5 shadow-card space-y-4">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div className="space-y-1">
-              <Label htmlFor="cash-business-date">تاريخ العمل</Label>
-              <Input
-                id="cash-business-date"
-                type="date"
-                value={businessDate}
-                onChange={(event) => setBusinessDate(event.target.value)}
-              />
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div className="space-y-1">
+                <Label htmlFor="cash-business-date">تاريخ العمل</Label>
+                <Input
+                  id="cash-business-date"
+                  type="date"
+                  value={businessDate}
+                  onChange={(event) => setBusinessDate(event.target.value)}
+                />
+              </div>
+              <Button onClick={closeDay} disabled={loading || busy || !canAction("cash.close")}>
+                {busy ? "جارٍ حفظ الإقفال…" : "حفظ الإقفال اليومي"}
+              </Button>
             </div>
-            <Button onClick={closeDay} disabled={loading || busy || !canAction("cash.close")}>
-              {busy ? "جارٍ حفظ الإقفال…" : "حفظ الإقفال اليومي"}
-            </Button>
+            <PointDatePresets value={businessDate} onChange={setBusinessDate} />
           </div>
           {!canAction("cash.close") && (
             <p className="text-sm text-muted-foreground">
@@ -811,54 +849,57 @@ function CashPage() {
                 المبالغ تشمل المبيعات والمرتجعات والسندات والأعمال النقدية المعتمدة.
               </p>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2 lg:max-w-xl">
-              <div className="space-y-1">
-                <Label htmlFor="cash-history-date">التاريخ</Label>
-                <Input
-                  id="cash-history-date"
-                  type="date"
-                  value={businessDate}
-                  onChange={(event) => setBusinessDate(event.target.value)}
-                />
+            <div className="space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2 lg:max-w-xl">
+                <div className="space-y-1">
+                  <Label htmlFor="cash-history-date">التاريخ</Label>
+                  <Input
+                    id="cash-history-date"
+                    type="date"
+                    value={businessDate}
+                    onChange={(event) => setBusinessDate(event.target.value)}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="cash-history-type">نوع الحركة</Label>
+                  <select
+                    id="cash-history-type"
+                    value={typeFilter}
+                    onChange={(event) => setTypeFilter(event.target.value)}
+                    className="h-11 w-full rounded-md border bg-card px-3 text-sm font-medium"
+                  >
+                    <option value="all">كل الحركات</option>
+                    <option value="sale">فواتير البيع</option>
+                    <option value="return">مرتجعات البيع</option>
+                    <option value="voucher">السندات النقدية</option>
+                    <option value="service_order">الأعمال والخدمات</option>
+                    <option value="in">المقبوضات فقط</option>
+                    <option value="out">المدفوعات فقط</option>
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="cash-history-currency">عملة الحركة</Label>
+                  <select
+                    id="cash-history-currency"
+                    className="h-11 w-full rounded-md border bg-card px-3 text-sm"
+                    value={currencyFilter}
+                    onChange={(event) => setCurrencyFilter(event.target.value)}
+                  >
+                    <option value="all">كل العملات</option>
+                    {[
+                      ...new Set([
+                        ...historyCurrencies,
+                        ...(currencyFilter === "all" ? [] : [currencyFilter]),
+                      ]),
+                    ].map((code) => (
+                      <option key={code} value={code}>
+                        {code}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
-              <div className="space-y-1">
-                <Label htmlFor="cash-history-type">نوع الحركة</Label>
-                <select
-                  id="cash-history-type"
-                  value={typeFilter}
-                  onChange={(event) => setTypeFilter(event.target.value)}
-                  className="h-11 w-full rounded-md border bg-card px-3 text-sm font-medium"
-                >
-                  <option value="all">كل الحركات</option>
-                  <option value="sale">فواتير البيع</option>
-                  <option value="return">مرتجعات البيع</option>
-                  <option value="voucher">السندات النقدية</option>
-                  <option value="service_order">الأعمال والخدمات</option>
-                  <option value="in">المقبوضات فقط</option>
-                  <option value="out">المدفوعات فقط</option>
-                </select>
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="cash-history-currency">عملة الحركة</Label>
-                <select
-                  id="cash-history-currency"
-                  className="h-11 w-full rounded-md border bg-card px-3 text-sm"
-                  value={currencyFilter}
-                  onChange={(event) => setCurrencyFilter(event.target.value)}
-                >
-                  <option value="all">كل العملات</option>
-                  {[
-                    ...new Set([
-                      ...historyCurrencies,
-                      ...(currencyFilter === "all" ? [] : [currencyFilter]),
-                    ]),
-                  ].map((code) => (
-                    <option key={code} value={code}>
-                      {code}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <PointDatePresets value={businessDate} onChange={setBusinessDate} />
             </div>
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
               {activeCurrencies.map((currency) => {
@@ -970,10 +1011,39 @@ function CashPage() {
                       </td>
                       <td className="p-3">{transaction.payment_method}</td>
                       <td
-                        className="max-w-40 truncate p-3 font-mono text-xs text-muted-foreground"
+                        className="max-w-44 truncate p-3 font-mono text-xs text-muted-foreground"
                         title={transaction.source_id}
                       >
-                        {transaction.source_id}
+                        {transaction.source_type === "sale" && canPage("sales") ? (
+                          <Link
+                            to="/documents_review"
+                            search={{ tab: "sales", documentId: transaction.source_id }}
+                            className="inline-flex items-center gap-1 text-primary hover:underline"
+                          >
+                            <span className="truncate max-w-32">{transaction.source_id}</span>
+                            <ExternalLink className="size-3 shrink-0" />
+                          </Link>
+                        ) : transaction.source_type === "return" && canPage("sales") ? (
+                          <Link
+                            to="/documents_review"
+                            search={{ tab: "returns", documentId: transaction.source_id }}
+                            className="inline-flex items-center gap-1 text-primary hover:underline"
+                          >
+                            <span className="truncate max-w-32">{transaction.source_id}</span>
+                            <ExternalLink className="size-3 shrink-0" />
+                          </Link>
+                        ) : transaction.source_type === "voucher" && canPage("customers") ? (
+                          <Link
+                            to="/customers"
+                            search={{ voucherId: transaction.source_id }}
+                            className="inline-flex items-center gap-1 text-primary hover:underline"
+                          >
+                            <span className="truncate max-w-32">{transaction.source_id}</span>
+                            <ExternalLink className="size-3 shrink-0" />
+                          </Link>
+                        ) : (
+                          transaction.source_id
+                        )}
                       </td>
                       <td
                         dir="ltr"
@@ -989,6 +1059,105 @@ function CashPage() {
           )}
         </section>
       </div>
+
+      {/* Slide-Over Closed Shift Quick Inspector */}
+      <Sheet
+        open={Boolean(inspectedShift)}
+        onOpenChange={(open) => !open && setInspectedShift(null)}
+      >
+        <SheetContent side="left" className="w-full overflow-y-auto sm:max-w-lg" dir="rtl">
+          <SheetHeader>
+            <SheetTitle>تفاصيل الوردية المغلقة</SheetTitle>
+            <SheetDescription>
+              {inspectedShift
+                ? `فُتحت ${new Date(inspectedShift.opened_at).toLocaleString("ar")}`
+                : ""}
+            </SheetDescription>
+          </SheetHeader>
+          {inspectedShift && (
+            <div className="mt-4 space-y-4 text-sm">
+              <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-border bg-muted/30 p-3 text-xs">
+                <div>
+                  <div className="text-muted-foreground">وقت الفتح</div>
+                  <div className="mt-0.5 font-medium tabular-nums">
+                    {new Date(inspectedShift.opened_at).toLocaleString("ar")}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-muted-foreground">وقت الإغلاق</div>
+                  <div className="mt-0.5 font-medium tabular-nums">
+                    {inspectedShift.closed_at
+                      ? new Date(inspectedShift.closed_at).toLocaleString("ar")
+                      : "—"}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <h4 className="font-bold">ملخص العملات</h4>
+                <div className="overflow-hidden rounded-lg border border-border">
+                  <table className="w-full text-xs [&_th]:bg-muted/50 [&_th]:px-2.5 [&_th]:py-2 [&_th]:text-start [&_td]:px-2.5 [&_td]:py-2">
+                    <thead>
+                      <tr className="border-b border-border">
+                        <th>العملة</th>
+                        <th className="text-end">الافتتاح</th>
+                        <th className="text-end">المتوقع</th>
+                        <th className="text-end">الفعلي</th>
+                        <th className="text-end">الفرق</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border tabular-nums">
+                      {(() => {
+                        const opening = (inspectedShift.opening ?? {}) as Record<string, number>;
+                        const expected = (inspectedShift.expected ?? {}) as Record<string, number>;
+                        const counts = (inspectedShift.counted ?? {}) as Record<string, number>;
+                        const diff = (inspectedShift.difference ?? {}) as Record<string, number>;
+                        const codes = [
+                          ...new Set([
+                            ...Object.keys(opening),
+                            ...Object.keys(expected),
+                            ...Object.keys(counts),
+                            ...Object.keys(diff),
+                          ]),
+                        ];
+                        return codes.map((code) => {
+                          const d = Number(diff[code] ?? 0);
+                          return (
+                            <tr key={code}>
+                              <td className="font-bold">{code}</td>
+                              <td className="text-end">{Number(opening[code] ?? 0).toFixed(2)}</td>
+                              <td className="text-end">{Number(expected[code] ?? 0).toFixed(2)}</td>
+                              <td className="text-end">{Number(counts[code] ?? 0).toFixed(2)}</td>
+                              <td
+                                className={`text-end font-bold ${
+                                  d === 0
+                                    ? "text-success"
+                                    : d > 0
+                                      ? "text-info"
+                                      : "text-destructive"
+                                }`}
+                              >
+                                {d.toFixed(2)}
+                              </td>
+                            </tr>
+                          );
+                        });
+                      })()}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {inspectedShift.notes && (
+                <div className="rounded-lg border border-border bg-muted/20 p-3 text-xs text-muted-foreground">
+                  <strong className="text-foreground">ملاحظات الإقفال: </strong>
+                  {inspectedShift.notes}
+                </div>
+              )}
+            </div>
+          )}
+        </SheetContent>
+      </Sheet>
     </AppShell>
   );
 }

@@ -206,9 +206,9 @@ function PricesPage() {
       </div>
       <div className="flex flex-wrap gap-2 mb-4">
         <div className="relative flex-1 min-w-48">
-          <Search className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+          <Search className="absolute start-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
           <Input
-            className="pr-10 bg-card"
+            className="ps-10 bg-card"
             placeholder="بحث…"
             value={q}
             onChange={(e) => setQ(e.target.value)}
@@ -241,9 +241,9 @@ function PricesPage() {
         <table className="w-full text-sm">
           <thead className="bg-muted text-muted-foreground">
             <tr>
-              <th className="p-3 text-right">الصنف</th>
+              <th className="p-3 text-start">الصنف</th>
               {FIELDS.filter((f) => canField(f.key)).map((f) => (
-                <th key={f.key} className="p-3 text-right whitespace-nowrap">
+                <th key={f.key} className="p-3 text-start whitespace-nowrap">
                   {f.label}
                 </th>
               ))}

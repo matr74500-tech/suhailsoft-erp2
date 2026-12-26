@@ -21,17 +21,25 @@ export function NewSalesCustomerDialog({
   open,
   onOpenChange,
   onCreated,
+  initialName,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCreated: (customer: SalesCustomer) => void;
+  initialName?: string | undefined;
 }) {
   const { canAction, session } = useAuth();
-  const [name, setName] = useState("");
+  const [name, setName] = useState(initialName ?? "");
   const [phone, setPhone] = useState("");
   const [customerType, setCustomerType] = useState<"cash" | "credit" | "wholesale">("cash");
   const [creditLimit, setCreditLimit] = useState("0");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (open && initialName) {
+      setName(initialName);
+    }
+  }, [open, initialName]);
   const [uncertain, setUncertain] = useState(false);
   const pending = useRef<{
     userId: string;

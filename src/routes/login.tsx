@@ -73,59 +73,107 @@ function LoginPage() {
   }
 
   return (
-    <div dir="rtl" className="min-h-dvh flex flex-col bg-background">
-      <header className="border-b border-border bg-card px-6 py-4">
-        <div className="mx-auto flex max-w-6xl items-center gap-3 text-primary font-display font-bold">
-          <Package className="size-7" aria-hidden="true" />
+    <div dir="rtl" className="min-h-dvh bg-background lg:grid lg:grid-cols-2">
+      <aside className="luxury-hero hidden flex-col justify-between p-12 text-hero-foreground lg:flex">
+        <div className="flex items-center gap-3 font-display text-xl font-bold">
+          <Package className="size-7 text-gold" aria-hidden="true" />
           <span>نظام المخزون الذكي</span>
         </div>
-      </header>
-      <div className="flex flex-1 items-center justify-center px-3 py-6 sm:px-6 sm:py-12">
-        <form
-          onSubmit={submit}
-          className="w-full max-w-md space-y-4 rounded-xl border bg-card p-4 shadow-elevated sm:p-6"
-        >
-          <div className="space-y-1 border-b border-border pb-4">
-            <h1 className="text-3xl font-bold">{t("login")}</h1>
-            <p className="text-muted-foreground mt-1">{t("loginDesc")}</p>
+
+        <div className="max-w-md space-y-6">
+          <div className="space-y-3">
+            <h2 className="text-3xl font-bold leading-tight text-hero-foreground">
+              إدارة متكاملة للمبيعات والمخزون والمحاسبة
+            </h2>
+            <p className="text-base leading-relaxed text-hero-muted">
+              منصة عمل عربية مصمّمة لتسريع نقاط البيع اليومية وضبط الأرصدة بدقة عبر المستودعات
+              والفروع.
+            </p>
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="u">{t("usernameOrEmail")}</Label>
-            <div className="relative">
-              <User className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-              <Input
-                id="u"
-                dir="ltr"
-                className="pr-10 h-11 text-right"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                autoComplete="username"
-                required
-              />
+          <ul className="space-y-3 border-t border-hero-foreground/15 pt-6 text-sm text-hero-muted">
+            <li className="flex items-center gap-3">
+              <span className="h-px w-4 shrink-0 bg-gold" aria-hidden="true" />
+              <span>نقاط بيع سريعة مع دعم الباركود وتدرّج الأسعار</span>
+            </li>
+            <li className="flex items-center gap-3">
+              <span className="h-px w-4 shrink-0 bg-gold" aria-hidden="true" />
+              <span>متابعة المخزون والجرد والتحويلات بين المستودعات</span>
+            </li>
+            <li className="flex items-center gap-3">
+              <span className="h-px w-4 shrink-0 bg-gold" aria-hidden="true" />
+              <span>قيود محاسبية آلية وكشوفات حسابات وتقارير مالية</span>
+            </li>
+            <li className="flex items-center gap-3">
+              <span className="h-px w-4 shrink-0 bg-gold" aria-hidden="true" />
+              <span>جاهزية للعمل دون اتصال مع مزامنة آمنة للعمليات</span>
+            </li>
+          </ul>
+        </div>
+
+        <p className="text-xs text-hero-muted/80">نظام المخزون الذكي</p>
+      </aside>
+
+      <div className="flex min-h-dvh flex-col">
+        <header className="border-b border-border bg-card px-6 py-4 lg:hidden">
+          <div className="mx-auto flex max-w-md items-center gap-3 font-display font-bold text-primary">
+            <Package className="size-6" aria-hidden="true" />
+            <span>نظام المخزون الذكي</span>
+          </div>
+        </header>
+
+        <main className="flex flex-1 items-center justify-center px-4 py-8 sm:px-8 sm:py-12">
+          <form
+            onSubmit={submit}
+            className="w-full max-w-md space-y-5 rounded-xl border border-border bg-card p-6 shadow-elevated sm:p-8"
+          >
+            <div className="space-y-1.5 border-b border-border pb-4">
+              <h1 className="text-2xl font-bold sm:text-3xl">{t("login")}</h1>
+              <p className="text-sm text-muted-foreground">{t("loginDesc")}</p>
             </div>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="p">{t("password")}</Label>
-            <div className="relative">
-              <Lock className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-              <Input
-                id="p"
-                type="password"
-                dir="ltr"
-                className="pr-10 h-11 text-right"
-                minLength={6}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="current-password"
-                required
-              />
+            <div className="space-y-2">
+              <Label htmlFor="u">{t("usernameOrEmail")}</Label>
+              <div className="relative">
+                <User
+                  className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <Input
+                  id="u"
+                  dir="ltr"
+                  className="h-11 pr-10 text-right"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  autoComplete="username"
+                  required
+                />
+              </div>
             </div>
-          </div>
-          <Button type="submit" className="w-full" disabled={busy}>
-            {busy ? <Loader2 className="size-4 animate-spin" /> : <LogIn className="size-4" />}
-            {t("loginButton")}
-          </Button>
-        </form>
+            <div className="space-y-2">
+              <Label htmlFor="p">{t("password")}</Label>
+              <div className="relative">
+                <Lock
+                  className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <Input
+                  id="p"
+                  type="password"
+                  dir="ltr"
+                  className="h-11 pr-10 text-right"
+                  minLength={6}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="current-password"
+                  required
+                />
+              </div>
+            </div>
+            <Button type="submit" size="lg" className="w-full" disabled={busy}>
+              {busy ? <Loader2 className="size-4 animate-spin" /> : <LogIn className="size-4" />}
+              {t("loginButton")}
+            </Button>
+          </form>
+        </main>
       </div>
     </div>
   );

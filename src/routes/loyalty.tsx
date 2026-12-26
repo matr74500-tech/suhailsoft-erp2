@@ -1,3 +1,4 @@
+import { useConfirmDialog } from "@/components/ConfirmDialog";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/use-auth";
 import type { Tables } from "@/integrations/supabase/types";
@@ -59,6 +60,7 @@ export const Route = createFileRoute("/loyalty")({
 function LoyaltyPage() {
   const { canPage, canAction } = useAuth();
   const canManage = canPage("loyalty") && canAction("settings.manage");
+  const { confirmAction, confirmDialog } = useConfirmDialog();
   const [enabled, setEnabled] = useState(false);
   const [ready, setReady] = useState(false);
   const [settings, setSettings] = useState<LoyaltySettings>(DEFAULT_LOYALTY_SETTINGS);
@@ -195,7 +197,16 @@ function LoyaltyPage() {
   }
 
   async function deleteReward(id: string) {
-    if (!canManage || !ready || saving || !window.confirm("هل تريد حذف هذه المكافأة؟")) return;
+    if (!canManage || !ready || saving) return;
+    if (
+      !(await confirmAction({
+        title: "هل تريد حذف هذه المكافأة؟",
+        description: "سيتم حذف المكافأة نهائيًا إذا لم تكن مرتبطة بفاتورة.",
+        confirmLabel: "حذف المكافأة",
+        variant: "destructive",
+      }))
+    )
+      return;
     setSaving(true);
     try {
       const { error } = await supabase
@@ -389,7 +400,7 @@ function LoyaltyPage() {
                     <div className="space-y-1 text-xs">
                       {tier.benefits.map((b) => (
                         <div key={b} className="flex items-center gap-1">
-                          <Star className="size-3 text-yellow-500" />
+                          <Star className="size-3 text-warning-foreground" />
                           <span>{b}</span>
                         </div>
                       ))}
@@ -549,6 +560,7 @@ function LoyaltyPage() {
           </CardContent>
         </Card>
       </div>
+      {confirmDialog}
     </AppShell>
   );
 }

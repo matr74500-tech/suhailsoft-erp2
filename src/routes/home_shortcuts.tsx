@@ -1,3 +1,4 @@
+import { useConfirmDialog } from "@/components/ConfirmDialog";
 import { availableDashboardShortcuts } from "@/lib/dashboard-shortcuts";
 import { SECTIONS } from "@/lib/app-sections";
 import { useCallback, useEffect, useState } from "react";
@@ -67,6 +68,7 @@ function HomeShortcutsPage() {
     (item) => !item.search?.voucher,
   );
   const userId = session?.user.id;
+  const { confirmAction, confirmDialog } = useConfirmDialog();
   const [shortcuts, setShortcuts] = useState<HomeShortcut[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -158,7 +160,15 @@ function HomeShortcutsPage() {
   }
 
   async function deleteShortcut(id: string) {
-    if (!confirm("تأكيد الحذف؟")) return;
+    if (
+      !(await confirmAction({
+        title: "تأكيد حذف الاختصار؟",
+        description: "سيُزال هذا الاختصار من الصفحة الرئيسية لحسابك الحالي.",
+        confirmLabel: "حذف الاختصار",
+        variant: "destructive",
+      }))
+    )
+      return;
     setBusy(true);
     try {
       const { error } = await supabase.rpc("remove_home_shortcut", {
@@ -369,6 +379,7 @@ function HomeShortcutsPage() {
           </div>
         )}
       </div>
+      {confirmDialog}
     </AppShell>
   );
 }

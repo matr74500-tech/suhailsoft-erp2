@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Search, RotateCcw, Loader2, Truck, RefreshCw } from "lucide-react";
+import { Search, RotateCcw, Loader2, Truck, RefreshCw, Eye } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/use-auth";
 import { useInventory } from "@/hooks/use-inventory";
+import { matchesSearch } from "@/lib/arabic";
+import { searchRecordId } from "@/lib/dashboard-search";
+import { formatMoney } from "@/lib/money";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
@@ -20,8 +23,19 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
+import { TableSkeleton } from "@/components/ui/table-skeleton";
 
 export const Route = createFileRoute("/supplier-returns")({
+  validateSearch: (search: Record<string, unknown>): { invoiceId?: string | undefined } => ({
+    invoiceId: searchRecordId(search["invoiceId"]),
+  }),
   head: () => ({
     meta: [
       {
@@ -61,6 +75,7 @@ function fmtDate(value: string | null): string {
 }
 
 function SupplierReturnsPage() {
+  const { invoiceId } = Route.useSearch();
   const { canAction, session } = useAuth();
   const { products, warehouses } = useInventory();
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
@@ -70,10 +85,15 @@ function SupplierReturnsPage() {
   const [lines, setLines] = useState<ReturnLine[]>([]);
   const [warehouseId, setWarehouseId] = useState("");
   const [notes, setNotes] = useState("");
+  const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [returnsList, setReturnsList] = useState<SupplierReturn[]>([]);
+  const [inspectedReturn, setInspectedReturn] = useState<SupplierReturn | null>(null);
+  const [inspectedReturnItems, setInspectedReturnItems] = useState<SupplierReturnItem[]>([]);
+  const [inspectorLoading, setInspectorLoading] = useState(false);
   const submittingRef = useRef(false);
+  const prefilledInvoiceRef = useRef<string | null>(null);
   const currentUserRef = useRef(session?.user.id);
   currentUserRef.current = session?.user.id;
   const mountedRef = useRef(false);
@@ -154,6 +174,61 @@ function SupplierReturnsPage() {
     });
     setLines(built);
   }, [selectedInvoice, selectedInvoiceItems, productMap]);
+
+  useEffect(() => {
+    if (!invoiceId || !invoices.length || prefilledInvoiceRef.current === invoiceId) return;
+    const match = invoices.find((inv) => inv.id === invoiceId);
+    if (!match) return;
+    prefilledInvoiceRef.current = invoiceId;
+    setSelectedInvoice(match);
+    if (match.warehouse_id && warehouses.some((w) => w.id === match.warehouse_id)) {
+      setWarehouseId(match.warehouse_id);
+    }
+  }, [invoiceId, invoices, warehouses]);
+
+  useEffect(() => {
+    if (!inspectedReturn) {
+      setInspectedReturnItems([]);
+      return;
+    }
+    let active = true;
+    setInspectorLoading(true);
+    setInspectedReturnItems([]);
+    void supabase
+      .from("supplier_return_items")
+      .select("*")
+      .eq("supplier_return_id", inspectedReturn.id)
+      .order("id")
+      .then(({ data }) => {
+        if (!active) return;
+        setInspectorLoading(false);
+        setInspectedReturnItems(data ?? []);
+      });
+    return () => {
+      active = false;
+    };
+  }, [inspectedReturn]);
+
+  const filteredInvoices = useMemo(
+    () =>
+      invoices.filter((inv) => matchesSearch([String(inv.number), inv.supplier, inv.id], query)),
+    [invoices, query],
+  );
+
+  const filteredReturns = useMemo(
+    () =>
+      returnsList.filter((ret) => {
+        const supName = suppliers.find((s) => s.id === ret.supplier_id)?.name ?? "";
+        const whName = warehouses.find((w) => w.id === ret.warehouse_id)?.name ?? "";
+        return matchesSearch([String(ret.number), supName, whName, ret.notes], query);
+      }),
+    [returnsList, suppliers, warehouses, query],
+  );
+
+  const returnsTotalCost = useMemo(
+    () => filteredReturns.reduce((sum, r) => sum + Number(r.total_cost ?? 0), 0),
+    [filteredReturns],
+  );
 
   const updateLine = (purchaseItemId: string, patch: Partial<ReturnLine>) => {
     setLines((prev) =>
@@ -307,6 +382,26 @@ function SupplierReturnsPage() {
     setNotes("");
   };
 
+  useEffect(() => {
+    const onShortcut = (e: KeyboardEvent) => {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.key === "Enter" &&
+        !busy &&
+        selectedInvoice &&
+        includedLines.length > 0 &&
+        !overReturn &&
+        Boolean(warehouseId) &&
+        canAction("purchases.post")
+      ) {
+        e.preventDefault();
+        void submit();
+      }
+    };
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  });
+
   if (loading) {
     return (
       <div className="flex h-[40vh] items-center justify-center">
@@ -325,20 +420,15 @@ function SupplierReturnsPage() {
           <div className="relative flex-1 min-w-56">
             <Search className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
             <Input
-              value=""
-              onChange={() => {}}
-              placeholder="بحث برقم الفاتورة أو اسم المورد"
-              className="pr-9"
-              readOnly
+              aria-label="بحث في فواتير المشتريات والمرتجعات"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="بحث برقم الفاتورة أو اسم المورد أو رقم المرتجع…"
+              className="ps-9"
             />
           </div>
-          <Button
-            type="button"
-            onClick={() => void loadAll()}
-            disabled={busy}
-            className="hidden sm:block"
-          >
-            <RefreshCw className="size-4 mr-1" /> تحديث
+          <Button type="button" variant="outline" onClick={() => void loadAll()} disabled={busy}>
+            <RefreshCw className="size-4 me-1" /> تحديث
           </Button>
         </div>
 
@@ -346,16 +436,23 @@ function SupplierReturnsPage() {
           <div className="rounded-xl bg-card shadow-card">
             <div className="flex items-center gap-2 p-4 border-b font-bold">
               <Truck className="size-5 text-primary" /> فواتير المشتريات
-              <span className="ml-auto text-xs text-muted-foreground">{invoices.length}</span>
+              <span className="ml-auto text-xs text-muted-foreground tabular-nums">
+                {filteredInvoices.length}
+              </span>
             </div>
             <div className="divide-y max-h-[55vh] overflow-y-auto">
-              {invoices.map((inv) => (
+              {filteredInvoices.map((inv) => (
                 <button
                   key={inv.id}
                   type="button"
                   disabled={busy}
-                  onClick={() => setSelectedInvoice(inv)}
-                  className={`flex w-full items-center justify-between gap-2 p-3 text-right text-sm hover:bg-accent ${
+                  onClick={() => {
+                    setSelectedInvoice(inv);
+                    if (inv.warehouse_id && warehouses.some((w) => w.id === inv.warehouse_id)) {
+                      setWarehouseId(inv.warehouse_id);
+                    }
+                  }}
+                  className={`flex w-full items-center justify-between gap-2 p-3 text-start text-sm hover:bg-accent ${
                     selectedInvoice?.id === inv.id ? "bg-accent" : ""
                   }`}
                 >
@@ -365,14 +462,14 @@ function SupplierReturnsPage() {
                       — {inv.supplier ?? "مورد غير محدد"}
                     </span>
                   </span>
-                  <span className="text-muted-foreground">
+                  <span className="text-muted-foreground tabular-nums">
                     {fmtDate(inv.created_at)} · {Number(inv.total).toLocaleString("ar")}
                   </span>
                 </button>
               ))}
-              {!invoices.length && (
+              {!filteredInvoices.length && (
                 <div className="p-6 text-center text-sm text-muted-foreground">
-                  لا توجد فواتير مشتريات
+                  لا توجد فواتير مشتريات مطابقة
                 </div>
               )}
             </div>
@@ -402,7 +499,7 @@ function SupplierReturnsPage() {
                   )}
                   <table className="w-full text-sm">
                     <thead>
-                      <tr className="text-right text-muted-foreground border-b">
+                      <tr className="text-start text-muted-foreground border-b">
                         <th className="p-2">الصنف</th>
                         <th className="p-2">المشترى</th>
                         <th className="p-2">الإرجاع</th>
@@ -497,37 +594,160 @@ function SupplierReturnsPage() {
         </div>
 
         <section className="rounded-xl bg-card shadow-card">
-          <div className="flex items-center gap-2 p-4 border-b font-bold">
-            <RotateCcw className="size-5 text-primary" /> المرتجعات المسجلة
+          <div className="flex flex-wrap items-center justify-between gap-2 p-4 border-b">
+            <div className="flex items-center gap-2 font-bold">
+              <RotateCcw className="size-5 text-primary" /> المرتجعات المسجلة
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
+              <span>{filteredReturns.length} مرتجع</span>
+              <span>
+                إجمالي التكلفة:{" "}
+                <strong className="text-foreground">{formatMoney(returnsTotalCost)}</strong>
+              </span>
+            </div>
           </div>
           <div className="divide-y max-h-[50vh] overflow-y-auto">
-            {returnsList.map((ret) => (
-              <div key={ret.id} className="flex flex-wrap items-center gap-3 p-4 text-sm">
-                <strong>مردود #{ret.number}</strong>
-                <span className="flex-1">
+            {filteredReturns.map((ret) => (
+              <div
+                key={ret.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => setInspectedReturn(ret)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setInspectedReturn(ret);
+                  }
+                }}
+                className="flex flex-wrap items-center gap-3 p-4 text-sm hover:bg-muted/35 transition-colors cursor-pointer"
+              >
+                <strong className="tabular-nums">مردود #{ret.number}</strong>
+                <span className="flex-1 min-w-36">
                   {suppliers.find((s) => s.id === ret.supplier_id)?.name ?? "مورد"}
                 </span>
-                <span>{warehouses.find((w) => w.id === ret.warehouse_id)?.name ?? "مستودع"}</span>
-                <span className="rounded-full bg-muted px-3 py-1">
+                <span className="text-muted-foreground">
+                  {warehouses.find((w) => w.id === ret.warehouse_id)?.name ?? "مستودع"}
+                </span>
+                <span className="rounded-md bg-muted px-2.5 py-0.5 text-xs font-medium">
                   {ret.status === "posted" ? "معتمد" : ret.status}
                 </span>
-                <span className="text-muted-foreground">{fmtDate(ret.created_at)}</span>
-                <span className="font-medium">
-                  {Number(ret.total_cost ?? 0).toLocaleString("ar")}
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {fmtDate(ret.created_at)}
                 </span>
-                <div className="basis-full text-xs text-muted-foreground mt-1">
-                  {ret.notes ?? "بدون ملاحظات"}
-                </div>
+                <span className="font-semibold tabular-nums">
+                  {formatMoney(Number(ret.total_cost ?? 0))}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="size-8 shrink-0"
+                  aria-label={`معاينة مردود #${ret.number}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setInspectedReturn(ret);
+                  }}
+                >
+                  <Eye className="size-4 text-muted-foreground" />
+                </Button>
+                {ret.notes && (
+                  <div className="basis-full text-xs text-muted-foreground">{ret.notes}</div>
+                )}
               </div>
             ))}
-            {returnsList.length === 0 && (
+            {filteredReturns.length === 0 && (
               <p className="p-8 text-center text-muted-foreground">
-                لا توجد مرتجعات مشتريات مسجلة حتى الآن.
+                لا توجد مرتجعات مشتريات مطابقة حتى الآن.
               </p>
             )}
           </div>
         </section>
       </div>
+
+      {/* Slide-Over Supplier Return Quick Inspector */}
+      <Sheet
+        open={Boolean(inspectedReturn)}
+        onOpenChange={(open) => !open && setInspectedReturn(null)}
+      >
+        <SheetContent side="left" className="w-full overflow-y-auto sm:max-w-md" dir="rtl">
+          <SheetHeader>
+            <SheetTitle className="flex items-center gap-2">
+              <RotateCcw className="size-4 text-primary" />
+              <span>مردود مشتريات #{inspectedReturn?.number}</span>
+            </SheetTitle>
+            <SheetDescription>
+              {suppliers.find((s) => s.id === inspectedReturn?.supplier_id)?.name ?? "مورد"} ·{" "}
+              {warehouses.find((w) => w.id === inspectedReturn?.warehouse_id)?.name ?? "مستودع"} ·{" "}
+              {inspectedReturn ? fmtDate(inspectedReturn.created_at) : ""}
+            </SheetDescription>
+          </SheetHeader>
+          {inspectedReturn && (
+            <div className="mt-4 space-y-4 text-sm">
+              <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-border bg-muted/30 p-3">
+                <div>
+                  <div className="text-xs text-muted-foreground">إجمالي تكلفة المرتجع</div>
+                  <div className="text-lg font-bold text-primary tabular-nums">
+                    {formatMoney(Number(inspectedReturn.total_cost ?? 0))}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-muted-foreground">الحالة</div>
+                  <div className="text-base font-bold text-success">
+                    {inspectedReturn.status === "posted" ? "معتمد" : inspectedReturn.status}
+                  </div>
+                </div>
+              </div>
+
+              {inspectedReturn.notes && (
+                <div className="rounded-lg border border-border bg-muted/20 p-3 text-xs text-muted-foreground">
+                  <strong className="text-foreground">ملاحظات: </strong>
+                  {inspectedReturn.notes}
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <h4 className="font-bold">الأصناف المرتجعة</h4>
+                {inspectorLoading ? (
+                  <TableSkeleton rows={3} cols={3} />
+                ) : inspectedReturnItems.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                    لا توجد أصناف مسجلة لهذا المرتجع
+                  </div>
+                ) : (
+                  <div className="overflow-hidden rounded-lg border border-border">
+                    <table className="w-full text-xs [&_th]:bg-muted/50 [&_th]:px-2.5 [&_th]:py-2 [&_th]:text-start [&_td]:px-2.5 [&_td]:py-2">
+                      <thead>
+                        <tr className="border-b border-border">
+                          <th>الصنف</th>
+                          <th className="text-end">الكمية</th>
+                          <th className="text-end">التكلفة</th>
+                          <th className="text-end">الإجمالي</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {inspectedReturnItems.map((item) => (
+                          <tr key={item.id}>
+                            <td className="font-medium">
+                              {productMap.get(item.product_id)?.name ?? item.product_id.slice(0, 8)}
+                            </td>
+                            <td className="text-end tabular-nums">{Number(item.quantity)}</td>
+                            <td className="text-end tabular-nums">
+                              {formatMoney(Number(item.unit_cost))}
+                            </td>
+                            <td className="text-end font-semibold tabular-nums">
+                              {formatMoney(Number(item.quantity) * Number(item.unit_cost))}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </SheetContent>
+      </Sheet>
     </AppShell>
   );
 }

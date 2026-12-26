@@ -9,10 +9,20 @@ import { branchScoped } from "@/lib/branch-scope";
 import { catalogPages } from "@/lib/catalog-pages";
 import { Button } from "@/components/ui/button";
 import { useEffect, useMemo, useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { ExternalLink, Eye, Receipt } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { PointDatePresets } from "@/components/DateRangePresets";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
+import { TableSkeleton } from "@/components/ui/table-skeleton";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/use-auth";
 import { useInventory } from "@/hooks/use-inventory";
@@ -42,11 +52,12 @@ export const Route = createFileRoute("/reports")({
 });
 
 type Invoice = Tables<"sales_invoices">;
+type SalesItem = Tables<"sales_items">;
 type Movement = Tables<"stock_movements">;
 type CashTransaction = Tables<"cash_transactions">;
 
 function ReportsPage() {
-  const { canAction } = useAuth();
+  const { canAction, canPage } = useAuth();
   const { products } = useInventory();
   const [businessDate, setBusinessDate] = useDefaultTodayDate();
   const tz = useSystemTimezone();
@@ -56,6 +67,9 @@ function ReportsPage() {
   const [movements, setMovements] = useState<Movement[]>([]);
   const [cashTransactions, setCashTransactions] = useState<CashTransaction[]>([]);
   const [loading, setLoading] = useState(true);
+  const [inspectedInvoice, setInspectedInvoice] = useState<Invoice | null>(null);
+  const [inspectedItems, setInspectedItems] = useState<SalesItem[]>([]);
+  const [inspectorLoading, setInspectorLoading] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -168,6 +182,28 @@ function ReportsPage() {
     };
   }, [businessDate, retry, tz]);
 
+  useEffect(() => {
+    if (!inspectedInvoice) {
+      setInspectedItems([]);
+      return;
+    }
+    let active = true;
+    setInspectorLoading(true);
+    setInspectedItems([]);
+    void supabase
+      .from("sales_items")
+      .select("*")
+      .eq("invoice_id", inspectedInvoice.id)
+      .then(({ data }) => {
+        if (!active) return;
+        setInspectedItems(data ?? []);
+        setInspectorLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [inspectedInvoice]);
+
   const totals = useMemo(
     () => ({
       salesYer: invoices.reduce((sum, invoice) => sum + Number(invoice.total_yer), 0),
@@ -230,13 +266,20 @@ function ReportsPage() {
     <AppShell title="تقارير المبيعات والحركة اليومية">
       <div className="space-y-5">
         <section className="rounded-xl bg-card p-5 shadow-card">
-          <div className="max-w-xs space-y-1">
-            <Label htmlFor="report-date">التاريخ</Label>
-            <Input
-              id="report-date"
-              type="date"
+          <div className="space-y-2.5">
+            <div className="max-w-xs space-y-1">
+              <Label htmlFor="report-date">التاريخ</Label>
+              <Input
+                id="report-date"
+                type="date"
+                value={businessDate}
+                onChange={(event) => setBusinessDate(event.target.value)}
+              />
+            </div>
+            <PointDatePresets
               value={businessDate}
-              onChange={(event) => setBusinessDate(event.target.value)}
+              onChange={setBusinessDate}
+              className="no-print"
             />
           </div>
           <p className="mt-3 text-xs text-muted-foreground">
@@ -326,7 +369,19 @@ function ReportsPage() {
           ) : (
             <div className="divide-y">
               {invoices.map((invoice) => (
-                <div key={invoice.id} className="flex flex-wrap justify-between gap-2 p-4 text-sm">
+                <div
+                  key={invoice.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setInspectedInvoice(invoice)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setInspectedInvoice(invoice);
+                    }
+                  }}
+                  className="flex flex-wrap items-center justify-between gap-2 p-4 text-sm transition-colors hover:bg-muted/40 cursor-pointer"
+                >
                   <div>
                     <strong>فاتورة #{invoice.number}</strong> ·{" "}
                     {invoice.customer_name || "عميل نقدي"}
@@ -335,10 +390,25 @@ function ReportsPage() {
                       {invoice.payment_method}
                     </div>
                   </div>
-                  <strong>
-                    {formatMoney(Number(invoice.total_yer))} · مدفوع{" "}
-                    {Number(invoice.paid_amount).toFixed(2)} {invoice.currency_code}
-                  </strong>
+                  <div className="flex items-center gap-2">
+                    <strong className="tabular-nums">
+                      {formatMoney(Number(invoice.total_yer))} · مدفوع{" "}
+                      {Number(invoice.paid_amount).toFixed(2)} {invoice.currency_code}
+                    </strong>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="size-8 shrink-0 no-print"
+                      aria-label={`معاينة فاتورة #${invoice.number}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setInspectedInvoice(invoice);
+                      }}
+                    >
+                      <Eye className="size-4 text-muted-foreground" />
+                    </Button>
+                  </div>
                 </div>
               ))}
               {!failed && invoices.length === 0 && (
@@ -382,7 +452,7 @@ function ReportsPage() {
                     {movement.note ?? ""} · {formatSystemDate(movement.created_at, tz)}
                   </div>
                 </div>
-                <strong>{Number(movement.quantity).toFixed(2)}</strong>
+                <strong className="tabular-nums">{Number(movement.quantity).toFixed(2)}</strong>
               </div>
             ))}
             {!loading && !failed && movements.length === 0 && (
@@ -393,6 +463,106 @@ function ReportsPage() {
           </div>
         </section>
       </div>
+
+      {/* Slide-Over Daily Sales Invoice Inspector */}
+      <Sheet
+        open={Boolean(inspectedInvoice)}
+        onOpenChange={(open) => !open && setInspectedInvoice(null)}
+      >
+        <SheetContent side="left" className="w-full overflow-y-auto sm:max-w-lg" dir="rtl">
+          <SheetHeader>
+            <SheetTitle className="flex items-center gap-2">
+              <Receipt className="size-4 text-primary" />
+              <span>تفاصيل فاتورة #{inspectedInvoice?.number}</span>
+            </SheetTitle>
+            <SheetDescription>
+              {inspectedInvoice?.customer_name || "عميل نقدي"} ·{" "}
+              {inspectedInvoice?.posted_at
+                ? formatSystemDate(inspectedInvoice.posted_at, tz)
+                : inspectedInvoice?.document_date}
+            </SheetDescription>
+          </SheetHeader>
+          {inspectedInvoice && (
+            <div className="mt-4 space-y-4 text-sm">
+              <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-border bg-muted/30 p-3 text-xs">
+                <div>
+                  <div className="text-muted-foreground">الإجمالي بالريال</div>
+                  <div className="mt-0.5 text-base font-bold text-primary tabular-nums">
+                    {formatMoney(Number(inspectedInvoice.total_yer))}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-muted-foreground">المدفوع</div>
+                  <div className="mt-0.5 text-base font-bold text-success tabular-nums">
+                    {Number(inspectedInvoice.paid_amount).toFixed(2)}{" "}
+                    {inspectedInvoice.currency_code}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-muted-foreground">طريقة الدفع</div>
+                  <div className="mt-0.5 font-medium">{inspectedInvoice.payment_method}</div>
+                </div>
+                <div>
+                  <div className="text-muted-foreground">الخصم</div>
+                  <div className="mt-0.5 font-medium tabular-nums">
+                    {formatMoney(Number(inspectedInvoice.discount_yer || 0))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <h4 className="font-bold">الأصناف</h4>
+                {inspectorLoading ? (
+                  <TableSkeleton rows={3} cols={3} />
+                ) : inspectedItems.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                    لا توجد بنود مسجلة لهذه الفاتورة
+                  </div>
+                ) : (
+                  <div className="overflow-hidden rounded-lg border border-border">
+                    <table className="w-full text-xs [&_th]:bg-muted/50 [&_th]:px-2.5 [&_th]:py-2 [&_th]:text-start [&_td]:px-2.5 [&_td]:py-2">
+                      <thead>
+                        <tr className="border-b border-border">
+                          <th>الصنف</th>
+                          <th className="text-center">الكمية</th>
+                          <th className="text-end">الإجمالي</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border tabular-nums">
+                        {inspectedItems.map((item) => (
+                          <tr key={item.id}>
+                            <td className="font-medium">
+                              {productNames.get(item.product_id) || item.product_id}
+                            </td>
+                            <td className="text-center">{item.quantity}</td>
+                            <td className="text-end font-semibold">
+                              {formatMoney(Number(item.total_yer))}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {canPage("sales") && (
+                <div className="border-t border-border pt-3">
+                  <Button asChild size="sm" variant="outline" className="w-full">
+                    <Link
+                      to="/documents_review"
+                      search={{ tab: "sales", documentId: inspectedInvoice.id }}
+                    >
+                      فتح في شاشة مراجعة المستندات
+                      <ExternalLink className="size-3.5 ms-1.5" />
+                    </Link>
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+        </SheetContent>
+      </Sheet>
     </AppShell>
   );
 }

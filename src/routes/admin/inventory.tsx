@@ -1,3 +1,4 @@
+import { useConfirmDialog } from "@/components/ConfirmDialog";
 import { findVisibleProduct, loadVisibleProducts } from "@/lib/visible-products";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -136,6 +137,7 @@ function AdminInventoryPage() {
   const { t } = useTranslation();
   const csvInput = useRef<HTMLInputElement>(null);
   const csvBusy = useRef(false);
+  const { confirmAction, confirmDialog } = useConfirmDialog();
   const [csvStatus, setCsvStatus] = useState("");
   const [csvError, setCsvError] = useState("");
   const [csvImporting, setCsvImporting] = useState(false);
@@ -335,7 +337,15 @@ function AdminInventoryPage() {
   }
 
   async function deleteProduct(id: string) {
-    if (!confirm(t("toastDeleteConfirm"))) return;
+    if (
+      !(await confirmAction({
+        title: t("toastDeleteConfirm"),
+        description: "سيتم حذف هذا الصنف من المخزون.",
+        confirmLabel: "تأكيد الحذف",
+        variant: "destructive",
+      }))
+    )
+      return;
     try {
       const { count, error } = await supabase
         .from("products")
@@ -652,7 +662,9 @@ function AdminInventoryPage() {
             </Badge>
             <Badge
               className={
-                stats.missing > 0 ? "bg-red-100 text-red-700" : "bg-green-100 text-green-700"
+                stats.missing > 0
+                  ? "bg-danger-soft text-destructive"
+                  : "bg-success-soft text-success"
               }
             >
               {t("missingLabel")}: {stats.missing}
@@ -662,8 +674,8 @@ function AdminInventoryPage() {
                 <Badge
                   className={
                     stats.zeroStock > 0
-                      ? "bg-orange-100 text-orange-700"
-                      : "bg-green-100 text-green-700"
+                      ? "bg-danger-soft text-destructive"
+                      : "bg-success-soft text-success"
                   }
                 >
                   {t("zeroStockLabel")}: {stats.zeroStock}
@@ -671,8 +683,8 @@ function AdminInventoryPage() {
                 <Badge
                   className={
                     stats.lowStock > 0
-                      ? "bg-yellow-100 text-yellow-700"
-                      : "bg-green-100 text-green-700"
+                      ? "bg-warning-soft text-warning-foreground"
+                      : "bg-success-soft text-success"
                   }
                 >
                   {t("lowStockLabel")}: {stats.lowStock}
@@ -698,7 +710,7 @@ function AdminInventoryPage() {
                 onClick={exportCSV}
                 disabled={canSeeQuantity && inventoryLoading}
               >
-                <Download className="h-4 w-4 mr-1" /> {t("exportCSV")}
+                <Download className="h-4 w-4 me-1" /> {t("exportCSV")}
               </Button>
             )}
             {canAction("inventory.import") && (
@@ -715,7 +727,7 @@ function AdminInventoryPage() {
                   disabled={csvImporting || loading}
                   onClick={() => csvInput.current?.click()}
                 >
-                  <Upload className="h-4 w-4 mr-1" />{" "}
+                  <Upload className="h-4 w-4 me-1" />{" "}
                   {csvImporting ? t("importingCSV") : t("importCSV")}
                 </Button>
                 <Button variant="outline" asChild>
@@ -728,7 +740,7 @@ function AdminInventoryPage() {
             {canAction("inventory.create") && (
               <Button asChild>
                 <Link to="/inventory" search={{ q: undefined }}>
-                  <Plus className="h-4 w-4 mr-1" /> {t("addProductFromInventory")}
+                  <Plus className="h-4 w-4 me-1" /> {t("addProductFromInventory")}
                 </Link>
               </Button>
             )}
@@ -746,7 +758,7 @@ function AdminInventoryPage() {
                     placeholder={t("searchPlaceholder")}
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="pl-10"
+                    className="pe-10"
                   />
                 </div>
                 <div>
@@ -796,7 +808,7 @@ function AdminInventoryPage() {
 
           {/* Bulk Actions */}
           {selectedIds.size > 0 && (
-            <Card className="mb-4 border-yellow-500 bg-yellow-50">
+            <Card className="mb-4 border-warning/50 bg-warning-soft">
               <CardContent className="p-3">
                 <div className="flex flex-wrap items-center gap-4">
                   <span className="font-medium">
@@ -850,7 +862,7 @@ function AdminInventoryPage() {
                       (bulkAction === "update_category" && !bulkCategoryId)
                     }
                   >
-                    <Save className="h-4 w-4 mr-1" /> {t("apply")}
+                    <Save className="h-4 w-4 me-1" /> {t("apply")}
                   </Button>
                   <Button
                     variant="ghost"
@@ -880,7 +892,7 @@ function AdminInventoryPage() {
                       onClick={exportCSV}
                       disabled={canSeeQuantity && inventoryLoading}
                     >
-                      <Download className="h-4 w-4 mr-1" /> تصدير
+                      <Download className="h-4 w-4 me-1" /> تصدير
                     </Button>
                   )}
                 </div>
@@ -945,8 +957,8 @@ function AdminInventoryPage() {
                             key={p.id}
                             className={cn(
                               isSelected && "bg-primary/5",
-                              stock !== null && stock <= 0 && "bg-red-50",
-                              isLow && "bg-yellow-50",
+                              stock !== null && stock <= 0 && "bg-danger-soft/60",
+                              isLow && "bg-warning-soft/60",
                             )}
                           >
                             <TableCell>
@@ -969,39 +981,39 @@ function AdminInventoryPage() {
                             </TableCell>
                             <TableCell className="font-medium">{p.name}</TableCell>
                             <TableCell className="font-mono text-sm">
-                              {p.code || <span className="text-red-500">—</span>}
+                              {p.code || <span className="text-destructive">—</span>}
                             </TableCell>
                             <TableCell className="font-mono text-sm">
                               {p.barcode || p.custom_barcode || (
-                                <span className="text-red-500">—</span>
+                                <span className="text-destructive">—</span>
                               )}
                             </TableCell>
-                            <TableCell className="font-medium">
+                            <TableCell className="font-medium tabular-nums">
                               {formatNumber(p.price || 0)}
                             </TableCell>
-                            <TableCell className="text-muted-foreground">
+                            <TableCell className="text-muted-foreground tabular-nums">
                               {formatNumber(p.cost || 0)}
                             </TableCell>
                             <TableCell
                               className={cn(
-                                "font-bold",
+                                "font-bold tabular-nums",
                                 stock !== null && stock <= 0
-                                  ? "text-red-600"
+                                  ? "text-destructive"
                                   : isLow
-                                    ? "text-orange-600"
-                                    : "text-green-600",
+                                    ? "text-warning-foreground"
+                                    : "text-success",
                               )}
                             >
                               {stock ?? "—"}
                             </TableCell>
                             <TableCell className="text-sm">
                               {categories.find((c) => c.id === p.category_id)?.name || (
-                                <span className="text-red-500">—</span>
+                                <span className="text-destructive">—</span>
                               )}
                             </TableCell>
                             <TableCell className="text-sm">
                               {warehouses.find((w) => w.id === p.warehouse_id)?.name || (
-                                <span className="text-red-500">—</span>
+                                <span className="text-destructive">—</span>
                               )}
                             </TableCell>
                             <TableCell>
@@ -1028,7 +1040,7 @@ function AdminInventoryPage() {
                                   size="icon"
                                   onClick={() => deleteProduct(p.id)}
                                   title={t("delete")}
-                                  className="text-red-600"
+                                  className="text-destructive"
                                 >
                                   <Trash2 className="h-4 w-4" />
                                 </Button>
@@ -1085,13 +1097,10 @@ function AdminInventoryPage() {
           <div className="p-4">
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 max-h-[65vh] overflow-y-auto">
               {REQUIRED_FIELDS.map((field) => (
-                <div
-                  key={field.key}
-                  className={field.required ? "border-l-2 border-red-500 pl-2" : ""}
-                >
+                <div key={field.key} className="space-y-1">
                   <Label>
                     {field.label}
-                    {field.required && <span className="text-red-500 ml-1">*</span>}
+                    {field.required && <span className="text-destructive ms-1">*</span>}
                   </Label>
                   {field.key === "category_id" && (
                     <Select
@@ -1193,12 +1202,12 @@ function AdminInventoryPage() {
             <Button onClick={saveProduct} disabled={isSaving}>
               {isSaving ? (
                 <>
-                  <Loader2 className="h-4 w-4 animate-spin mr-1" />
+                  <Loader2 className="h-4 w-4 animate-spin me-1" />
                   {t("saving")}
                 </>
               ) : (
                 <>
-                  <Save className="h-4 w-4 mr-1" />
+                  <Save className="h-4 w-4 me-1" />
                   {t("save")}
                 </>
               )}
@@ -1206,6 +1215,7 @@ function AdminInventoryPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {confirmDialog}
     </AppShell>
   );
 }

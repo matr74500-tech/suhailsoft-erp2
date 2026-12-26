@@ -52,9 +52,43 @@ export type SaleDraftInput = {
   /** Cash actually received in YER; any amount above the total is additional income. */
   receivedAmountYer?: number | undefined;
   notes?: string;
+  referenceNo?: string | null;
+  salesRepId?: string | null;
+  salesRepName?: string | null;
+  dueDate?: string | null;
   lines: SaleLine[];
   documentDate?: string | null;
 };
+
+/**
+ * Backward-compatible reader for legacy invoices where reference_no,
+ * sales_rep_name, or due_date were appended to notes prior to migration 0061.
+ */
+export function extractInvoiceMetaFromNotes(notes?: string | null): {
+  referenceNo: string;
+  salesRepName: string;
+  dueDate: string;
+} {
+  const text = notes ?? "";
+  const refMatch = /مرجع:\s*([^·\n]+)/.exec(text);
+  const repMatch = /المندوب:\s*([^·\n]+)/.exec(text);
+  const dueMatch = /الاستحقاق:\s*(\d{4}-\d{2}-\d{2})/.exec(text);
+  return {
+    referenceNo: refMatch?.[1]?.trim() ?? "",
+    salesRepName: repMatch?.[1]?.trim() ?? "",
+    dueDate: dueMatch?.[1]?.trim() ?? "",
+  };
+}
+
+let extendedDraftArgsSupported: boolean | null = null;
+
+function isMissingExtendedRpcParams(message: string): boolean {
+  return (
+    /Could not find the function/i.test(message) ||
+    /PGRST202/i.test(message) ||
+    /_reference_no|_sales_rep_id|_sales_rep_name|_due_date/i.test(message)
+  );
+}
 
 const num = (value: number | null | undefined) => (Number.isFinite(value) ? Number(value) : 0);
 
@@ -118,8 +152,17 @@ export async function saveSaleDraft(
   const rate = Number(rateRow?.rate_to_yer ?? 0);
   if (!(rate > 0)) throw new Error("لا يوجد سعر صرف محدّث لعملة الفاتورة");
 
-  const args = saleDraftArgs(input, rate);
-  const { data, error } = await supabase.rpc("save_sale_draft", args as never);
+  const args = saleDraftArgs(input, rate, extendedDraftArgsSupported !== false);
+  let { data, error } = await supabase.rpc("save_sale_draft", args as never);
+  if (error && extendedDraftArgsSupported !== false && isMissingExtendedRpcParams(error.message)) {
+    extendedDraftArgsSupported = false;
+    const legacyArgs = saleDraftArgs(input, rate, false);
+    const retry = await supabase.rpc("save_sale_draft", legacyArgs as never);
+    data = retry.data;
+    error = retry.error;
+  } else if (!error && extendedDraftArgsSupported === null && hasExtendedMeta(input)) {
+    extendedDraftArgsSupported = true;
+  }
   if (error) throw new Error(error.message);
   const id = data as unknown as string;
   if (!id) throw new Error("فشل إنشاء الفاتورة");
@@ -136,7 +179,16 @@ export async function saveSaleDraft(
   };
 }
 
-function saleDraftArgs(input: SaleDraftInput, rate: number) {
+function hasExtendedMeta(input: SaleDraftInput): boolean {
+  return Boolean(
+    input.referenceNo?.trim() ||
+    input.salesRepId ||
+    input.salesRepName?.trim() ||
+    input.dueDate?.trim(),
+  );
+}
+
+function saleDraftArgs(input: SaleDraftInput, rate: number, includeExtendedMeta = false) {
   const headerDiscount = num(input.headerDiscountYer);
   const headerTax = num(input.headerTaxYer);
   const total = saleTotalYer(input.lines, headerDiscount, headerTax);
@@ -170,6 +222,14 @@ function saleDraftArgs(input: SaleDraftInput, rate: number) {
     _is_backdated: false,
     _backdate_reason: null,
     _manual_number: null,
+    ...(includeExtendedMeta && hasExtendedMeta(input)
+      ? {
+          _reference_no: input.referenceNo?.trim() || null,
+          _sales_rep_id: input.salesRepId || null,
+          _sales_rep_name: input.salesRepName?.trim() || null,
+          _due_date: input.dueDate?.trim() || null,
+        }
+      : {}),
   };
 }
 
@@ -212,11 +272,12 @@ export type SalePaymentAllocation = {
   payment_method: string;
   amount: number;
   wallet_id?: string;
+  reference_no?: string;
 };
 
 /** Split amounts are entered in YER; allocate invoice-currency cents without rounding drift. */
 export function splitSalePayments(
-  rows: { method: string; amount: number }[],
+  rows: { method: string; amount: number; referenceNo?: string }[],
   wallets: { name: string; id: string }[],
   paidAmount: number,
   rateToYer = 1,
@@ -235,23 +296,34 @@ export function splitSalePayments(
       const amount = (cumulativeCents - assignedCents) / 100;
       assignedCents = cumulativeCents;
       const wallet = wallets.find((entry) => entry.name === row.method);
-      return { payment_method: row.method, amount, ...(wallet ? { wallet_id: wallet.id } : {}) };
+      const reference = row.referenceNo?.trim();
+      return {
+        payment_method: row.method,
+        amount,
+        ...(wallet ? { wallet_id: wallet.id } : {}),
+        ...(reference ? { reference_no: reference } : {}),
+      };
     })
     .filter((row) => row.amount > 0);
 }
 
 export function singleSalePayment(
-  input: Pick<SaleDraftInput, "paymentMethod" | "walletId" | "onCredit" | "affectsDrawer">,
+  input: Pick<
+    SaleDraftInput,
+    "paymentMethod" | "walletId" | "onCredit" | "affectsDrawer" | "referenceNo"
+  >,
   amount: number,
 ): SalePaymentAllocation[] | undefined {
   if (input.onCredit || input.affectsDrawer !== false || input.paymentMethod === "mixed")
     return undefined;
   if (!Number.isFinite(amount) || amount <= 0) throw new Error("تحقق من مبلغ الدفع الإلكتروني");
+  const reference = input.referenceNo?.trim();
   return [
     {
       payment_method: input.paymentMethod,
       amount,
       ...(input.walletId ? { wallet_id: input.walletId } : {}),
+      ...(reference ? { reference_no: reference } : {}),
     },
   ];
 }

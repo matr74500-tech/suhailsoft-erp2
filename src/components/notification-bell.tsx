@@ -37,21 +37,18 @@ export function NotificationBell() {
     <Button
       variant="ghost"
       size="icon"
-      className="relative shrink-0 rounded-lg hover:bg-accent"
+      className="relative size-8 shrink-0 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
       aria-label="التنبيهات"
       title={hasUnread ? `${unreadCount} تنبيه غير مقروء` : "التنبيهات"}
     >
-      {hasUnread ? <BellRing className="size-5 text-destructive" /> : <Bell className="size-5" />}
+      {hasUnread ? <BellRing className="size-4 text-destructive" /> : <Bell className="size-4" />}
       {hasUnread && !loading && (
         <Badge
           variant="destructive"
-          className="absolute -right-1 -top-1 px-1.5 py-0.5 text-[10px] min-w-[18px] text-center"
+          className="absolute -end-1 -top-1 min-w-[16px] px-1 py-0 text-center text-[10px] leading-4"
         >
           {unreadCount > 9 ? "9+" : unreadCount}
         </Badge>
-      )}
-      {loading && (
-        <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-primary animate-pulse" />
       )}
     </Button>
   );

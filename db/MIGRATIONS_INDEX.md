@@ -5,55 +5,57 @@
 
 ---
 
-## ملخص المجلدات الأربع (82 ملف SQL)
+## ملخص المجلدات الأربع (84 ملف SQL)
 
-| المجلد                  | العدد | الدور والتصنيف                                                                                                       |
-| ----------------------- | ----: | -------------------------------------------------------------------------------------------------------------------- |
-| `drizzle/migrations/`   |    61 | المرجع الأساسي المتسلسل للمشروع (`0000`–`20261221235600` و`0058`). ملف `meta/_journal.json` مسجّل حتى `idx: 33` فقط.  |
-| `supabase/migrations/`  |    10 | 7 ملفات مطابقة حرفيًا (byte-identical) لنظيراتها في `drizzle/migrations/`، و3 ملفات منفردة بها أخطاء صياغة/تحذيرات.   |
-| `db/migrations/`        |    10 | ترحيلات المحافظ الإلكترونية، تقسيم الدفعات، محرك المطابقة، مفاتيح التكرار، وتعدد الفروع (`001`–`008` و`20261218_*`). |
-| `db/manual-migrations/` |     1 | بديل يدوي لتوافق مدفوعات المبيعات (`20261219_sales_payment_compatibility.sql`) — ممنوع تطبيقه بعد `0053`–`0055`.     |
+| المجلد                  | العدد | الدور والتصنيف                                                                                                             |
+| ----------------------- | ----: | -------------------------------------------------------------------------------------------------------------------------- |
+| `drizzle/migrations/`   |    63 | المرجع الأساسي المتسلسل للمشروع (`0000`–`20261221235600` و`0058`–`0060`). ملف `meta/_journal.json` مسجّل حتى `idx: 33` فقط. |
+| `supabase/migrations/`  |    10 | 7 ملفات مطابقة حرفيًا (byte-identical) لنظيراتها في `drizzle/migrations/`، و3 ملفات منفردة بها أخطاء صياغة/تحذيرات.         |
+| `db/migrations/`        |    10 | ترحيلات المحافظ الإلكترونية، تقسيم الدفعات، محرك المطابقة، مفاتيح التكرار، وتعدد الفروع (`001`–`008` و`20261218_*`).       |
+| `db/manual-migrations/` |     1 | بديل يدوي لتوافق مدفوعات المبيعات (`20261219_sales_payment_compatibility.sql`) — ممنوع تطبيقه بعد `0053`–`0055`.           |
 
 ---
 
-## 1) `drizzle/migrations/` — 61 ملفًا
+## 1) `drizzle/migrations/` — 63 ملفًا
 
 ### أ. مسجلة في `drizzle/migrations/meta/_journal.json` (`idx: 0..33` — 34 ملفًا)
 
 - `0000`–`0015`: ترحيلات الاستيراد المجمّعة (الجداول الأساسية، الصلاحيات، المبيعات، المشتريات، الصندوق، المرتجعات، الطباعة، المحاسبة، وعزل القراءة `0015`).
 - `0016`–`0033`: تحصين العروض والمشغلات، فصل الدوال الأساسية/الممتدة، السماح بإنشاء المسودات بمعرّف العميل، تقييد قراءة الوحدات، حدود إعادة الطلب، `auto_journal`، `customer_legacy_entries`، `journal_unit_cost`، وحدات المنتجات التلقائية.
 
-### ب. غير مسجلة في `_journal.json` (27 ملفًا — يُنصح بعدم تلفيق بصمات يدوية في السجل)
+### ب. غير مسجلة في `_journal.json` (29 ملفًا — يُنصح بعدم تلفيق بصمات يدوية في السجل)
 
-| الملف                                                 | التصنيف                             | الحالة الحية المؤكّدة                                                                                                                                           |
-| ----------------------------------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0034_sales_defaults_auto_add.sql`                    | إعدادات مبيعات افتراضية             | يحتاج فحص SQL تفصيلي إن لزم                                                                                                                                    |
-| `0035_sales_items_line_fields.sql`                    | حقول بنود المبيعات (`bonus_qty`)    | ✅ `bonus_qty`, `line_discount_yer`, `line_tax_yer`, `unit_name` موجودة                                                                                        |
-| `0036_sales_items_line_details.sql`                   | تفاصيل بنود المبيعات                | يحتاج فحص SQL تفصيلي إن لزم                                                                                                                                    |
-| `0037_document_numbering_and_backdating.sql`          | ترقيم المستندات والتاريخ اللاحق     | ✅ جدول `document_numbering_settings` موجود                                                                                                                    |
-| `0038_batch4_establishment_prints_userprefs_docs.sql` | إعدادات المنشأة والطباعة            | يحتاج فحص SQL تفصيلي إن لزم                                                                                                                                    |
-| `0039_extend_save_ui_theme_settings.sql`              | توسيع `save_ui_theme_settings`      | يحتاج فحص SQL تفصيلي إن لزم                                                                                                                                    |
-| `0040_account_mappings.sql`                           | ⛔ **خطير — محظور تشغيله**          | يحتوي `DROP TABLE IF EXISTS public.account_mappings;` — الجدول موجود حيًّا (18 صفًا)                                                                              |
-| `0041_general_ledger.sql`                             | ⚠️ **محروس — لم يُعَد تشغيله**        | الجدول موجود حيًّا؛ السياسة `manage general ledger` (`ALL / true`) مقتصرة على الدور `service_role` فقط، وسياسة `read general ledger` مقيّدة بـ `pages.accounting` |
-| `0042_add_conversion_factor_to_sales_items.sql`       | معامل التحويل `conversion_factor`   | ✅ العمود موجود حيًّا                                                                                                                                            |
-| `0050_fix_post_return_return_validation.sql`          | إصلاح تحقق `post_return` (بحارس)    | يحتوي حارس MD5 — لا يُعاد تشغيله دون مقارنة جسم الدالة                                                                                                          |
-| `0051_sales_preferences_and_ledger.sql`               | تفضيلات المستودع + RLS دفتر الأستاذ | ✅ `profiles.sale_warehouse_preference` و`general_ledger` وسياسة `read general ledger` موجودة                                                                  |
-| `0052_sales_overpayment_and_price_floor.sql`          | زيادة الدفع والحد الأدنى للسعر      | يحتاج فحص جسم الدالة قبل إعادة التشغيل                                                                                                                         |
-| `0053_allow_cash_sale_excess.sql`                     | زيادة دفع المبيعات النقدية          | يحتاج فحص جسم الدالة قبل إعادة التشغيل                                                                                                                         |
-| `0054_allow_named_cash_excess.sql`                    | زيادة الدفع النقدي المسمّى           | يحتاج فحص جسم الدالة قبل إعادة التشغيل                                                                                                                         |
-| `0055_allow_electronic_and_split_excess.sql`          | زيادة الدفع الإلكتروني/المقسّم       | يحتاج فحص جسم الدالة قبل إعادة التشغيل                                                                                                                         |
-| `0056_harden_rls_products_units.sql`                  | ⚠️ **لم يُشغَّل مباشرةً (مطبَّق جزئيًا)**  | طُبِّق جزء `products` فقط لإزالة السياسات المفتوحة؛ واستُبدل جزء `units` بترحيل `0058` للحفاظ على عمل الكاشير وشاشات التشغيل                                       |
-| `0057_update_price_floor_to_special_price.sql`        | تحديث الحد الأدنى للسعر الخاص       | يحتاج فحص جسم الدالة قبل إعادة التشغيل                                                                                                                         |
-| `0058_harden_units_select_consuming_pages.sql`        | تشديد قراءة `units` لصفحات التشغيل  | ✅ تم تطبيقه وتأكيده حيًّا (`sales, inventory, purchases, returns, stocktake, prices, settings, dashboard, reports`) مع إبقاء سياسات كتابة المديرين كما هي       |
-| `20261207_fix_triggers_indexes_rls.sql`               | فهارس ومشغلات وسياسات RLS           | يحتاج فحص SQL قبل إعادة التشغيل                                                                                                                                |
-| `20261208_add_indexes_rls.sql`                        | فهارس وسياسات RLS إضافية            | يحتاج فحص SQL قبل إعادة التشغيل                                                                                                                                |
-| `20261219160000_service_orders.sql`                   | أوامر الخدمة                        | ✅ مطبّق حيًّا                                                                                                                                                    |
-| `20261221220000_customer_notification_settings.sql`   | إعدادات إشعارات العملاء             | ✅ تم تطبيقه وتأكيده حيًّا (`rpc/save_customer_notification_settings` — `401 42501`)                                                                             |
-| `20261221231000_notification_preferences.sql`         | تفضيلات إشعارات المستخدمين          | ✅ تم تطبيقه وتأكيده حيًّا (`notification_preferences` و`dashboard_receipt_collections`)                                                                         |
-| `20261221232000_loyalty_program.sql`                  | برنامج الولاء والمكافآت             | ✅ تم تطبيقه وتأكيده حيًّا (`loyalty_program` بوضع `enabled=false`، `loyalty_rewards`، الدوال والمشغلات)                                                         |
-| `20261221233000_trial_balance_posted_only.sql`        | قصر ميزان المراجعة على المرحّل فقط   | ✅ تم تطبيقه وتأكيده حيًّا (`v_trial_balance` و`trial_balances` كلاهما يتضمن `FILTER` وممنوحان لـ `authenticated` و`service_role`)                               |
-| `20261221235500_atomic_sales_documents.sql`           | ذرية المستندات المرافقة للمبيعات    | ✅ تم تطبيقه وتأكيده حيًّا (`converted_invoice_id`، حقول البنود، `save_companion_sales_document`، `convert_companion_sales_document`)                            |
-| `20261221235600_purchase_order_draft_client_id.sql`   | دعم معرّف العميل في مسودة الشراء     | ✅ تم تطبيقه وتأكيده حيًّا (`ON CONFLICT (id) DO NOTHING`)                                                                                                       |
+| الملف                                                 | التصنيف                                 | الحالة الحية المؤكّدة                                                                                                                                           |
+| ----------------------------------------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0034_sales_defaults_auto_add.sql`                    | إعدادات مبيعات افتراضية                 | يحتاج فحص SQL تفصيلي إن لزم                                                                                                                                    |
+| `0035_sales_items_line_fields.sql`                    | حقول بنود المبيعات (`bonus_qty`)        | ✅ `bonus_qty`, `line_discount_yer`, `line_tax_yer`, `unit_name` موجودة                                                                                        |
+| `0036_sales_items_line_details.sql`                   | تفاصيل بنود المبيعات                    | يحتاج فحص SQL تفصيلي إن لزم                                                                                                                                    |
+| `0037_document_numbering_and_backdating.sql`          | ترقيم المستندات والتاريخ اللاحق         | ✅ جدول `document_numbering_settings` موجود                                                                                                                    |
+| `0038_batch4_establishment_prints_userprefs_docs.sql` | إعدادات المنشأة والطباعة                | يحتاج فحص SQL تفصيلي إن لزم                                                                                                                                    |
+| `0039_extend_save_ui_theme_settings.sql`              | توسيع `save_ui_theme_settings`          | يحتاج فحص SQL تفصيلي إن لزم                                                                                                                                    |
+| `0040_account_mappings.sql`                           | ⛔ **خطير — محظور تشغيله**              | يحتوي `DROP TABLE IF EXISTS public.account_mappings;` — الجدول موجود حيًّا (18 صفًا)                                                                              |
+| `0041_general_ledger.sql`                             | ⚠️ **محروس — لم يُعَد تشغيله**            | الجدول موجود حيًّا؛ السياسة `manage general ledger` (`ALL / true`) مقتصرة على الدور `service_role` فقط، وسياسة `read general ledger` مقيّدة بـ `pages.accounting` |
+| `0042_add_conversion_factor_to_sales_items.sql`       | معامل التحويل `conversion_factor`       | ✅ العمود موجود حيًّا                                                                                                                                            |
+| `0050_fix_post_return_return_validation.sql`          | إصلاح تحقق `post_return` (بحارس)        | يحتوي حارس MD5 — لا يُعاد تشغيله دون مقارنة جسم الدالة                                                                                                          |
+| `0051_sales_preferences_and_ledger.sql`               | تفضيلات المستودع + RLS دفتر الأستاذ     | ✅ `profiles.sale_warehouse_preference` و`general_ledger` وسياسة `read general ledger` موجودة                                                                  |
+| `0052_sales_overpayment_and_price_floor.sql`          | زيادة الدفع والحد الأدنى للسعر          | يحتاج فحص جسم الدالة قبل إعادة التشغيل                                                                                                                         |
+| `0053_allow_cash_sale_excess.sql`                     | زيادة دفع المبيعات النقدية              | يحتاج فحص جسم الدالة قبل إعادة التشغيل                                                                                                                         |
+| `0054_allow_named_cash_excess.sql`                    | زيادة الدفع النقدي المسمّى               | يحتاج فحص جسم الدالة قبل إعادة التشغيل                                                                                                                         |
+| `0055_allow_electronic_and_split_excess.sql`          | زيادة الدفع الإلكتروني/المقسّم           | يحتاج فحص جسم الدالة قبل إعادة التشغيل                                                                                                                         |
+| `0056_harden_rls_products_units.sql`                  | ⚠️ **لم يُشغَّل مباشرةً (مطبَّق جزئيًا)**      | طُبِّق جزء `products` فقط لإزالة السياسات المفتوحة؛ واستُبدل جزء `units` بترحيل `0058` للحفاظ على عمل الكاشير وشاشات التشغيل                                       |
+| `0057_update_price_floor_to_special_price.sql`        | تحديث الحد الأدنى للسعر الخاص           | يحتاج فحص جسم الدالة قبل إعادة التشغيل                                                                                                                         |
+| `0058_harden_units_select_consuming_pages.sql`        | تشديد قراءة `units` لصفحات التشغيل      | ✅ تم تطبيقه وتأكيده حيًّا (`sales, inventory, purchases, returns, stocktake, prices, settings, dashboard, reports`) مع إبقاء سياسات كتابة المديرين كما هي       |
+| `0059_revoke_anon_table_grants.sql`                   | سحب صلاحيات `anon` الجدولية             | ✅ تم تطبيقه وتأكيده حيًّا (`0` صلاحيات متبقية لـ `anon` على جداول `public` وتحديث default privileges) دون المساس بسياسات RLS أو `authenticated`/`service_role`  |
+| `0060_commercial_readiness_indexes_and_reconcile.sql` | فهارس المفاتيح الأجنبية وإصلاح المطابقة | ✅ تم تطبيقه وتأكيده حيًّا (`0` مفاتيح أجنبية بدون فهرس من أصل `33`، وإصلاح `reconcile_customer_balances` لإدراج سندات الصرف — `0` فروقات عملاء)                 |
+| `20261207_fix_triggers_indexes_rls.sql`               | فهارس ومشغلات وسياسات RLS               | يحتاج فحص SQL قبل إعادة التشغيل                                                                                                                                |
+| `20261208_add_indexes_rls.sql`                        | فهارس وسياسات RLS إضافية                | يحتاج فحص SQL قبل إعادة التشغيل                                                                                                                                |
+| `20261219160000_service_orders.sql`                   | أوامر الخدمة                            | ✅ مطبّق حيًّا                                                                                                                                                    |
+| `20261221220000_customer_notification_settings.sql`   | إعدادات إشعارات العملاء                 | ✅ تم تطبيقه وتأكيده حيًّا (`rpc/save_customer_notification_settings` — `401 42501`)                                                                             |
+| `20261221231000_notification_preferences.sql`         | تفضيلات إشعارات المستخدمين              | ✅ تم تطبيقه وتأكيده حيًّا (`notification_preferences` و`dashboard_receipt_collections`)                                                                         |
+| `20261221232000_loyalty_program.sql`                  | برنامج الولاء والمكافآت                 | ✅ تم تطبيقه وتأكيده حيًّا (`loyalty_program` بوضع `enabled=false`، `loyalty_rewards`، الدوال والمشغلات)                                                         |
+| `20261221233000_trial_balance_posted_only.sql`        | قصر ميزان المراجعة على المرحّل فقط       | ✅ تم تطبيقه وتأكيده حيًّا (`v_trial_balance` و`trial_balances` كلاهما يتضمن `FILTER` وممنوحان لـ `authenticated` و`service_role`)                               |
+| `20261221235500_atomic_sales_documents.sql`           | ذرية المستندات المرافقة للمبيعات        | ✅ تم تطبيقه وتأكيده حيًّا (`converted_invoice_id`، حقول البنود، `save_companion_sales_document`، `convert_companion_sales_document`)                            |
+| `20261221235600_purchase_order_draft_client_id.sql`   | دعم معرّف العميل في مسودة الشراء         | ✅ تم تطبيقه وتأكيده حيًّا (`ON CONFLICT (id) DO NOTHING`)                                                                                                       |
 
 ---
 

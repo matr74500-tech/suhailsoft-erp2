@@ -73,13 +73,13 @@ export function FinanceStat({
   tone?: "primary" | "warning" | "destructive" | "success";
 }) {
   const tones = {
-    primary: "border-s-primary text-primary",
-    warning: "border-s-warning text-warning",
-    destructive: "border-s-destructive text-destructive",
-    success: "border-s-success text-success",
+    primary: "border-border bg-card text-primary",
+    warning: "border-warning/40 bg-warning-soft/50 text-warning-foreground",
+    destructive: "border-destructive/30 bg-danger-soft/40 text-destructive",
+    success: "border-success/30 bg-success-soft/40 text-success",
   } as const;
   return (
-    <div className={`rounded-lg border border-s-4 bg-card p-4 shadow-card ${tones[tone]}`}>
+    <div className={`rounded-lg border p-4 shadow-card ${tones[tone]}`}>
       <div className="text-sm font-bold text-muted-foreground">{label}</div>
       <div className="mt-1 text-3xl font-bold tabular-nums">{value}</div>
     </div>

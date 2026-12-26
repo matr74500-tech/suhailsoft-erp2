@@ -14,6 +14,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
+import type { Tables } from "@/integrations/supabase/types";
 import { todayISO, useSystemTimezone } from "@/lib/dates";
 
 export const Route = createFileRoute("/wallets")({
@@ -26,15 +27,10 @@ export const Route = createFileRoute("/wallets")({
   component: WalletsPage,
 });
 
-type WalletRow = {
+type WalletRow = Tables<"wallets_with_balance"> & {
   id: string;
   name: string;
   account_id: string;
-  account_code: string;
-  account_name: string;
-  current_balance: number | string;
-  is_active: boolean;
-  created_at: string;
 };
 
 type Movement = {
@@ -67,12 +63,13 @@ function WalletsPage() {
 
   async function loadWallets() {
     setLoading(true);
-    const { data, error } = await supabase
-      .from("wallets_with_balance" as never)
-      .select("*")
-      .order("name");
+    const { data, error } = await supabase.from("wallets_with_balance").select("*").order("name");
     if (error) toast.error(error.message);
-    setWallets((data ?? []) as unknown[] as WalletRow[]);
+    setWallets(
+      (data ?? []).filter(
+        (w): w is WalletRow => Boolean(w.id) && Boolean(w.name) && Boolean(w.account_id),
+      ),
+    );
     setLoading(false);
   }
 
@@ -87,9 +84,7 @@ function WalletsPage() {
       return;
     }
     setSaving(true);
-    const { error } = await supabase
-      .from("wallets_" as never)
-      .insert({ name: walletName } as never);
+    const { error } = await supabase.from("wallets_").insert({ name: walletName });
     setSaving(false);
     if (error) {
       toast.error(error.message);
@@ -110,15 +105,12 @@ function WalletsPage() {
       return;
     }
     setSaving(true);
-    const { error } = await supabase.rpc(
-      "create_wallet_settlement" as never,
-      {
-        p_wallet_id: settlementWallet,
-        p_direction: direction,
-        p_amount: amount,
-        p_description: settlementNote,
-      } as never,
-    );
+    const { error } = await supabase.rpc("create_wallet_settlement", {
+      p_wallet_id: settlementWallet,
+      p_direction: direction,
+      p_amount: amount,
+      p_description: settlementNote,
+    });
     setSaving(false);
     if (error) {
       toast.error(error.message);
@@ -166,14 +158,11 @@ function WalletsPage() {
     if (!wallet) return;
     const actual = actuals[walletId] ?? num(wallet.current_balance);
     setSaving(true);
-    const { error } = await supabase.rpc(
-      "reconcile_wallet_daily" as never,
-      {
-        p_wallet_id: walletId,
-        p_actual: actual,
-        p_business_date: todayISO(tz),
-      } as never,
-    );
+    const { error } = await supabase.rpc("reconcile_wallet_daily", {
+      p_wallet_id: walletId,
+      p_actual: actual,
+      p_business_date: todayISO(tz),
+    });
     setSaving(false);
     if (error) {
       toast.error(error.message);
@@ -265,9 +254,9 @@ function WalletsPage() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
-                    <th className="p-2 text-right">الاسم</th>
+                    <th className="p-2 text-start">الاسم</th>
                     <th className="p-2">الرصيد الحالي</th>
-                    <th className="p-2 text-right">الحساب المرتبط</th>
+                    <th className="p-2 text-start">الحساب المرتبط</th>
                     <th className="p-2">الحالة</th>
                     <th className="p-2">الحركات</th>
                   </tr>
@@ -309,7 +298,7 @@ function WalletsPage() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
-                    <th className="p-2 text-right">المحفظة</th>
+                    <th className="p-2 text-start">المحفظة</th>
                     <th className="p-2">الرصيد المتوقع</th>
                     <th className="p-2">الرصيد الفعلي</th>
                     <th className="p-2">الفرق (عجز/زيادة)</th>
@@ -387,8 +376,8 @@ function WalletsPage() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b">
-                      <th className="p-2 text-right">التاريخ</th>
-                      <th className="p-2 text-right">البيان</th>
+                      <th className="p-2 text-start">التاريخ</th>
+                      <th className="p-2 text-start">البيان</th>
                       <th className="p-2">المرجع</th>
                       <th className="p-2">مدين</th>
                       <th className="p-2">دائن</th>

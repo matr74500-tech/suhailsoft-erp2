@@ -6,9 +6,17 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Eye } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { DateRangePresets } from "@/components/DateRangePresets";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import {
   Select,
   SelectTrigger,
@@ -24,9 +32,12 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { TableSkeleton } from "@/components/ui/table-skeleton";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { toast } from "sonner";
+import { Link } from "@tanstack/react-router";
+import { ArrowUpLeft, X } from "lucide-react";
 
 function dateFilter(value: unknown) {
   return typeof value === "string" &&
@@ -76,6 +87,15 @@ export const Route = createFileRoute("/accounting/general-ledger")({
   component: GeneralLedgerPage,
 });
 
+function sourceReviewTab(
+  sourceTable: string | null | undefined,
+): "sales" | "returns" | "receipts" | null {
+  if (sourceTable === "sales_invoices") return "sales";
+  if (sourceTable === "sales_returns") return "returns";
+  if (sourceTable === "vouchers") return "receipts";
+  return null;
+}
+
 function GeneralLedgerPage() {
   const { t } = useTranslation();
   const search = Route.useSearch();
@@ -84,11 +104,17 @@ function GeneralLedgerPage() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [inspectedEntry, setInspectedEntry] = useState<Tables<"general_ledger"> | null>(null);
   const limit = 20;
   const [accounts, setAccounts] = useState<AccountLookup[] | null>(null);
   const [accountsError, setAccountsError] = useState("");
   const accountTypes = new Set(
     (accounts ?? []).map((account) => account.account_type).filter(Boolean),
+  );
+  const matchedAccount = useMemo(
+    () =>
+      search.account ? ((accounts ?? []).find((a) => a.code === search.account) ?? null) : null,
+    [accounts, search.account],
   );
   const accountCodes = useMemo(() => {
     if (!search.account_type) return null;
@@ -242,85 +268,118 @@ function GeneralLedgerPage() {
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   }
 
+  const inspectedReviewTab = inspectedEntry ? sourceReviewTab(inspectedEntry.source_table) : null;
+
   return (
     <AppShell title={t("generalLedger")}>
-      <div className="p-4 space-y-4">
-        <h2 className="text-xl font-bold">{t("generalLedger")}</h2>
-        <div className="flex flex-wrap gap-4 items-end">
+      <div className="space-y-4 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <Label htmlFor="ledger-from">{t("fromDate")}</Label>
-            <Input
-              type="date"
-              id="ledger-from"
-              value={search.from}
-              onChange={(event) => updateFilters({ from: event.target.value })}
-            />
+            <h2 className="text-xl font-bold">{t("generalLedger")}</h2>
+            {matchedAccount && (
+              <p className="mt-0.5 text-sm text-primary font-medium">
+                الحساب المحدد: <span className="font-mono">{matchedAccount.code}</span> —{" "}
+                {matchedAccount.name_ar}
+              </p>
+            )}
           </div>
-          <div>
-            <Label htmlFor="ledger-to">{t("toDate")}</Label>
-            <Input
-              type="date"
-              id="ledger-to"
-              value={search.to}
-              onChange={(event) => updateFilters({ to: event.target.value })}
-            />
-          </div>
-          <div>
-            <Label htmlFor="ledger-account-code">{t("accountCode")}</Label>
-            <Input
-              id="ledger-account-code"
-              value={search.account}
-              placeholder={t("accountCode")}
-              onChange={(event) => updateFilters({ account: event.target.value })}
-            />
-          </div>
-          <div>
-            <Label htmlFor="ledger-account-type">{t("accountType")}</Label>
-            <Select
-              value={search.account_type || "__all__"}
-              onValueChange={(v) => updateFilters({ account_type: v === "__all__" ? "" : v })}
-            >
-              <SelectTrigger id="ledger-account-type">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__all__">{t("all")}</SelectItem>
-                {Array.from(accountTypes).map((t) => (
-                  <SelectItem key={t} value={t}>
-                    {t}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="flex gap-2">
+          {(search.account || search.from || search.to || search.account_type) && (
             <Button
               variant="outline"
               size="sm"
-              onClick={() => downloadCsv()}
-              disabled={loading || !!error || entries.length === 0}
+              onClick={() =>
+                updateFilters({ account: "", from: "", to: "", account_type: "", page: 1 })
+              }
             >
-              {t("downloadPageCsv")}
+              <X className="size-3.5 me-1" /> إزالة جميع الفلاتر
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={search.page <= 1}
-              onClick={() => updateFilters({ page: Math.max(1, search.page - 1) })}
-            >
-              {t("previous")}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={search.page * limit >= total}
-              onClick={() => updateFilters({ page: search.page + 1 })}
-            >
-              {t("next")}
-            </Button>
+          )}
+        </div>
+
+        <div className="space-y-3 rounded-xl border border-border bg-card p-3.5">
+          <DateRangePresets
+            from={search.from}
+            to={search.to}
+            onChange={(from, to) => updateFilters({ from, to })}
+            onClear={() => updateFilters({ from: "", to: "" })}
+          />
+          <div className="flex flex-wrap gap-3 items-end">
+            <div>
+              <Label htmlFor="ledger-from">{t("fromDate")}</Label>
+              <Input
+                type="date"
+                id="ledger-from"
+                value={search.from}
+                onChange={(event) => updateFilters({ from: event.target.value })}
+              />
+            </div>
+            <div>
+              <Label htmlFor="ledger-to">{t("toDate")}</Label>
+              <Input
+                type="date"
+                id="ledger-to"
+                value={search.to}
+                onChange={(event) => updateFilters({ to: event.target.value })}
+              />
+            </div>
+            <div>
+              <Label htmlFor="ledger-account-code">{t("accountCode")}</Label>
+              <Input
+                id="ledger-account-code"
+                value={search.account}
+                placeholder={t("accountCode")}
+                onChange={(event) => updateFilters({ account: event.target.value })}
+              />
+            </div>
+            <div>
+              <Label htmlFor="ledger-account-type">{t("accountType")}</Label>
+              <Select
+                value={search.account_type || "__all__"}
+                onValueChange={(v) => updateFilters({ account_type: v === "__all__" ? "" : v })}
+              >
+                <SelectTrigger id="ledger-account-type">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__all__">{t("all")}</SelectItem>
+                  {Array.from(accountTypes).map((t) => (
+                    <SelectItem key={t} value={t}>
+                      {t}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => downloadCsv()}
+                disabled={loading || !!error || entries.length === 0}
+              >
+                {t("downloadPageCsv")}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={search.page <= 1}
+                onClick={() => updateFilters({ page: Math.max(1, search.page - 1) })}
+              >
+                {t("previous")}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={search.page * limit >= total}
+                onClick={() => updateFilters({ page: search.page + 1 })}
+              >
+                {t("next")}
+              </Button>
+            </div>
           </div>
         </div>
-        {loading && <p>{t("loading")}</p>}
+
+        {loading && <TableSkeleton rows={7} cols={7} />}
         {error && (
           <div role="alert" className="flex flex-wrap items-center gap-3 text-destructive">
             <p>
@@ -333,49 +392,69 @@ function GeneralLedgerPage() {
             )}
           </div>
         )}
-        {!loading && !error && entries.length === 0 && <p>{t("noMatching")}</p>}
-        {entries.length > 0 && (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t("date")}</TableHead>
-                <TableHead>{t("description")}</TableHead>
-                <TableHead>{t("accountCode")}</TableHead>
-                <TableHead className="text-right">{t("debit")}</TableHead>
-                <TableHead className="text-right">{t("credit")}</TableHead>
-                <TableHead>{t("currency")}</TableHead>
-                <TableHead>{t("source")}</TableHead>
-                <TableHead>{t("details")}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {entries.map((entry) => (
-                <TableRow key={entry.id}>
-                  <TableCell>{formatDate(entry.source_date)}</TableCell>
-                  <TableCell>{entry.description}</TableCell>
-                  <TableCell>{entry.account_code}</TableCell>
-                  <TableCell className="text-right">
-                    {formatMoney(entry.debit, entry.currency_code)}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    {formatMoney(entry.credit, entry.currency_code)}
-                  </TableCell>
-                  <TableCell>{entry.currency_code}</TableCell>
-                  <TableCell>{entry.source_table}</TableCell>
-                  <TableCell>
-                    <Button size="icon" variant="ghost" aria-label="عرض التفاصيل">
-                      <Eye className="size-4" />
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+        {!loading && !error && entries.length === 0 && (
+          <p className="rounded-lg border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
+            {t("noMatching")}
+          </p>
         )}
         {entries.length > 0 && (
-          <div className="mt-4 p-3 border rounded">
+          <div className="rounded-xl border border-border bg-card overflow-hidden">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t("date")}</TableHead>
+                  <TableHead>{t("description")}</TableHead>
+                  <TableHead>{t("accountCode")}</TableHead>
+                  <TableHead className="text-end">{t("debit")}</TableHead>
+                  <TableHead className="text-end">{t("credit")}</TableHead>
+                  <TableHead>{t("currency")}</TableHead>
+                  <TableHead>{t("source")}</TableHead>
+                  <TableHead>{t("details")}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {entries.map((entry) => (
+                  <TableRow
+                    key={entry.id}
+                    className="cursor-pointer transition-colors hover:bg-muted/40"
+                    onClick={() => setInspectedEntry(entry)}
+                  >
+                    <TableCell className="tabular-nums">{formatDate(entry.source_date)}</TableCell>
+                    <TableCell>{entry.description}</TableCell>
+                    <TableCell className="font-mono tabular-nums">{entry.account_code}</TableCell>
+                    <TableCell className="text-end tabular-nums">
+                      {formatMoney(entry.debit, entry.currency_code)}
+                    </TableCell>
+                    <TableCell className="text-end tabular-nums">
+                      {formatMoney(entry.credit, entry.currency_code)}
+                    </TableCell>
+                    <TableCell>{entry.currency_code}</TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {entry.source_table}
+                    </TableCell>
+                    <TableCell>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        aria-label="عرض التفاصيل"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setInspectedEntry(entry);
+                        }}
+                      >
+                        <Eye className="size-4" />
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+        {entries.length > 0 && (
+          <div className="mt-4 rounded-xl border border-border bg-card p-3">
             <div className="flex justify-between">
-              <span>
+              <span className="tabular-nums">
                 {entries.length} {t("of")} {total} {t("entries")}
               </span>
               <button
@@ -389,13 +468,13 @@ function GeneralLedgerPage() {
             <div className="mt-2">
               <div className="flex items-center justify-between">
                 <span>{t("pageDebit")}</span>
-                <span className="text-right font-bold">
+                <span className="text-end font-bold tabular-nums">
                   {formatMoney(entries.reduce((s, e) => s + (e.debit || 0), 0))}
                 </span>
               </div>
               <div className="flex items-center justify-between mt-1">
                 <span>{t("pageCredit")}</span>
-                <span className="text-right font-bold">
+                <span className="text-end font-bold tabular-nums">
                   {formatMoney(entries.reduce((s, e) => s + (e.credit || 0), 0))}
                 </span>
               </div>
@@ -403,6 +482,80 @@ function GeneralLedgerPage() {
           </div>
         )}
       </div>
+
+      <Sheet
+        open={Boolean(inspectedEntry)}
+        onOpenChange={(open) => !open && setInspectedEntry(null)}
+      >
+        <SheetContent side="left" className="w-full sm:max-w-md">
+          <SheetHeader>
+            <SheetTitle>تفاصيل حركة الأستاذ العام</SheetTitle>
+            <SheetDescription>
+              {inspectedEntry ? formatDate(inspectedEntry.source_date) : ""}
+            </SheetDescription>
+          </SheetHeader>
+          {inspectedEntry && (
+            <div className="mt-4 space-y-4 text-sm">
+              <div className="rounded-lg border border-border bg-muted/30 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">الحساب</span>
+                  <span className="font-mono font-bold">{inspectedEntry.account_code}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">الوصف</span>
+                  <span className="font-medium text-end">{inspectedEntry.description}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">مدين</span>
+                  <span className="font-bold tabular-nums text-success">
+                    {formatMoney(inspectedEntry.debit, inspectedEntry.currency_code)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">دائن</span>
+                  <span className="font-bold tabular-nums text-destructive">
+                    {formatMoney(inspectedEntry.credit, inspectedEntry.currency_code)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">المصدر</span>
+                  <span className="font-mono text-xs">{inspectedEntry.source_table}</span>
+                </div>
+                {inspectedEntry.source_key && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">مرجع المصدر</span>
+                    <span className="font-mono text-xs">{inspectedEntry.source_key}</span>
+                  </div>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    const code = inspectedEntry.account_code;
+                    setInspectedEntry(null);
+                    updateFilters({ account: code, page: 1 });
+                  }}
+                >
+                  حصر حركات هذا الحساب
+                </Button>
+                {inspectedReviewTab && inspectedEntry.source_key && (
+                  <Button asChild size="sm">
+                    <Link
+                      to="/documents_review"
+                      search={{ tab: inspectedReviewTab, documentId: inspectedEntry.source_key }}
+                    >
+                      فتح المستند الأصلي
+                      <ArrowUpLeft className="size-3.5 ms-1" />
+                    </Link>
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+        </SheetContent>
+      </Sheet>
     </AppShell>
   );
 }

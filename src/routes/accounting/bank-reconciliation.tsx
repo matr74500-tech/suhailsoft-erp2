@@ -1,6 +1,9 @@
 import { useState, useEffect } from "react";
 import { createFileRoute } from "@tanstack/react-router";
+import { Loader2 } from "lucide-react";
+import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
+import { EmptyState, PageHeader } from "@/components/PageState";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -16,27 +19,7 @@ import { formatSystemDate } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { useTranslation } from "@/lib/i18n";
 
-export type BankAccount = {
-  id: string;
-  code: string;
-  name_ar: string;
-};
-
-export type ReconciliationLine = {
-  date: string;
-  ref: string | null;
-  desc: string | null;
-  debit: number;
-  credit: number;
-};
-
-export type ReconciliationResult = {
-  account_id: string;
-  statement_date: string;
-  statement_balance: number;
-  book_balance: number;
-  status: "completed" | "open";
-};
+import type { BankAccount, ReconciliationLine } from "@/lib/accounting-types";
 
 export const Route = createFileRoute("/accounting/bank-reconciliation")({
   head: () => ({
@@ -62,69 +45,103 @@ function BankReconPage() {
   const [statementDate, setStatementDate] = useState("");
   const [statementBalance, setStatementBalance] = useState("");
   const [rows, setRows] = useState<ReconciliationLine[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    supabase
-      .from("accounts")
-      .select("id,code,name_ar")
-      .eq("account_type", "asset")
-      .ilike("sub_type", "%bank%")
-      .then(({ data }) => setAccounts(data ?? []));
-    supabase
-      .from("accounts")
-      .select("id,code,name_ar")
-      .eq("account_type", "asset")
-      .ilike("sub_type", "%cash%")
-      .then(({ data }) => setAccounts((prev) => [...prev, ...(data ?? [])]));
+    void Promise.all([
+      supabase
+        .from("accounts")
+        .select("id,code,name_ar")
+        .eq("account_type", "asset")
+        .ilike("sub_type", "%bank%"),
+      supabase
+        .from("accounts")
+        .select("id,code,name_ar")
+        .eq("account_type", "asset")
+        .ilike("sub_type", "%cash%"),
+    ]).then(([bankRes, cashRes]) => {
+      if (bankRes.error || cashRes.error) {
+        toast.error("تعذر تحميل الحسابات البنكية والصناديق");
+        return;
+      }
+      setAccounts([...(bankRes.data ?? []), ...(cashRes.data ?? [])]);
+    });
   }, []);
 
   async function load() {
-    const { data: rec } = await supabase
-      .from("bank_reconciliations")
-      .select("*")
-      .eq("account_id", accountId)
-      .order("statement_date", { ascending: false })
-      .limit(1);
-    if (rec?.[0]) {
-      setStatementDate(rec[0].statement_date);
-      setStatementBalance(String(rec[0].statement_balance));
+    if (!accountId) return;
+    setLoading(true);
+    try {
+      const [recRes, linesRes] = await Promise.all([
+        supabase
+          .from("bank_reconciliations")
+          .select("*")
+          .eq("account_id", accountId)
+          .order("statement_date", { ascending: false })
+          .limit(1),
+        supabase
+          .from("journal_lines")
+          .select("debit_base,credit_base,description,journal_entries(entry_date,entry_number)")
+          .eq("account_id", accountId),
+      ]);
+      if (recRes.error || linesRes.error) {
+        toast.error("تعذر تحميل بيانات التسوية");
+        return;
+      }
+      if (recRes.data?.[0]) {
+        setStatementDate(recRes.data[0].statement_date);
+        setStatementBalance(String(recRes.data[0].statement_balance));
+      }
+      setRows(
+        (linesRes.data ?? []).map((l) => ({
+          date: l.journal_entries.entry_date,
+          ref: l.journal_entries.entry_number ?? null,
+          desc: l.description ?? null,
+          debit: l.debit_base ?? 0,
+          credit: l.credit_base ?? 0,
+        })),
+      );
+    } finally {
+      setLoading(false);
     }
-    const { data: lines } = await supabase
-      .from("journal_lines")
-      .select("debit_base,credit_base,description,journal_entries(entry_date,entry_number)")
-      .eq("account_id", accountId);
-    setRows(
-      (lines ?? []).map((l) => ({
-        date: l.journal_entries.entry_date,
-        ref: l.journal_entries.entry_number ?? null,
-        desc: l.description ?? null,
-        debit: l.debit_base ?? 0,
-        credit: l.credit_base ?? 0,
-      })),
-    );
   }
 
   async function save() {
-    const bookBal = rows.reduce((s, r) => s + (r.debit || 0) - (r.credit || 0), 0);
-    await supabase.from("bank_reconciliations").upsert({
-      account_id: accountId,
-      statement_date: statementDate,
-      statement_balance: Number(statementBalance),
-      book_balance: bookBal,
-      status: Number(statementBalance) === bookBal ? "completed" : "open",
-    });
-    load();
+    if (!accountId || !statementDate) {
+      toast.error("اختر الحساب وتاريخ الكشف أولًا");
+      return;
+    }
+    setSaving(true);
+    try {
+      const bookBal = rows.reduce((s, r) => s + (r.debit || 0) - (r.credit || 0), 0);
+      const { error } = await supabase.from("bank_reconciliations").upsert({
+        account_id: accountId,
+        statement_date: statementDate,
+        statement_balance: Number(statementBalance),
+        book_balance: bookBal,
+        status: Number(statementBalance) === bookBal ? "completed" : "open",
+      });
+      if (error) {
+        toast.error(`تعذر حفظ التسوية: ${error.message}`);
+        return;
+      }
+      toast.success("تم حفظ التسوية البنكية");
+      await load();
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
     <AppShell title={t("bankReconciliation")}>
-      <div className="p-4 space-y-4">
-        <h1 className="text-xl font-bold">{t("bankReconciliation")}</h1>
-        <div className="flex gap-2 items-end">
-          <div>
+      <div className="space-y-5 p-4">
+        <PageHeader title={t("bankReconciliation")} />
+        <div className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-card p-3">
+          <div className="space-y-1 w-full sm:w-64">
             <Label>{t("account")}</Label>
             <Select value={accountId} onValueChange={setAccountId}>
-              <SelectTrigger className="w-64">
+              <SelectTrigger className="w-full">
                 <SelectValue placeholder={t("choose")} />
               </SelectTrigger>
               <SelectContent>
@@ -136,7 +153,7 @@ function BankReconPage() {
               </SelectContent>
             </Select>
           </div>
-          <div>
+          <div className="space-y-1">
             <Label>{t("statementDate")}</Label>
             <Input
               type="date"
@@ -144,7 +161,7 @@ function BankReconPage() {
               onChange={(e) => setStatementDate(e.target.value)}
             />
           </div>
-          <div>
+          <div className="space-y-1">
             <Label>{t("statementBalance")}</Label>
             <Input
               type="number"
@@ -153,35 +170,51 @@ function BankReconPage() {
               onChange={(e) => setStatementBalance(e.target.value)}
             />
           </div>
-          <Button onClick={load}>{t("loadData")}</Button>
-          <Button onClick={save} variant="default">
+          <Button onClick={() => void load()} disabled={!accountId || loading}>
+            {loading && <Loader2 className="size-4 animate-spin" />}
+            {t("loadData")}
+          </Button>
+          <Button
+            onClick={() => void save()}
+            variant="outline"
+            disabled={!accountId || !statementDate || saving}
+          >
+            {saving && <Loader2 className="size-4 animate-spin" />}
             {t("saveReconciliation")}
           </Button>
         </div>
-        <div className="max-w-full overflow-x-auto rounded-lg border border-border">
-          <table className="w-full border">
-            <thead>
-              <tr>
-                <th>{t("date")}</th>
-                <th>{t("ref")}</th>
-                <th>{t("description")}</th>
-                <th>{t("debit")}</th>
-                <th>{t("credit")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r, i) => (
-                <tr key={i}>
-                  <td>{formatSystemDate(r.date, null, "date")}</td>
-                  <td>{r.ref}</td>
-                  <td>{r.desc}</td>
-                  <td>{formatMoney(r.debit)}</td>
-                  <td>{formatMoney(r.credit)}</td>
+
+        {rows.length === 0 ? (
+          <EmptyState
+            title="لا توجد حركات محمّلة"
+            description="اختر الحساب البنكي أو الصندوق واضغط تحميل البيانات لعرض القيود."
+          />
+        ) : (
+          <div className="max-w-full overflow-x-auto rounded-lg border border-border bg-card">
+            <table className="w-full text-sm">
+              <thead>
+                <tr>
+                  <th>{t("date")}</th>
+                  <th>{t("ref")}</th>
+                  <th>{t("description")}</th>
+                  <th>{t("debit")}</th>
+                  <th>{t("credit")}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {rows.map((r, i) => (
+                  <tr key={i} className="border-b border-border">
+                    <td className="whitespace-nowrap">{formatSystemDate(r.date, null, "date")}</td>
+                    <td className="font-mono text-muted-foreground">{r.ref}</td>
+                    <td>{r.desc}</td>
+                    <td className="tabular-nums">{formatMoney(r.debit)}</td>
+                    <td className="tabular-nums">{formatMoney(r.credit)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </AppShell>
   );

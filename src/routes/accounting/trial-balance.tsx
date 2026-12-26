@@ -1,9 +1,11 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { TableSkeleton } from "@/components/ui/table-skeleton";
 import { matchesSearch } from "@/lib/arabic";
 import { catalogPages } from "@/lib/catalog-pages";
 import { useState, useEffect } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { ArrowUpLeft } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
@@ -71,12 +73,15 @@ function TrialBalancePage() {
   const tc = rows.reduce((s, r) => s + Number(r.total_credit ?? 0), 0);
   return (
     <AppShell title={t("trialBalance")}>
-      <div className="p-4">
-        <h1 className="text-xl font-bold mb-2">{t("trialBalance")}</h1>
-        <p className="mb-4 text-sm text-muted-foreground">
-          يعرض هذا الميزان أثر القيود المرحلة على الحسابات.
-        </p>
-        <div className="mb-3 flex flex-wrap items-center gap-3">
+      <div className="space-y-4 p-4">
+        <div>
+          <h1 className="text-xl font-bold mb-1">{t("trialBalance")}</h1>
+          <p className="text-sm text-muted-foreground">
+            يعرض هذا الميزان أثر القيود المرحلة على الحسابات. اضغط على أي حساب لفتح حركاته في
+            الأستاذ العام.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
           <Input
             aria-label="بحث عن حساب في الميزان"
             placeholder="اسم الحساب أو رمزه"
@@ -93,12 +98,16 @@ function TrialBalancePage() {
             حسابات لها حركة فقط
           </Button>
           {!loading && !failed && (
-            <span role="status" className="text-sm text-muted-foreground">
+            <span role="status" className="text-sm text-muted-foreground tabular-nums">
               {visible.length} من {rows.length} حساب
             </span>
           )}
         </div>
-        {loading && <p role="status">جارٍ تحميل ميزان المراجعة…</p>}
+        {loading && (
+          <div role="status" aria-label="جارٍ تحميل ميزان المراجعة">
+            <TableSkeleton rows={8} cols={5} />
+          </div>
+        )}
         {failed && (
           <div role="alert" className="space-y-2">
             <p>تعذّر تحميل ميزان المراجعة كاملًا.</p>
@@ -109,13 +118,13 @@ function TrialBalancePage() {
         )}
         {!loading && !failed && (
           <>
-            <p className="mb-3 text-sm text-muted-foreground">
+            <p className="text-sm text-muted-foreground">
               الإجماليات تشمل كل الحسابات حتى عند استخدام البحث أو الفلتر.
             </p>
-            <div className="max-w-full overflow-x-auto rounded-lg border border-border">
-              <table className="w-full min-w-0 text-sm max-sm:[&_:is(th,td)]:px-1.5">
+            <div className="max-w-full overflow-x-auto rounded-xl border border-border bg-card">
+              <table className="w-full min-w-0 text-sm max-sm:[&_:is(th,td)]:px-1.5 [&_th]:bg-muted/50 [&_th]:px-3 [&_th]:py-2.5 [&_th]:text-start [&_td]:px-3 [&_td]:py-2">
                 <thead>
-                  <tr>
+                  <tr className="border-b border-border">
                     <th>{t("code")}</th>
                     <th>{t("account")}</th>
                     <th className="text-end">{t("debit")}</th>
@@ -123,18 +132,41 @@ function TrialBalancePage() {
                     <th className="text-end">{t("balance")}</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="divide-y divide-border">
                   {visible.map((r) => (
-                    <tr key={r.account_id}>
-                      <td>{r.code}</td>
-                      <td>{r.name_ar}</td>
-                      <td className="text-end">
+                    <tr key={r.account_id} className="transition-colors hover:bg-muted/35">
+                      <td className="font-mono text-muted-foreground tabular-nums">{r.code}</td>
+                      <td>
+                        {r.code ? (
+                          <Link
+                            to="/accounting/general-ledger"
+                            search={{
+                              page: 1,
+                              from: "",
+                              to: "",
+                              account: r.code,
+                              account_type: "",
+                            }}
+                            className="group inline-flex items-center gap-1.5 font-medium text-foreground transition-colors hover:text-primary"
+                            title="عرض حركات الحساب في دفتر الأستاذ"
+                          >
+                            <span>{r.name_ar}</span>
+                            <ArrowUpLeft
+                              className="size-3.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-hover:text-primary"
+                              aria-hidden="true"
+                            />
+                          </Link>
+                        ) : (
+                          r.name_ar
+                        )}
+                      </td>
+                      <td className="text-end tabular-nums">
                         <bdi>{formatMoney(r.total_debit ?? 0)}</bdi>
                       </td>
-                      <td className="text-end">
+                      <td className="text-end tabular-nums">
                         <bdi>{formatMoney(r.total_credit ?? 0)}</bdi>
                       </td>
-                      <td className="text-end">
+                      <td className="text-end font-semibold tabular-nums">
                         <bdi>{formatMoney(r.net_balance ?? 0)}</bdi>
                       </td>
                     </tr>
@@ -147,16 +179,16 @@ function TrialBalancePage() {
                     </tr>
                   )}
                 </tbody>
-                <tfoot>
+                <tfoot className="border-t-2 border-border bg-muted/35 font-bold">
                   <tr>
                     <td colSpan={2}>{t("totalLabel")}</td>
-                    <td className="text-end">
+                    <td className="text-end tabular-nums">
                       <bdi>{formatMoney(td)}</bdi>
                     </td>
-                    <td className="text-end">
+                    <td className="text-end tabular-nums">
                       <bdi>{formatMoney(tc)}</bdi>
                     </td>
-                    <td className="text-end">
+                    <td className="text-end tabular-nums">
                       <bdi>{formatMoney(td - tc)}</bdi>
                     </td>
                   </tr>

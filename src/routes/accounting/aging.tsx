@@ -1,8 +1,11 @@
 import { useState, useEffect, useMemo } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { ArrowUpLeft, Copy, Eye, MessageSquare, Receipt } from "lucide-react";
+import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { supabase } from "@/integrations/supabase/client";
 import { formatMoney } from "@/lib/money";
+import { buildWhatsAppUrl } from "@/lib/share";
 import { useAuth } from "@/lib/use-auth";
 import { useTranslation } from "@/lib/i18n";
 
@@ -12,6 +15,13 @@ import { formatSystemDate, toDateOnly, useSystemTimezone } from "@/lib/dates";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { matchesSearch } from "@/lib/arabic";
 import {
   agingBuckets,
@@ -57,12 +67,15 @@ function AgingScreen() {
   const tz = useSystemTimezone();
   const { canPage, canAction } = useAuth();
   const canReadSales = canPage("sales") || (canPage("reports") && canAction("reports.view"));
+  const canReadCustomers = canPage("customers");
+  const canReadAccounting = canPage("accounting");
   const today = toDateOnly(new Date(), tz);
   const [aging, setAging] = useState<AgingRow[]>([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
+  const [inspectedRow, setInspectedRow] = useState<AgingRow | null>(null);
 
   useEffect(() => {
     if (!canReadSales) return;
@@ -167,7 +180,7 @@ function AgingScreen() {
           </div>
         ) : visible.length ? (
           <div className="max-w-full overflow-x-auto rounded-lg border">
-            <table className="w-full min-w-[740px] text-start text-sm [&_td]:px-3 [&_td]:py-2 [&_th]:px-3 [&_th]:py-2 [&_th]:text-start">
+            <table className="w-full min-w-[780px] text-start text-sm [&_td]:px-3 [&_td]:py-2 [&_th]:px-3 [&_th]:py-2 [&_th]:text-start">
               <thead className="bg-muted">
                 <tr>
                   <th scope="col">{t("customer")}</th>
@@ -176,19 +189,46 @@ function AgingScreen() {
                       {labels[bucket]}
                     </th>
                   ))}
+                  <th scope="col">الإجمالي</th>
+                  <th scope="col" className="w-12" />
                 </tr>
               </thead>
               <tbody>
-                {visible.map((row) => (
-                  <tr className="border-t" key={row.id}>
-                    <td>{row.name}</td>
-                    {agingBuckets.map((bucket) => (
-                      <td className="tabular-nums" key={bucket}>
-                        {formatMoney(row.amounts[bucket])}
+                {visible.map((row) => {
+                  const rowTotal = agingBuckets.reduce((sum, b) => sum + row.amounts[b], 0);
+                  return (
+                    <tr
+                      className="border-t cursor-pointer transition-colors hover:bg-muted/40"
+                      key={row.id}
+                      onClick={() => setInspectedRow(row)}
+                    >
+                      <td className="font-medium">{row.name}</td>
+                      {agingBuckets.map((bucket) => (
+                        <td className="tabular-nums" key={bucket}>
+                          {formatMoney(row.amounts[bucket])}
+                        </td>
+                      ))}
+                      <td className="font-bold text-primary tabular-nums">
+                        {formatMoney(rowTotal)}
                       </td>
-                    ))}
-                  </tr>
-                ))}
+                      <td>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="size-8"
+                          aria-label={`معاينة وتحصل ${row.name}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setInspectedRow(row);
+                          }}
+                        >
+                          <Eye className="size-4 text-muted-foreground" />
+                        </Button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
               <tfoot className="border-t bg-muted/60 font-semibold">
                 <tr>
@@ -198,6 +238,10 @@ function AgingScreen() {
                       {formatMoney(totals[bucket])}
                     </td>
                   ))}
+                  <td className="font-bold text-primary tabular-nums">
+                    {formatMoney(agingBuckets.reduce((sum, b) => sum + totals[b], 0))}
+                  </td>
+                  <td />
                 </tr>
               </tfoot>
             </table>
@@ -206,6 +250,128 @@ function AgingScreen() {
           <p className="py-6 text-center text-muted-foreground">لا توجد فواتير غير مسددة مطابقة.</p>
         )}
       </div>
+
+      {/* Slide-Over Customer Debt Collection Inspector */}
+      <Sheet open={Boolean(inspectedRow)} onOpenChange={(open) => !open && setInspectedRow(null)}>
+        <SheetContent side="left" className="w-full overflow-y-auto sm:max-w-md" dir="rtl">
+          <SheetHeader>
+            <SheetTitle>{inspectedRow?.name}</SheetTitle>
+            <SheetDescription>تفصيل المبالغ غير المسددة وإجراءات التحصيل الفورية</SheetDescription>
+          </SheetHeader>
+          {inspectedRow &&
+            (() => {
+              const totalDue = agingBuckets.reduce((s, b) => s + inspectedRow.amounts[b], 0);
+              const overdueDue =
+                inspectedRow.amounts["1To30"] +
+                inspectedRow.amounts["31To60"] +
+                inspectedRow.amounts["61To90"] +
+                inspectedRow.amounts["90Plus"];
+              return (
+                <div className="mt-4 space-y-4 text-sm">
+                  <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-border bg-muted/30 p-3">
+                    <div>
+                      <div className="text-xs text-muted-foreground">إجمالي المستحق</div>
+                      <div className="mt-0.5 text-lg font-bold text-primary tabular-nums">
+                        {formatMoney(totalDue)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-xs text-muted-foreground">المتأخر عن السداد</div>
+                      <div
+                        className={`mt-0.5 text-lg font-bold tabular-nums ${
+                          overdueDue > 0 ? "text-destructive" : "text-foreground"
+                        }`}
+                      >
+                        {formatMoney(overdueDue)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="overflow-hidden rounded-lg border border-border">
+                    <table className="w-full text-xs [&_th]:bg-muted/50 [&_th]:px-3 [&_th]:py-2 [&_th]:text-start [&_td]:px-3 [&_td]:py-2">
+                      <thead>
+                        <tr className="border-b border-border">
+                          <th>الفترة العمرية</th>
+                          <th className="text-end">المبلغ (ر.ي)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {agingBuckets.map((bucket) => (
+                          <tr key={bucket}>
+                            <td className="font-medium">{labels[bucket]}</td>
+                            <td className="text-end font-semibold tabular-nums">
+                              {formatMoney(inspectedRow.amounts[bucket])}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 border-t border-border pt-3">
+                    {canReadCustomers && totalDue > 0 && (
+                      <Button asChild size="sm" className="flex-1">
+                        <Link
+                          to="/customers"
+                          search={{
+                            voucher: "receipt",
+                            prefillCustomerId: inspectedRow.id,
+                            amount: String(Math.round(totalDue * 100) / 100),
+                          }}
+                        >
+                          <Receipt className="size-3.5 me-1.5" />
+                          تحصيل سند قبض
+                        </Link>
+                      </Button>
+                    )}
+                    {(() => {
+                      const summaryText = `مرحباً ${inspectedRow.name}، نود تذكيركم بإجمالي الرصيد المستحق: ${formatMoney(totalDue)}${overdueDue > 0 ? ` (منها متأخر السداد: ${formatMoney(overdueDue)})` : ""}. شاكرين تعاونكم.`;
+                      return (
+                        <>
+                          <Button asChild size="sm" variant="outline">
+                            <a
+                              href={buildWhatsAppUrl(summaryText)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              <MessageSquare className="size-3.5 me-1.5 text-success" />
+                              واتساب
+                            </a>
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(summaryText).then(
+                                () => toast.success("تم نسخ رسالة المطالبة"),
+                                () => toast.error("تعذّر النسخ"),
+                              );
+                            }}
+                          >
+                            <Copy className="size-3.5 me-1.5" />
+                            نسخ
+                          </Button>
+                        </>
+                      );
+                    })()}
+                    {canReadAccounting && (
+                      <Button asChild size="sm" variant="outline">
+                        <Link
+                          to="/accounting/customer-statement"
+                          search={{ customerId: inspectedRow.id }}
+                        >
+                          كشف الحساب
+                          <ArrowUpLeft className="size-3.5 ms-1" />
+                        </Link>
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
+        </SheetContent>
+      </Sheet>
     </AppShell>
   );
 }

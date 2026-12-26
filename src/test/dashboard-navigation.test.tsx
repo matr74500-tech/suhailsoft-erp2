@@ -35,21 +35,31 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ),
 }));
 import { Route } from "@/routes/index";
-it("groups dashboard destinations, opens selected groups, and preserves finance links", () => {
+it("renders main module portals linking to dedicated section pages, direct shortcuts, and instant search", () => {
   const Dashboard = Route.options.component!;
   render(<Dashboard />);
-  const summary = screen.getByText("المبيعات والعملاء", { selector: "summary" });
-  expect(summary.parentElement).not.toHaveAttribute("open");
-  fireEvent.click(summary);
-  expect(summary.parentElement).toHaveAttribute("open");
-  expect(within(summary.parentElement!).getByRole("link", { name: "نقطة البيع" })).toHaveAttribute(
+  const modulesSection = screen.getByRole("region", { name: "الأقسام الرئيسية" });
+  expect(modulesSection.querySelector("details")).toBeNull();
+  expect(
+    within(modulesSection).getByText("فتح قسم المبيعات والعملاء").closest("a"),
+  ).toHaveAttribute("href", "/sections/sales");
+  expect(within(modulesSection).getByText("فتح قسم الصندوق والمالية").closest("a")).toHaveAttribute(
+    "href",
+    "/sections/finance",
+  );
+  expect(within(modulesSection).getByText("نقطة البيع").closest("a")).toHaveAttribute(
     "href",
     "/sales/pos",
   );
-  fireEvent.mouseDown(screen.getByRole("tab", { name: "الصندوق والمالية" }), { button: 0 });
-  const finance = screen.getByText("الصندوق والمالية", { selector: "summary" });
-  expect(finance.parentElement).toHaveAttribute("open");
-  expect(
-    within(finance.parentElement!).getByRole("link", { name: "الصندوق والإقفال" }),
-  ).toHaveAttribute("href", "/cash");
+  expect(within(modulesSection).getByText("الصندوق والإقفال").closest("a")).toHaveAttribute(
+    "href",
+    "/cash",
+  );
+
+  const searchInput = within(modulesSection).getByLabelText("تصفية الشاشات والعمليات");
+  fireEvent.change(searchInput, { target: { value: "قائمة الدخل" } });
+  expect(within(modulesSection).getByText("قائمة الدخل").closest("a")).toHaveAttribute(
+    "href",
+    "/accounting/income-statement",
+  );
 });

@@ -102,8 +102,8 @@ function ProfilePage() {
 
   return (
     <AppShell title="ملفي الشخصي" roles={["storekeeper", "cashier", "admin"]}>
-      <div className="max-w-2xl mx-auto space-y-6">
-        <div className="rounded-xl bg-card shadow-card p-6">
+      <div className="max-w-2xl mx-auto space-y-3">
+        <div className="rounded-xl bg-card shadow-card p-4">
           <div className="flex items-center gap-4 mb-6">
             <User className="size-8 text-primary" />
             <div>
@@ -148,7 +148,7 @@ function ProfilePage() {
           </form>
         </div>
 
-        <div className="rounded-xl bg-card shadow-card p-6">
+        <div className="rounded-xl bg-card shadow-card p-4">
           <h3 className="text-sm font-semibold mb-4">تغيير كلمة المرور</h3>
           <p className="text-sm text-muted-foreground mb-6">
             أدخل كلمة المرور الحالية والجديدة لتغيير كلمة المرور الخاصة بك.

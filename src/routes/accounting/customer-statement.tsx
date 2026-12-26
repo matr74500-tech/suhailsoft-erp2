@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
+import { DateRangePresets } from "@/components/DateRangePresets";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { supabase } from "@/integrations/supabase/client";
+import { searchRecordId } from "@/lib/dashboard-search";
 import { toDateOnly, useSystemTimezone } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { catalogPages } from "@/lib/catalog-pages";
@@ -14,6 +16,9 @@ import { useAuth } from "@/lib/use-auth";
 import { useTranslation } from "@/lib/i18n";
 
 export const Route = createFileRoute("/accounting/customer-statement")({
+  validateSearch: (search: Record<string, unknown>): { customerId?: string | undefined } => ({
+    customerId: searchRecordId(search["customerId"]),
+  }),
   head: () => ({
     meta: [
       { title: "كشف حساب العميل | نظام المخزون الذكي" },
@@ -41,16 +46,26 @@ type StatementItem = {
 
 function CustomerStatementPage() {
   const { session } = useAuth();
-  return <CustomerStatementScreen key={session?.user.id ?? "anonymous"} />;
+  const { customerId } = Route.useSearch();
+  return (
+    <CustomerStatementScreen
+      key={`${session?.user.id ?? "anonymous"}:${customerId ?? ""}`}
+      initialCustomerId={customerId}
+    />
+  );
 }
 
-function CustomerStatementScreen() {
+function CustomerStatementScreen({
+  initialCustomerId,
+}: {
+  initialCustomerId?: string | undefined;
+}) {
   const { t } = useTranslation();
   const tz = useSystemTimezone();
   const { canPage, canAction } = useAuth();
   const canReadStatement =
     canPage("customers") && (canPage("sales") || (canPage("reports") && canAction("reports.view")));
-  const [customerId, setCustomerId] = useState("");
+  const [customerId, setCustomerId] = useState(initialCustomerId ?? "");
   const [customers, setCustomers] = useState<{ id: string; name: string }[]>([]);
   const [rows, setRows] = useState<StatementItem[] | null>(null);
   const [loading, setLoading] = useState(false);
@@ -60,6 +75,7 @@ function CustomerStatementScreen() {
   const [toDate, setToDate] = useState("");
   const invalidRange = Boolean(fromDate && toDate && fromDate > toDate);
   const request = useRef(0);
+  const autoLoadedRef = useRef(false);
 
   useEffect(() => {
     if (!canReadStatement) return;
@@ -95,128 +111,137 @@ function CustomerStatementScreen() {
     setError("");
   }
 
-  async function load() {
-    const id = customerId.trim();
-    if (!id || loading || !canReadStatement) return;
-    if (
-      !customers.some((customer) => customer.id === id) &&
-      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)
-    ) {
-      setError("اختر عميلًا من القائمة أو أدخل معرّفًا صالحًا");
-      return;
-    }
-    const current = ++request.current;
-    setRows(null);
-    setLoading(true);
-    setError("");
-    const dateFor = (date: string | null, posted: string | null, created: string) =>
-      date || toDateOnly(posted ?? created, tz);
-    try {
-      const [{ data: invoices }, { data: vouchers }, { data: returns }, { data: legacy }] =
-        await Promise.all([
-          catalogPages(
-            (from, to) =>
-              supabase
-                .from("sales_invoices")
-                .select(
-                  "id,number,display_number,document_date,created_at,posted_at,total_yer,paid_amount,exchange_rate_to_yer",
-                  { count: "exact" },
-                )
-                .eq("customer_id", id)
-                .eq("status", "posted")
-                .order("id")
-                .range(from, to),
-            (row) => row.id,
-          ),
-          catalogPages(
-            (from, to) =>
-              supabase
-                .from("vouchers")
-                .select(
-                  "id,number,display_number,document_date,created_at,posted_at,kind,amount,exchange_rate_to_yer",
-                  { count: "exact" },
-                )
-                .eq("customer_id", id)
-                .eq("status", "posted")
-                .order("id")
-                .range(from, to),
-            (row) => row.id,
-          ),
-          catalogPages(
-            (from, to) =>
-              supabase
-                .from("sales_returns")
-                .select("id,number,display_number,document_date,created_at,posted_at,total_yer", {
-                  count: "exact",
-                })
-                .eq("customer_id", id)
-                .eq("status", "posted")
-                .eq("refund_kind", "credit")
-                .order("id")
-                .range(from, to),
-            (row) => row.id,
-          ),
-          catalogPages(
-            (from, to) =>
-              supabase
-                .from("customer_legacy_entries")
-                .select("id,entry_date,legacy_id,description,debit_yer,credit_yer", {
-                  count: "exact",
-                })
-                .eq("customer_id", id)
-                .order("id")
-                .range(from, to),
-            (row) => row.id,
-          ),
-        ]);
-      if (current !== request.current) return;
-      const movements: StatementItem[] = [
-        ...invoices.map((row) => ({
-          id: row.id,
-          date: dateFor(row.document_date, row.posted_at, row.created_at),
-          ref: row.display_number ?? `INV-${row.number}`,
-          label: "فاتورة بيع · المتبقي بعد الدفعة",
-          debit: invoiceReceivable(row),
-          credit: 0,
-        })),
-        ...vouchers.flatMap((row) => {
-          const amounts = receivableVoucher(row);
-          return amounts
-            ? [
-                {
-                  id: row.id,
-                  date: dateFor(row.document_date, row.posted_at, row.created_at),
-                  ref: row.display_number ?? `VCH-${row.number}`,
-                  label: row.kind === "receipt" ? "سند قبض" : "سند صرف",
-                  ...amounts,
-                },
-              ]
-            : [];
-        }),
-        ...returns.map((row) => ({
-          id: row.id,
-          date: dateFor(row.document_date, row.posted_at, row.created_at),
-          ref: row.display_number ?? `RET-${row.number}`,
-          label: "مرتجع على الحساب",
-          debit: 0,
-          credit: Number(row.total_yer),
-        })),
-        ...legacy.map((row) => ({
-          id: row.id,
-          date: row.entry_date,
-          ref: row.legacy_id ? `OLD-${row.legacy_id}` : "—",
-          label: row.description || "حركة سابقة",
-          debit: Number(row.debit_yer),
-          credit: Number(row.credit_yer),
-        })),
-      ];
-      setRows(movements.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)));
-    } catch (cause) {
-      if (current === request.current) setError(errorMessage(cause));
-    } finally {
-      if (current === request.current) setLoading(false);
-    }
-  }
+  const load = useCallback(
+    async (overrideId?: string) => {
+      const id = (overrideId ?? customerId).trim();
+      if (!id || !canReadStatement) return;
+      if (
+        !customers.some((customer) => customer.id === id) &&
+        !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)
+      ) {
+        setError("اختر عميلًا من القائمة أو أدخل معرّفًا صالحًا");
+        return;
+      }
+      const current = ++request.current;
+      setRows(null);
+      setLoading(true);
+      setError("");
+      const dateFor = (date: string | null, posted: string | null, created: string) =>
+        date || toDateOnly(posted ?? created, tz);
+      try {
+        const [{ data: invoices }, { data: vouchers }, { data: returns }, { data: legacy }] =
+          await Promise.all([
+            catalogPages(
+              (from, to) =>
+                supabase
+                  .from("sales_invoices")
+                  .select(
+                    "id,number,display_number,document_date,created_at,posted_at,total_yer,paid_amount,exchange_rate_to_yer",
+                    { count: "exact" },
+                  )
+                  .eq("customer_id", id)
+                  .eq("status", "posted")
+                  .order("id")
+                  .range(from, to),
+              (row) => row.id,
+            ),
+            catalogPages(
+              (from, to) =>
+                supabase
+                  .from("vouchers")
+                  .select(
+                    "id,number,display_number,document_date,created_at,posted_at,kind,amount,exchange_rate_to_yer",
+                    { count: "exact" },
+                  )
+                  .eq("customer_id", id)
+                  .eq("status", "posted")
+                  .order("id")
+                  .range(from, to),
+              (row) => row.id,
+            ),
+            catalogPages(
+              (from, to) =>
+                supabase
+                  .from("sales_returns")
+                  .select("id,number,display_number,document_date,created_at,posted_at,total_yer", {
+                    count: "exact",
+                  })
+                  .eq("customer_id", id)
+                  .eq("status", "posted")
+                  .eq("refund_kind", "credit")
+                  .order("id")
+                  .range(from, to),
+              (row) => row.id,
+            ),
+            catalogPages(
+              (from, to) =>
+                supabase
+                  .from("customer_legacy_entries")
+                  .select("id,entry_date,legacy_id,description,debit_yer,credit_yer", {
+                    count: "exact",
+                  })
+                  .eq("customer_id", id)
+                  .order("id")
+                  .range(from, to),
+              (row) => row.id,
+            ),
+          ]);
+        if (current !== request.current) return;
+        const movements: StatementItem[] = [
+          ...invoices.map((row) => ({
+            id: row.id,
+            date: dateFor(row.document_date, row.posted_at, row.created_at),
+            ref: row.display_number ?? `INV-${row.number}`,
+            label: "فاتورة بيع · المتبقي بعد الدفعة",
+            debit: invoiceReceivable(row),
+            credit: 0,
+          })),
+          ...vouchers.flatMap((row) => {
+            const amounts = receivableVoucher(row);
+            return amounts
+              ? [
+                  {
+                    id: row.id,
+                    date: dateFor(row.document_date, row.posted_at, row.created_at),
+                    ref: row.display_number ?? `VCH-${row.number}`,
+                    label: row.kind === "receipt" ? "سند قبض" : "سند صرف",
+                    ...amounts,
+                  },
+                ]
+              : [];
+          }),
+          ...returns.map((row) => ({
+            id: row.id,
+            date: dateFor(row.document_date, row.posted_at, row.created_at),
+            ref: row.display_number ?? `RET-${row.number}`,
+            label: "مرتجع على الحساب",
+            debit: 0,
+            credit: Number(row.total_yer),
+          })),
+          ...legacy.map((row) => ({
+            id: row.id,
+            date: row.entry_date,
+            ref: row.legacy_id ? `OLD-${row.legacy_id}` : "—",
+            label: row.description || "حركة سابقة",
+            debit: Number(row.debit_yer),
+            credit: Number(row.credit_yer),
+          })),
+        ];
+        setRows(movements.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)));
+      } catch (cause) {
+        if (current === request.current) setError(errorMessage(cause));
+      } finally {
+        if (current === request.current) setLoading(false);
+      }
+    },
+    [canReadStatement, customerId, customers, tz],
+  );
+
+  useEffect(() => {
+    if (!initialCustomerId || !canReadStatement || autoLoadedRef.current) return;
+    autoLoadedRef.current = true;
+    void load(initialCustomerId);
+  }, [initialCustomerId, canReadStatement, load]);
 
   const all = rows ?? [];
   const opening = fromDate
@@ -291,6 +316,20 @@ function CustomerStatementScreen() {
                 dir="ltr"
                 value={customerId}
                 onChange={(event) => selectCustomer(event.target.value)}
+              />
+            </div>
+            <div className="sm:col-span-2 lg:col-span-4">
+              <DateRangePresets
+                from={fromDate}
+                to={toDate}
+                onChange={(nextFrom, nextTo) => {
+                  setFromDate(nextFrom);
+                  setToDate(nextTo);
+                }}
+                onClear={() => {
+                  setFromDate("");
+                  setToDate("");
+                }}
               />
             </div>
           </form>

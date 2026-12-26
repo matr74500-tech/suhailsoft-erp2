@@ -69,13 +69,10 @@ export class RpcQueueReadError extends Error {
 }
 
 export async function getAllowedRpcNames(signal?: AbortSignal): Promise<Set<string>> {
-  const query = supabase
-    .from("offline_rpc_allowlist" as never)
-    .select("rpc_name")
-    .eq("allowed", true);
+  const query = supabase.from("offline_rpc_allowlist").select("rpc_name").eq("allowed", true);
   const { data, error } = await (signal ? query.abortSignal(signal) : query);
   if (error || !data) throw new Error("تعذّر التحقق من العمليات المسموح بها دون اتصال");
-  return new Set(data.map((row) => String((row as Record<string, unknown>)["rpc_name"])));
+  return new Set(data.map((row) => String(row.rpc_name)));
 }
 
 export async function prepareRpcPermissions(userId: string, signal: AbortSignal) {

@@ -45,3 +45,6 @@ android/app/src/main/res/xml/config.xml
 android/capacitor.settings.gradle
 android/app/capacitor.build.gradle
 android/capacitor-cordova-android-plugins/
+
+# Supabase CLI temp files
+supabase/.temp/

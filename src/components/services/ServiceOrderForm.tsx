@@ -619,8 +619,15 @@ export function QuickServiceButton({
   if (!session?.user.id || !canAction("sales.draft")) return null;
   return (
     <>
-      <Button type="button" variant="outline" disabled={disabled} onClick={() => setOpen(true)}>
-        <Wrench />
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="h-8 rounded-md border-accent-foreground/30 bg-accent px-2.5 text-xs font-semibold text-accent-foreground shadow-2xs hover:bg-accent/80 hover:text-accent-foreground"
+        disabled={disabled}
+        onClick={() => setOpen(true)}
+      >
+        <Wrench className="size-3.5" />
         تسجيل عمل أو خدمة
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>

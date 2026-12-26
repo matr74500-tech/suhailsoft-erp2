@@ -16,6 +16,10 @@ import {
   Receipt,
   Package,
   RotateCcw,
+  Eye,
+  BookOpen,
+  ArrowUpLeft,
+  Copy,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
@@ -48,6 +52,14 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
+import { TableSkeleton } from "@/components/ui/table-skeleton";
+import {
   Card,
   CardContent,
   CardDescription,
@@ -57,8 +69,24 @@ import {
 } from "@/components/ui/card";
 
 export const Route = createFileRoute("/purchases")({
-  validateSearch: (search: Record<string, unknown>): { invoiceId?: string | undefined } => ({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): {
+    invoiceId?: string | undefined;
+    productId?: string | undefined;
+    supplierName?: string | undefined;
+    poId?: string | undefined;
+  } => ({
     invoiceId: searchRecordId(search["invoiceId"]),
+    productId:
+      typeof search["productId"] === "string" && search["productId"].trim()
+        ? search["productId"].trim()
+        : undefined,
+    supplierName:
+      typeof search["supplierName"] === "string" && search["supplierName"].trim()
+        ? search["supplierName"].trim()
+        : undefined,
+    poId: searchRecordId(search["poId"]),
   }),
   head: () => ({
     meta: [
@@ -86,11 +114,13 @@ type Line = {
 };
 
 function PurchasesPage() {
-  const { invoiceId } = Route.useSearch();
-  const { canAction, canField } = useAuth();
+  const { invoiceId, productId, supplierName, poId } = Route.useSearch();
+  const { canAction, canField, canPage } = useAuth();
+  const canReadAccounting = canPage("accounting");
+  const canManageSupplierReturn = canAction("purchases.post");
   const { products, warehouses } = useInventory();
   const [wh, setWh] = useState("");
-  const [supplier, setSupplier] = useState("");
+  const [supplier, setSupplier] = useState(supplierName ?? "");
   const [lines, setLines] = useState<Line[]>([]);
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
@@ -102,8 +132,35 @@ function PurchasesPage() {
   const requestId = useRef(0);
   const tz = useSystemTimezone();
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [inspectedPurchase, setInspectedPurchase] = useState<Tables<"purchase_invoices"> | null>(
+    null,
+  );
+  const [inspectedItems, setInspectedItems] = useState<
+    Array<{
+      id: string;
+      product: Product | null;
+      productName: string;
+      quantity: number;
+      cost: number;
+    }>
+  >([]);
+  const [inspectedJournal, setInspectedJournal] = useState<{
+    entryNumber: string | null;
+    description: string;
+    lines: Array<{
+      id: string;
+      accountCode: string;
+      accountName: string;
+      debit: number;
+      credit: number;
+    }>;
+  } | null>(null);
+  const [inspectorLoading, setInspectorLoading] = useState(false);
   const postingRef = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const prefilledProductRef = useRef<string | null>(null);
+  const prefilledSupplierRef = useRef<string | null>(supplierName ?? null);
+  const prefilledPoRef = useRef<string | null>(null);
   const warehouse = warehouses.some((item) => item.id === wh) ? wh : (warehouses[0]?.id ?? "");
 
   const loadHistory = useCallback(
@@ -158,6 +215,197 @@ function PurchasesPage() {
       ];
     });
     setQ("");
+  }
+
+  useEffect(() => {
+    if (supplierName && prefilledSupplierRef.current !== supplierName) {
+      prefilledSupplierRef.current = supplierName;
+      setSupplier(supplierName);
+    }
+  }, [supplierName]);
+
+  useEffect(() => {
+    if (!productId || !products.length || prefilledProductRef.current === productId) return;
+    const match = products.find((p) => p.id === productId);
+    if (!match) return;
+    prefilledProductRef.current = productId;
+    setLines((ls) => {
+      if (ls.some((l) => l.product.id === match.id)) return ls;
+      return [
+        ...ls,
+        {
+          product: match,
+          qty: 1,
+          unit: "base",
+          cost: Number(match.cost),
+          price: "",
+          wholesale: "",
+        },
+      ];
+    });
+    toast.success(`تمت إضافة "${match.name}" إلى فاتورة المشتريات`);
+  }, [productId, products]);
+
+  useEffect(() => {
+    if (!poId || !products.length || prefilledPoRef.current === poId) return;
+    prefilledPoRef.current = poId;
+    let active = true;
+    void Promise.all([
+      supabase
+        .from("purchase_orders")
+        .select("id,number,warehouse_id,suppliers(name)")
+        .eq("id", poId)
+        .maybeSingle(),
+      supabase
+        .from("purchase_order_items")
+        .select("id,product_id,quantity,unit_cost")
+        .eq("order_id", poId)
+        .order("id"),
+    ]).then(([poRes, itemsRes]) => {
+      if (!active || poRes.error || !poRes.data) return;
+      const po = poRes.data;
+      const supplierRel = po.suppliers as unknown as { name?: string } | null;
+      if (po.warehouse_id && warehouses.some((w) => w.id === po.warehouse_id)) {
+        setWh(po.warehouse_id);
+      }
+      if (supplierRel?.name) setSupplier(supplierRel.name);
+      const byId = new Map(products.map((p) => [p.id, p]));
+      const built: Line[] = [];
+      for (const item of itemsRes.data ?? []) {
+        const prod = byId.get(item.product_id);
+        if (!prod) continue;
+        built.push({
+          product: prod,
+          qty: Number(item.quantity || 1),
+          unit: "base",
+          cost: canField("cost") ? Number(item.unit_cost || prod.cost) : Number(prod.cost),
+          price: "",
+          wholesale: "",
+        });
+      }
+      if (built.length) {
+        setLines(built);
+        toast.success(`تم استيراد ${built.length} صنف من أمر الشراء #${po.number}`);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [poId, products, warehouses, canField]);
+
+  useEffect(() => {
+    if (!inspectedPurchase) {
+      setInspectedItems([]);
+      setInspectedJournal(null);
+      return;
+    }
+    let active = true;
+    setInspectorLoading(true);
+    setInspectedItems([]);
+    setInspectedJournal(null);
+
+    const loadPurchaseDetails = async () => {
+      try {
+        const { data: items } = await supabase
+          .from("purchase_items")
+          .select("id,product_id,quantity,cost")
+          .eq("invoice_id", inspectedPurchase.id)
+          .order("id");
+        if (active) {
+          const byId = new Map(products.map((p) => [p.id, p]));
+          setInspectedItems(
+            (items ?? []).map((item) => {
+              const prod = byId.get(item.product_id) ?? null;
+              return {
+                id: item.id,
+                product: prod,
+                productName: prod?.name ?? item.product_id.slice(0, 8),
+                quantity: Number(item.quantity || 0),
+                cost: Number(item.cost || 0),
+              };
+            }),
+          );
+        }
+
+        if (canReadAccounting) {
+          const { data: entry } = await supabase
+            .from("journal_entries")
+            .select("id,entry_number,description")
+            .eq("source_id", inspectedPurchase.id)
+            .order("created_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+          if (active && entry) {
+            const { data: jLines } = await supabase
+              .from("journal_lines")
+              .select("id,line_no,debit_base,credit_base,accounts(code,name_ar)")
+              .eq("journal_entry_id", entry.id)
+              .order("line_no");
+            if (active) {
+              setInspectedJournal({
+                entryNumber: entry.entry_number,
+                description: entry.description,
+                lines: (jLines ?? []).map((line) => {
+                  const account = line.accounts as unknown as {
+                    code?: string;
+                    name_ar?: string;
+                  } | null;
+                  return {
+                    id: line.id,
+                    accountCode: account?.code ?? "—",
+                    accountName: account?.name_ar ?? "حساب",
+                    debit: Number(line.debit_base || 0),
+                    credit: Number(line.credit_base || 0),
+                  };
+                }),
+              });
+            }
+          }
+        }
+      } finally {
+        if (active) setInspectorLoading(false);
+      }
+    };
+    void loadPurchaseDetails();
+    return () => {
+      active = false;
+    };
+  }, [inspectedPurchase, products, canReadAccounting]);
+
+  function copyInspectedToInvoice() {
+    if (!inspectedPurchase || !inspectedItems.length) return;
+    let added = 0;
+    setLines((prev) => {
+      const next = [...prev];
+      for (const item of inspectedItems) {
+        if (!item.product) continue;
+        added++;
+        const idx = next.findIndex((l) => l.product.id === item.product!.id);
+        if (idx >= 0) {
+          next[idx] = { ...next[idx]!, qty: next[idx]!.qty + item.quantity };
+        } else {
+          next.push({
+            product: item.product,
+            qty: item.quantity,
+            unit: "base",
+            cost: canField("cost") ? item.cost : Number(item.product.cost),
+            price: "",
+            wholesale: "",
+          });
+        }
+      }
+      return next;
+    });
+    if (inspectedPurchase.supplier && !supplier.trim()) {
+      setSupplier(inspectedPurchase.supplier);
+    }
+    setInspectedPurchase(null);
+    if (added > 0) {
+      toast.success(`تم استيراد ${added} صنف من الفاتورة #${inspectedPurchase.number}`);
+    } else {
+      toast.error("لم تتطابق أصناف الفاتورة مع المخزون الحالي");
+    }
   }
   const scanMode = useScannerSettings("/purchases");
 
@@ -269,6 +517,27 @@ ${priceChanges.join("\n")}`);
     }
   }
 
+  useEffect(() => {
+    const onShortcut = (e: globalThis.KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        if (
+          canAction("purchases.post") &&
+          canField("cost") &&
+          canField("quantity") &&
+          canField("supplier") &&
+          !busy &&
+          lines.length > 0 &&
+          Boolean(warehouse)
+        ) {
+          e.preventDefault();
+          void post();
+        }
+      }
+    };
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  });
+
   if (!canField("cost") || !canField("quantity"))
     return (
       <AppShell title="المشتريات">
@@ -303,7 +572,7 @@ ${priceChanges.join("\n")}`);
             </Button>
             {canAction("inventory.create") && (
               <Button onClick={() => setDialogOpen(true)}>
-                <Plus className="size-4 ml-2" /> صنف جديد
+                <Plus className="size-4 me-2" /> صنف جديد
               </Button>
             )}
           </div>
@@ -373,20 +642,20 @@ ${priceChanges.join("\n")}`);
         {/* Search + scanner */}
         <div className="relative mb-4 flex gap-2">
           <div className="relative flex-1">
-            <Search className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+            <Search className="absolute start-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
             <Input
-              className="pr-10 h-11 bg-card text-base"
+              className="ps-10 h-11 bg-card text-base"
               placeholder="امسح الباركود أو اكتب اسم الصنف ثم Enter…"
               value={q}
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={onEnter}
             />
-            {suggestions.length > 0 && (
+            {q.trim() && suggestions.length > 0 && (
               <div className="absolute z-20 mt-1 w-full rounded-lg border bg-popover shadow-lg divide-y">
                 {suggestions.map((p) => (
                   <button
                     key={p.id}
-                    className="w-full text-right p-2.5 hover:bg-accent text-sm flex justify-between"
+                    className="w-full text-start p-2.5 hover:bg-accent text-sm flex justify-between"
                     onClick={() => addProduct(p)}
                   >
                     <span className="line-clamp-1">{p.name}</span>
@@ -395,6 +664,19 @@ ${priceChanges.join("\n")}`);
                     </span>
                   </button>
                 ))}
+              </div>
+            )}
+            {q.trim() && suggestions.length === 0 && (
+              <div className="absolute z-20 mt-1 flex w-full items-center justify-between gap-2 rounded-lg border bg-popover p-2.5 text-xs shadow-lg">
+                <span className="text-muted-foreground">لم يُعثر على صنف باسم «{q.trim()}»</span>
+                {canAction("inventory.create") && (
+                  <Button asChild size="sm" variant="outline" className="h-7">
+                    <Link to="/inventory" search={{ q: q.trim() }}>
+                      <Plus className="size-3.5 me-1" />
+                      إضافة من شاشة الأصناف
+                    </Link>
+                  </Button>
+                )}
               </div>
             )}
           </div>
@@ -409,25 +691,28 @@ ${priceChanges.join("\n")}`);
               {lines.length} صنف · الإجمالي {formatMoney(total)}
             </CardDescription>
           </CardHeader>
-          <CardContent className="p-0 overflow-x-auto">
+          <CardContent className="p-0 overflow-auto max-h-[60vh]">
             <table className="w-full text-sm">
-              <thead className="bg-muted/50 text-muted-foreground">
+              <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur-xs border-b text-muted-foreground">
                 <tr>
-                  <th className="p-3 text-right">الصنف</th>
-                  <th className="p-3 text-right">الوحدة</th>
-                  <th className="p-3 text-right">الكمية</th>
-                  {canField("cost") && <th className="p-3 text-right">التكلفة</th>}
-                  {canField("price") && <th className="p-3 text-right">سعر تجزئة جديد</th>}
-                  {canField("price_wholesale") && <th className="p-3 text-right">سعر جملة جديد</th>}
+                  <th className="p-3 text-start">الصنف</th>
+                  <th className="p-3 text-start">الوحدة</th>
+                  <th className="p-3 text-start">الكمية</th>
+                  {canField("cost") && <th className="p-3 text-start">التكلفة</th>}
+                  {canField("price") && <th className="p-3 text-start">سعر تجزئة جديد</th>}
+                  {canField("price_wholesale") && <th className="p-3 text-start">سعر جملة جديد</th>}
                   {canField("cost") && canField("quantity") && (
-                    <th className="p-3 text-right">الإجمالي</th>
+                    <th className="p-3 text-start">الإجمالي</th>
                   )}
-                  <th className="p-3 text-right w-12" />
+                  <th className="p-3 text-start w-12" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
                 {lines.map((l, i) => (
-                  <tr key={l.product.id} className="hover:bg-muted/30 transition-colors">
+                  <tr
+                    key={l.product.id}
+                    className="even:bg-muted/20 hover:bg-muted/40 transition-colors"
+                  >
                     <td className="p-3 font-medium min-w-[120px]">
                       <div className="flex items-center gap-2">
                         <Package className="size-4 text-muted-foreground shrink-0" />
@@ -454,7 +739,7 @@ ${priceChanges.join("\n")}`);
                     </td>
                     <td className="p-1.5">
                       <Input
-                        className="w-20 h-9 text-right"
+                        className="w-20 h-9 text-start"
                         type="number"
                         min="0"
                         step="any"
@@ -465,7 +750,7 @@ ${priceChanges.join("\n")}`);
                     {canField("cost") && (
                       <td className="p-1.5">
                         <Input
-                          className="w-24 h-9 text-right"
+                          className="w-24 h-9 text-start"
                           type="number"
                           min="0"
                           step="0.01"
@@ -478,7 +763,7 @@ ${priceChanges.join("\n")}`);
                       <td className="p-1.5">
                         <Input
                           disabled={!canAction("prices.update")}
-                          className="w-24 h-9 text-right"
+                          className="w-24 h-9 text-start"
                           type="number"
                           min="0"
                           step="0.01"
@@ -492,7 +777,7 @@ ${priceChanges.join("\n")}`);
                       <td className="p-1.5">
                         <Input
                           disabled={!canAction("prices.update")}
-                          className="w-24 h-9 text-right"
+                          className="w-24 h-9 text-start"
                           type="number"
                           min="0"
                           step="0.01"
@@ -503,7 +788,7 @@ ${priceChanges.join("\n")}`);
                       </td>
                     )}
                     {canField("cost") && canField("quantity") && (
-                      <td className="p-3 font-bold text-right">{(l.qty * l.cost).toFixed(2)}</td>
+                      <td className="p-3 font-bold text-start">{(l.qty * l.cost).toFixed(2)}</td>
                     )}
                     <td className="p-1.5">
                       <Button
@@ -563,13 +848,16 @@ ${priceChanges.join("\n")}`);
           >
             {busy ? (
               <>
-                <Loader2 className="mr-2 size-4 animate-spin" />
+                <Loader2 className="me-2 size-4 animate-spin" />
                 جاري الترحيل…
               </>
             ) : (
               <>
-                <CheckCircle2 className="mr-2 size-4" />
+                <CheckCircle2 className="me-2 size-4" />
                 ترحيل الفاتورة وتحديث المخزون
+                <kbd className="ms-2 hidden rounded border border-primary-foreground/30 bg-primary-foreground/15 px-1.5 py-0.5 font-mono text-[10px] sm:inline">
+                  Ctrl+Enter
+                </kbd>
               </>
             )}
           </Button>
@@ -613,7 +901,7 @@ ${priceChanges.join("\n")}`);
                 {historyBusy ? (
                   <Loader2 className="size-4 animate-spin" />
                 ) : (
-                  <RotateCcw className="size-4 ml-2" />
+                  <RotateCcw className="size-4 me-2" />
                 )}
                 {historyMore ? "عرض المزيد" : "لا مزيد"}
               </Button>
@@ -624,7 +912,7 @@ ${priceChanges.join("\n")}`);
                 onClick={() => void loadHistory()}
                 disabled={historyBusy}
               >
-                <RotateCcw className="size-4 ml-2" />
+                <RotateCcw className="size-4 me-2" />
               </Button>
             </div>
           </div>
@@ -632,7 +920,16 @@ ${priceChanges.join("\n")}`);
             {history.map((h) => (
               <div
                 key={h.id}
-                className="flex flex-wrap items-center gap-3 p-3 hover:bg-muted/50 transition-colors"
+                role="button"
+                tabIndex={0}
+                onClick={() => setInspectedPurchase(h)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setInspectedPurchase(h);
+                  }
+                }}
+                className="flex flex-wrap items-center gap-3 p-3 hover:bg-muted/50 transition-colors cursor-pointer"
               >
                 <Badge variant="outline" className="text-xs px-2 py-1 shrink-0">
                   #{h.number}
@@ -643,12 +940,25 @@ ${priceChanges.join("\n")}`);
                     {warehouses.find((w) => w.id === h.warehouse_id)?.name || "—"}
                   </div>
                 </div>
-                <div className="text-right font-mono text-sm font-semibold">
+                <div className="text-start font-mono text-sm font-semibold tabular-nums">
                   {formatMoney(Number(h.total))}
                 </div>
-                <span className="text-xs text-muted-foreground">
+                <span className="text-xs text-muted-foreground tabular-nums">
                   {formatSystemDate(h.created_at, tz, "date")}
                 </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="size-8 shrink-0"
+                  aria-label={`معاينة فاتورة #${h.number}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setInspectedPurchase(h);
+                  }}
+                >
+                  <Eye className="size-4 text-muted-foreground" />
+                </Button>
               </div>
             ))}
             {historyBusy && !history.length && (
@@ -674,6 +984,172 @@ ${priceChanges.join("\n")}`);
           </div>
         </div>
       </div>
+
+      {/* Slide-Over Purchase Invoice Quick Inspector */}
+      <Sheet
+        open={Boolean(inspectedPurchase)}
+        onOpenChange={(open) => !open && setInspectedPurchase(null)}
+      >
+        <SheetContent side="left" className="w-full overflow-y-auto sm:max-w-lg" dir="rtl">
+          <SheetHeader>
+            <SheetTitle className="flex items-center gap-2">
+              <Receipt className="size-4 text-primary" />
+              <span>فاتورة مشتريات #{inspectedPurchase?.number}</span>
+            </SheetTitle>
+            <SheetDescription>
+              {inspectedPurchase?.supplier || "مورد غير محدد"} ·{" "}
+              {inspectedPurchase
+                ? warehouses.find((w) => w.id === inspectedPurchase.warehouse_id)?.name || "—"
+                : "—"}{" "}
+              ·{" "}
+              {inspectedPurchase ? formatSystemDate(inspectedPurchase.created_at, tz, "date") : ""}
+            </SheetDescription>
+          </SheetHeader>
+          {inspectedPurchase && (
+            <div className="mt-4 space-y-4 text-sm">
+              <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-border bg-muted/30 p-3">
+                <div>
+                  <div className="text-xs text-muted-foreground">إجمالي الفاتورة</div>
+                  <div className="text-lg font-bold text-primary tabular-nums">
+                    {formatMoney(Number(inspectedPurchase.total))}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-muted-foreground">عدد الأصناف</div>
+                  <div className="text-lg font-bold tabular-nums">{inspectedItems.length}</div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <h4 className="font-bold">بنود المشتريات</h4>
+                {inspectorLoading ? (
+                  <TableSkeleton rows={3} cols={3} />
+                ) : inspectedItems.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                    لا توجد أصناف مسجلة لهذه الفاتورة
+                  </div>
+                ) : (
+                  <div className="overflow-hidden rounded-lg border border-border">
+                    <table className="w-full text-xs [&_th]:bg-muted/50 [&_th]:px-2.5 [&_th]:py-2 [&_th]:text-start [&_td]:px-2.5 [&_td]:py-2">
+                      <thead>
+                        <tr className="border-b border-border">
+                          <th>الصنف</th>
+                          <th className="text-end">الكمية</th>
+                          {canField("cost") && <th className="text-end">التكلفة</th>}
+                          {canField("cost") && <th className="text-end">الإجمالي</th>}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {inspectedItems.map((item) => (
+                          <tr key={item.id}>
+                            <td className="font-medium">{item.productName}</td>
+                            <td className="text-end tabular-nums">{item.quantity}</td>
+                            {canField("cost") && (
+                              <td className="text-end tabular-nums">{formatMoney(item.cost)}</td>
+                            )}
+                            {canField("cost") && (
+                              <td className="text-end font-semibold tabular-nums">
+                                {formatMoney(item.quantity * item.cost)}
+                              </td>
+                            )}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {canReadAccounting && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h4 className="flex items-center gap-1.5 font-bold">
+                      <BookOpen className="size-4 text-primary" />
+                      القيد المحاسبي المرتبط
+                    </h4>
+                    {inspectedJournal?.entryNumber && (
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {inspectedJournal.entryNumber}
+                      </span>
+                    )}
+                  </div>
+                  {inspectorLoading ? (
+                    <TableSkeleton rows={2} cols={3} />
+                  ) : !inspectedJournal ? (
+                    <div className="rounded-lg border border-dashed border-border p-3 text-center text-xs text-muted-foreground">
+                      لا يوجد قيد محاسبي مسجل لهذه الفاتورة.
+                    </div>
+                  ) : (
+                    <div className="overflow-hidden rounded-lg border border-border">
+                      <div className="border-b border-border bg-muted/35 px-3 py-1.5 text-xs text-muted-foreground">
+                        {inspectedJournal.description}
+                      </div>
+                      <table className="w-full text-xs [&_th]:bg-muted/30 [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-start [&_td]:px-2.5 [&_td]:py-1.5">
+                        <thead>
+                          <tr className="border-b border-border">
+                            <th>الحساب</th>
+                            <th className="text-end">مدين</th>
+                            <th className="text-end">دائن</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border">
+                          {inspectedJournal.lines.map((line) => (
+                            <tr key={line.id}>
+                              <td>
+                                <span className="font-mono text-muted-foreground me-1">
+                                  {line.accountCode}
+                                </span>
+                                <span>{line.accountName}</span>
+                              </td>
+                              <td className="text-end tabular-nums text-success">
+                                {line.debit > 0 ? formatMoney(line.debit) : "—"}
+                              </td>
+                              <td className="text-end tabular-nums text-destructive">
+                                {line.credit > 0 ? formatMoney(line.credit) : "—"}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2 border-t border-border pt-3">
+                <Button
+                  size="sm"
+                  className="flex-1"
+                  disabled={!inspectedItems.length}
+                  onClick={copyInspectedToInvoice}
+                >
+                  <Copy className="size-3.5 me-1.5" />
+                  نسخ الأصناف لفاتورة جديدة
+                </Button>
+                {canManageSupplierReturn && (
+                  <Button asChild size="sm" variant="outline">
+                    <Link to="/supplier-returns" search={{ invoiceId: inspectedPurchase.id }}>
+                      <RotateCcw className="size-3.5 me-1.5" />
+                      إرجاع للمورد
+                    </Link>
+                  </Button>
+                )}
+                {canReadAccounting && (
+                  <Button asChild size="sm" variant="outline">
+                    <Link
+                      to="/accounting/general-ledger"
+                      search={{ page: 1, from: "", to: "", account: "", account_type: "" }}
+                    >
+                      دفتر الأستاذ
+                      <ArrowUpLeft className="size-3.5 ms-1" />
+                    </Link>
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+        </SheetContent>
+      </Sheet>
 
       {/* New Product Dialog */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>

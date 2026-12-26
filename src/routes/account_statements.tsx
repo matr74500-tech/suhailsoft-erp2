@@ -1085,9 +1085,9 @@ function AccountStatementsPage() {
 
             <div className="flex flex-wrap gap-2 items-end">
               <div className="relative min-w-56 flex-1">
-                <Search className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+                <Search className="absolute start-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
                 <Input
-                  className="pr-10"
+                  className="ps-10"
                   placeholder="بحث بالاسم أو الهاتف..."
                   value={q}
                   onChange={(e) => setQ(e.target.value)}
@@ -1128,7 +1128,7 @@ function AccountStatementsPage() {
                         key={c.id}
                         type="button"
                         onClick={() => setSelectedCustomerId(c.id)}
-                        className={`w-full text-right rounded-lg border p-3 transition ${selectedCustomerId === c.id ? "border-primary bg-primary/5" : "hover:bg-muted/50"}`}
+                        className={`w-full text-start rounded-lg border p-3 transition ${selectedCustomerId === c.id ? "border-primary bg-primary/5" : "hover:bg-muted/50"}`}
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-medium">{c.name}</span>
@@ -1167,7 +1167,7 @@ function AccountStatementsPage() {
                             setEditCustomerOpen(true);
                           }}
                         >
-                          <Pencil className="size-4 ml-1" /> تعديل
+                          <Pencil className="size-4 me-1" /> تعديل
                         </Button>
                       )}
                       {canAction("cash.manage") && (
@@ -1339,9 +1339,9 @@ function AccountStatementsPage() {
                           <TableHead>التاريخ</TableHead>
                           <TableHead>المرجع</TableHead>
                           <TableHead>البيان</TableHead>
-                          <TableHead className="text-left">مدين</TableHead>
-                          <TableHead className="text-left">دائن</TableHead>
-                          <TableHead className="text-left">الرصيد التراكمي</TableHead>
+                          <TableHead className="text-end">مدين</TableHead>
+                          <TableHead className="text-end">دائن</TableHead>
+                          <TableHead className="text-end">الرصيد التراكمي</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -1349,22 +1349,22 @@ function AccountStatementsPage() {
                           <TableCell colSpan={3}>
                             رصيد افتتاحي (قبل الفترة الحالية إن وُجدت مرشحات)
                           </TableCell>
-                          <TableCell className="text-left">-</TableCell>
-                          <TableCell className="text-left">-</TableCell>
-                          <TableCell className="text-left font-medium">0</TableCell>
+                          <TableCell className="text-end">-</TableCell>
+                          <TableCell className="text-end">-</TableCell>
+                          <TableCell className="text-end font-medium">0</TableCell>
                         </TableRow>
                         {customerRunning.map((r) => (
                           <TableRow key={r.id}>
                             <TableCell className="whitespace-nowrap">{formatDate(r.at)}</TableCell>
                             <TableCell className="font-mono text-xs">{r.docNo}</TableCell>
                             <TableCell>{r.description}</TableCell>
-                            <TableCell className="text-left">
+                            <TableCell className="text-end">
                               {r.debit ? formatNumber(r.debit) : "-"}
                             </TableCell>
-                            <TableCell className="text-left">
+                            <TableCell className="text-end">
                               {r.credit ? formatNumber(r.credit) : "-"}
                             </TableCell>
-                            <TableCell className="text-left font-medium">
+                            <TableCell className="text-end font-medium">
                               {formatNumber(r.running)}
                             </TableCell>
                           </TableRow>
@@ -1419,9 +1419,9 @@ function AccountStatementsPage() {
             </div>
 
             <div className="relative max-w-md">
-              <Search className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+              <Search className="absolute start-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
               <Input
-                className="pr-10"
+                className="ps-10"
                 placeholder="بحث باسم المورد أو الهاتف..."
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
@@ -1444,7 +1444,7 @@ function AccountStatementsPage() {
                         key={s.id}
                         type="button"
                         onClick={() => setSelectedSupplierId(s.id)}
-                        className={`w-full text-right rounded-lg border p-3 transition ${selectedSupplierId === s.id ? "border-primary bg-primary/5" : "hover:bg-muted/50"}`}
+                        className={`w-full text-start rounded-lg border p-3 transition ${selectedSupplierId === s.id ? "border-primary bg-primary/5" : "hover:bg-muted/50"}`}
                       >
                         <div className="font-medium">{s.name}</div>
                         <div className="text-xs text-muted-foreground mt-1">{s.phone || "-"}</div>
@@ -1475,7 +1475,7 @@ function AccountStatementsPage() {
                             setEditSupplierOpen(true);
                           }}
                         >
-                          <Pencil className="size-4 ml-1" /> تعديل
+                          <Pencil className="size-4 me-1" /> تعديل
                         </Button>
                       )}
                       {canAction("cash.manage") && (
@@ -1642,9 +1642,9 @@ function AccountStatementsPage() {
                           <TableHead>التاريخ</TableHead>
                           <TableHead>المرجع</TableHead>
                           <TableHead>البيان</TableHead>
-                          <TableHead className="text-left">مدين</TableHead>
-                          <TableHead className="text-left">دائن</TableHead>
-                          <TableHead className="text-left">الرصيد التراكمي</TableHead>
+                          <TableHead className="text-end">مدين</TableHead>
+                          <TableHead className="text-end">دائن</TableHead>
+                          <TableHead className="text-end">الرصيد التراكمي</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -1652,22 +1652,22 @@ function AccountStatementsPage() {
                           <TableCell colSpan={3}>
                             رصيد افتتاحي (قبل الفترة الحالية إن وُجدت مرشحات)
                           </TableCell>
-                          <TableCell className="text-left">-</TableCell>
-                          <TableCell className="text-left">-</TableCell>
-                          <TableCell className="text-left font-medium">0</TableCell>
+                          <TableCell className="text-end">-</TableCell>
+                          <TableCell className="text-end">-</TableCell>
+                          <TableCell className="text-end font-medium">0</TableCell>
                         </TableRow>
                         {supplierRunning.map((r) => (
                           <TableRow key={r.id}>
                             <TableCell className="whitespace-nowrap">{formatDate(r.at)}</TableCell>
                             <TableCell className="font-mono text-xs">{r.docNo}</TableCell>
                             <TableCell>{r.description}</TableCell>
-                            <TableCell className="text-left">
+                            <TableCell className="text-end">
                               {r.debit ? formatNumber(r.debit) : "-"}
                             </TableCell>
-                            <TableCell className="text-left">
+                            <TableCell className="text-end">
                               {r.credit ? formatNumber(r.credit) : "-"}
                             </TableCell>
-                            <TableCell className="text-left font-medium">
+                            <TableCell className="text-end font-medium">
                               {formatNumber(r.running)}
                             </TableCell>
                           </TableRow>
@@ -1766,7 +1766,7 @@ function AccountStatementsPage() {
                 إلغاء
               </Button>
               <Button type="submit" disabled={voucherBusy}>
-                {voucherBusy && <Loader2 className="size-4 animate-spin ml-2" />}
+                {voucherBusy && <Loader2 className="size-4 animate-spin me-2" />}
                 حفظ وترحيل
               </Button>
             </DialogFooter>
@@ -1936,7 +1936,7 @@ function AccountStatementsPage() {
               إغلاق
             </Button>
             <Button onClick={() => window.print()}>
-              <Printer className="size-4 ml-2" /> طباعة
+              <Printer className="size-4 me-2" /> طباعة
             </Button>
           </DialogFooter>
         </DialogContent>

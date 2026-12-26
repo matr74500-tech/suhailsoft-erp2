@@ -81,6 +81,7 @@ import {
 } from "@/components/ui/dialog";
 import { cn, errorMessage } from "@/lib/utils";
 
+import { SalesSearchInvoice } from "@/components/sales/SalesSearchInvoice";
 import { uniqueChannelName } from "@/lib/realtime";
 export const Route = createFileRoute("/sales")({
   validateSearch: (
@@ -139,54 +140,6 @@ function SalesEntry() {
   return invoiceId ? <SalesSearchInvoice key={invoiceId} invoiceId={invoiceId} /> : <SalesPage />;
 }
 
-function SalesSearchInvoice({ invoiceId }: { invoiceId: string }) {
-  const { session, canPage } = useAuth();
-  const salesAllowed = canPage("sales");
-  const [invoice, setInvoice] = useState<Pick<
-    SalesInvoice,
-    "number" | "display_number" | "customer_name" | "document_date" | "total_yer"
-  > | null>();
-  useEffect(() => {
-    if (!session?.user.id || !salesAllowed) return;
-    const abort = new AbortController();
-    void supabase
-      .from("sales_invoices")
-      .select("number,display_number,customer_name,document_date,total_yer")
-      .eq("id", invoiceId)
-      .abortSignal(abort.signal)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (!abort.signal.aborted) setInvoice(data);
-      });
-    return () => abort.abort();
-  }, [invoiceId, session?.user.id, salesAllowed]);
-  return (
-    <AppShell title="فاتورة البيع">
-      <section dir="rtl" className="space-y-3 rounded-xl border bg-card p-4">
-        {invoice ? (
-          <>
-            <h2 className="text-xl font-bold">
-              فاتورة بيع #{invoice.display_number || invoice.number}
-            </h2>
-            <p>
-              {invoice.customer_name || "عميل نقدي"} · {invoice.document_date}
-            </p>
-            <p>الإجمالي: {Number(invoice.total_yer).toFixed(2)} ر.ي</p>
-          </>
-        ) : (
-          <p role="status">
-            {invoice === undefined ? "جارٍ تحميل الفاتورة…" : "لم تظهر الفاتورة المحددة"}
-          </p>
-        )}
-        <Button asChild variant="outline">
-          <Link to="/sales" search={{ view: "invoice" }}>
-            فتح شاشة المبيعات
-          </Link>
-        </Button>
-      </section>
-    </AppShell>
-  );
-}
 type SalesItemRow = Tables<"sales_items">;
 type SalesSettingsRow = {
   id: string;
@@ -1565,10 +1518,10 @@ function SalesScreen() {
             <div className="space-y-4">
               <div className="flex flex-wrap gap-2 items-center">
                 <div className="relative flex-1 min-w-56">
-                  <Search className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+                  <Search className="absolute start-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
                   <Input
                     ref={salesSearchRef}
-                    className="pr-10 h-11 bg-card text-base"
+                    className="ps-10 h-11 bg-card text-base"
                     placeholder="امسح الباركود أو ابحث عن الصنف بالاسم أو الكود…"
                     value={q}
                     onChange={(e) => {
@@ -1620,7 +1573,7 @@ function SalesScreen() {
                               setShowSearchDropdown(false);
                             }}
                             disabled={!stock || stock <= 0}
-                            className={`w-full text-left p-3 hover:bg-accent flex justify-between items-center border-b last:border-b-0 ${
+                            className={`w-full text-start p-3 hover:bg-accent flex justify-between items-center border-b last:border-b-0 ${
                               !stock || stock <= 0
                                 ? "text-muted-foreground cursor-not-allowed opacity-50"
                                 : "text-foreground cursor-pointer"
@@ -1679,11 +1632,11 @@ function SalesScreen() {
                       onClick={() => addToCart(p, 1, defaultTier)}
                       disabled={!stock || stock <= 0}
                       className={cn(
-                        "rounded-xl p-3 text-right hover:border-primary border transition-all flex flex-col justify-between h-32 group",
+                        "rounded-xl p-3 text-start hover:border-primary border transition-all flex flex-col justify-between h-32 group",
                         !stock || stock <= 0
                           ? "bg-muted/50 text-muted-foreground cursor-not-allowed opacity-50"
                           : "bg-card shadow-sm border-border hover:bg-accent/50",
-                        lowStock && "border-amber-200 hover:border-amber-400",
+                        lowStock && "border-warning hover:border-warning",
                       )}
                     >
                       <div className="font-semibold text-sm line-clamp-2 text-foreground">
@@ -1723,7 +1676,7 @@ function SalesScreen() {
                       <div className="min-w-0">
                         <div className="font-medium text-sm text-foreground truncate">
                           {item.product.name}
-                          <span className="text-xs text-muted-foreground ml-1">
+                          <span className="text-xs text-muted-foreground me-1">
                             ({PRICE_TIERS.find((t) => t.key === item.tier)?.label})
                           </span>
                         </div>
@@ -1771,7 +1724,7 @@ function SalesScreen() {
                         </Button>
                       </div>
                       <Input
-                        className="w-24 h-8 font-mono text-right"
+                        className="w-24 h-8 font-mono text-start"
                         type="number"
                         min={getMinimumSalePrice(item.product, item.unitName)}
                         step="any"
@@ -2026,7 +1979,7 @@ function SalesScreen() {
                   onClick={openCustomerDialog}
                   disabled={!canAction("customers.manage")}
                 >
-                  <UserPlus className="size-4 ml-2" />
+                  <UserPlus className="size-4 me-2" />
                   إضافة عميل جديد
                 </Button>
               </div>
@@ -2161,17 +2114,17 @@ function SalesScreen() {
               <table className="w-full text-sm">
                 <thead className="bg-muted text-muted-foreground">
                   <tr>
-                    <th className="p-2 text-right min-w-[140px]">الصنف</th>
-                    <th className="p-2 text-right">الوحدة</th>
-                    <th className="p-2 text-right">المستودع</th>
-                    {showTierColumn && <th className="p-2 text-right">الشريحة</th>}
-                    <th className="p-2 text-right">السعر</th>
-                    <th className="p-2 text-right">الكمية</th>
-                    <th className="p-2 text-right">بونص</th>
-                    <th className="p-2 text-right">خصم سطر</th>
-                    <th className="p-2 text-right">ضريبة سطر</th>
-                    <th className="p-2 text-right">الإجمالي</th>
-                    <th className="p-2 text-right">ملاحظة</th>
+                    <th className="p-2 text-start min-w-[140px]">الصنف</th>
+                    <th className="p-2 text-start">الوحدة</th>
+                    <th className="p-2 text-start">المستودع</th>
+                    {showTierColumn && <th className="p-2 text-start">الشريحة</th>}
+                    <th className="p-2 text-start">السعر</th>
+                    <th className="p-2 text-start">الكمية</th>
+                    <th className="p-2 text-start">بونص</th>
+                    <th className="p-2 text-start">خصم سطر</th>
+                    <th className="p-2 text-start">ضريبة سطر</th>
+                    <th className="p-2 text-start">الإجمالي</th>
+                    <th className="p-2 text-start">ملاحظة</th>
                     <th />
                   </tr>
                 </thead>
@@ -2321,7 +2274,9 @@ function SalesScreen() {
                             return av <= 0 ? (
                               <p className="text-[10px] text-destructive mt-1">لا رصيد</p>
                             ) : av < item.qty ? (
-                              <p className="text-[10px] text-amber-600 mt-1">متاح: {av}</p>
+                              <p className="text-[10px] text-warning-foreground mt-1 tabular-nums">
+                                متاح: {av}
+                              </p>
                             ) : null;
                           })()}
                         </td>
@@ -2443,7 +2398,7 @@ function SalesScreen() {
                 <span>إظهار الشريحة على الفاتورة</span>
               </div>
               <Button variant="outline" onClick={() => window.print()}>
-                <Printer className="size-4 ml-1.5" /> طباعة حرارية
+                <Printer className="size-4 me-1.5" /> طباعة حرارية
               </Button>
               <Button
                 variant="outline"
@@ -2471,7 +2426,7 @@ function SalesScreen() {
 
             {/* Print area (invoice) */}
             <div
-              className="print-area hidden print:block mt-6 text-foreground bg-white p-4 rounded-lg"
+              className="print-area hidden print:block mt-6 text-black bg-white p-4 rounded-lg"
               dir="rtl"
             >
               {(() => {
@@ -2506,7 +2461,12 @@ function SalesScreen() {
                     )}
                     <div className="border-b pb-3 mb-3">
                       {(ps?.show_logo ?? true) && est?.logo_url && (
-                        <img src={est.logo_url} alt="" className="h-14 object-contain mb-2" />
+                        <img
+                          src={est.logo_url}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          className="h-14 object-contain mb-2"
+                        />
                       )}
                       {(ps?.show_shop_name ?? true) && (
                         <h2 className="text-lg font-bold">
@@ -2643,7 +2603,7 @@ function SalesScreen() {
                   onClick={importCustomerContact}
                   disabled={!isContactPickerSupported()}
                 >
-                  <Contact className="size-4 ml-1" />
+                  <Contact className="size-4 me-1" />
                   استيراد
                 </Button>
               </div>

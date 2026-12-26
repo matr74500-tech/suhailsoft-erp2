@@ -23,6 +23,7 @@ import {
   AlertTriangle,
   Clock,
   Trash2,
+  ShoppingBag,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ExpiryBadge } from "@/components/ExpiryBadge";
@@ -30,6 +31,8 @@ import { AppShell } from "@/components/AppShell";
 import { BarcodeScanner } from "@/components/BarcodeScanner";
 import { ProductDialog } from "@/components/ProductDialog";
 import { useInventory, type Product } from "@/hooks/use-inventory";
+import { useGridPreferences, type GridPreferences } from "@/hooks/use-grid-preferences";
+import { formatMoney } from "@/lib/money";
 import { useAuth } from "@/lib/use-auth";
 
 import { PRICE_TIERS, findByCode, num, str, writeSheet } from "@/lib/inventory-utils";
@@ -61,6 +64,14 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { TableSkeleton } from "@/components/ui/table-skeleton";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 
 export const Route = createFileRoute("/inventory")({
   validateSearch: (s: Record<string, unknown>) => ({
@@ -84,12 +95,18 @@ export const Route = createFileRoute("/inventory")({
 });
 
 const ALL = "__all";
-const PAGE_SIZE = 50;
+const INVENTORY_TABS = ["catalog"] as const;
+const INVENTORY_DEFAULTS: GridPreferences<(typeof INVENTORY_TABS)[number]> = {
+  visibleColumns: { catalog: ["name"] },
+  pageSize: 50,
+  sortBy: "default",
+  sortDesc: false,
+};
 
 function InventoryPage() {
   const inv = useInventory();
   const { products, warehouses, categories, qty, stock, minimums, loading, categoryName } = inv;
-  const { canAction, canField, canPage } = useAuth();
+  const { canAction, canField, canPage, session } = useAuth();
   const search = Route.useSearch();
   const [q, setQ] = useState(search.q ?? "");
   const [page, setPage] = useState(1);
@@ -97,6 +114,14 @@ function InventoryPage() {
   const [wh, setWh] = useState(ALL);
   const [missingOnly, setMissingOnly] = useState(false);
   const [availability, setAvailability] = useState("all");
+  const { prefs: gridPrefs, updatePrefs: updateGridPrefs } = useGridPreferences(
+    "inventory",
+    session?.user?.id,
+    INVENTORY_DEFAULTS,
+    INVENTORY_TABS,
+  );
+  const pageSize = gridPrefs.pageSize;
+  const sortBy = gridPrefs.sortBy;
   const canQuantity = canField("quantity");
   const canMinimum = canQuantity && canField("reorder_level");
   const activeWarehouse = wh === ALL ? undefined : wh;
@@ -109,6 +134,7 @@ function InventoryPage() {
     product?: Product | null;
     barcode?: string;
   }>({ open: false });
+  const [inspected, setInspected] = useState<Product | null>(null);
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState<ImportProgress | null>(null);
   const [importError, setImportError] = useState("");
@@ -136,7 +162,7 @@ function InventoryPage() {
     (availability === "low" && !canMinimum) || !canQuantity ? "all" : availability;
   const filtered = useMemo(() => {
     const match = catalogMatcher(products, q, true);
-    return products.filter((p) => {
+    const list = products.filter((p) => {
       if (
         (!missingOnly || missingFields.some((field) => !p[field])) &&
         (cat === ALL || p.category_id === cat) &&
@@ -152,6 +178,22 @@ function InventoryPage() {
       }
       return false;
     });
+    if (sortBy === "name") {
+      return [...list].sort((a, b) => a.name.localeCompare(b.name, "ar"));
+    }
+    if (sortBy === "qty_desc" && canQuantity) {
+      return [...list].sort((a, b) => qty(b.id, activeWarehouse) - qty(a.id, activeWarehouse));
+    }
+    if (sortBy === "qty_asc" && canQuantity) {
+      return [...list].sort((a, b) => qty(a.id, activeWarehouse) - qty(b.id, activeWarehouse));
+    }
+    if (sortBy === "price_desc" && canField("price")) {
+      return [...list].sort((a, b) => Number(b.price) - Number(a.price));
+    }
+    if (sortBy === "price_asc" && canField("price")) {
+      return [...list].sort((a, b) => Number(a.price) - Number(b.price));
+    }
+    return list;
   }, [
     products,
     q,
@@ -162,11 +204,26 @@ function InventoryPage() {
     stockScope,
     activeAvailability,
     activeWarehouse,
+    sortBy,
+    canQuantity,
+    canField,
   ]);
 
-  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, pageCount);
-  const visibleProducts = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const visibleProducts = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const filteredMetrics = useMemo(() => {
+    let totalQty = 0;
+    let totalCostValue = 0;
+    let totalRetailValue = 0;
+    for (const p of filtered) {
+      const qCount = canQuantity ? qty(p.id, activeWarehouse) : 0;
+      totalQty += qCount;
+      totalCostValue += qCount * Number(p.cost || 0);
+      totalRetailValue += qCount * Number(p.price || 0);
+    }
+    return { totalQty, totalCostValue, totalRetailValue };
+  }, [filtered, canQuantity, qty, activeWarehouse]);
   const lowCount = canMinimum
     ? filtered.filter((p) => {
         const threshold = stockScope.threshold(p);
@@ -503,9 +560,9 @@ function InventoryPage() {
         <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
           <div className="flex flex-col lg:flex-row gap-3 w-full lg:w-auto">
             <div className="relative min-w-0 flex-1">
-              <Search className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+              <Search className="absolute start-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
               <Input
-                className="pr-10 h-11 bg-card"
+                className="ps-10 h-11 bg-card"
                 placeholder="ابحث بالاسم أو الكود أو الباركود…"
                 value={q}
                 onChange={(e) => {
@@ -519,7 +576,7 @@ function InventoryPage() {
           <div className="flex flex-wrap gap-2 w-full lg:w-auto lg:justify-end">
             {canAction("inventory.create") && (
               <Button onClick={() => setDialog({ open: true })}>
-                <Plus className="mr-2 size-4" /> صنف جديد
+                <Plus className="me-2 size-4" /> صنف جديد
               </Button>
             )}
             {canAction("inventory.import") && (
@@ -539,14 +596,14 @@ function InventoryPage() {
                 >
                   {importing ? (
                     <>
-                      <Loader2 className="mr-2 size-4 animate-spin" />
+                      <Loader2 className="me-2 size-4 animate-spin" />
                       {importProgress
                         ? `${importProgress.added + importProgress.updated} / ${importProgress.total}`
                         : "جاري قراءة الملف…"}
                     </>
                   ) : (
                     <>
-                      <Upload className="mr-2 size-4" />
+                      <Upload className="me-2 size-4" />
                       استيراد
                     </>
                   )}
@@ -555,20 +612,20 @@ function InventoryPage() {
             )}
             {canAction("inventory.export") && (
               <Button variant="outline" onClick={exportExcel}>
-                <Download className="mr-2 size-4" /> تصدير
+                <Download className="me-2 size-4" /> تصدير
               </Button>
             )}
             {canPage("catalog") && (
               <Button variant="outline" asChild>
                 <Link to="/catalog">
-                  <FileText className="mr-2 size-4" /> كتالوج PDF
+                  <FileText className="me-2 size-4" /> كتالوج PDF
                 </Link>
               </Button>
             )}
             {canPage("labels") && (
               <Button variant="outline" asChild>
                 <Link to="/labels">
-                  <Tags className="mr-2 size-4" /> ملصقات
+                  <Tags className="me-2 size-4" /> ملصقات
                 </Link>
               </Button>
             )}
@@ -657,7 +714,7 @@ function InventoryPage() {
                 setMissingOnly(!missingOnly);
                 setPage(1);
               }}
-              className="flex items-center gap-1 px-3 py-2 text-sm border-amber-200 bg-amber-50/50 text-amber-800 hover:bg-amber-100"
+              className="flex items-center gap-1 px-3 py-2 text-sm border-warning bg-warning-soft text-warning-foreground hover:bg-warning-soft/80"
             >
               <AlertTriangle className="size-4" />
               {missingCount} صنف ناقص البيانات
@@ -665,36 +722,162 @@ function InventoryPage() {
           )}
         </div>
 
+        {/* Segmented Quick Filter Views */}
+        {canQuantity && (
+          <div
+            role="group"
+            aria-label="عروض تصفية سريعة للأصناف"
+            className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-muted/25 p-1"
+          >
+            {[
+              { id: "all", label: "كل الأصناف" },
+              { id: "in", label: "المتوفر" },
+              ...(canMinimum ? [{ id: "low", label: "عند حد الطلب" }] : []),
+              { id: "out", label: "نفد من المخزون" },
+            ].map((tab) => {
+              const active = activeAvailability === tab.id && !missingOnly;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setAvailability(tab.id);
+                    setMissingOnly(false);
+                    setPage(1);
+                  }}
+                  aria-pressed={active}
+                  className={cn(
+                    "inline-flex h-7 items-center rounded-md px-3 text-xs transition-colors",
+                    active
+                      ? "bg-card font-bold text-primary shadow-2xs"
+                      : "font-medium text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+            {missingCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMissingOnly((prev) => !prev);
+                  setPage(1);
+                }}
+                aria-pressed={missingOnly}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1 rounded-md px-3 text-xs transition-colors",
+                  missingOnly
+                    ? "bg-warning-soft font-bold text-warning-foreground"
+                    : "font-medium text-muted-foreground hover:text-foreground",
+                )}
+              >
+                بيانات ناقصة ({missingCount})
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Smart Grid Memory Controls & Live Filtered Stock Totals Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground tabular-nums">
+            <span>
+              المطابق: <strong className="text-foreground">{filtered.length}</strong> صنف
+            </span>
+            {canQuantity && (
+              <span>
+                إجمالي الكميات:{" "}
+                <strong className="text-foreground">
+                  {filteredMetrics.totalQty.toLocaleString("en-US")}
+                </strong>
+              </span>
+            )}
+            {canQuantity && canField("cost") && (
+              <span>
+                قيمة التكلفة:{" "}
+                <strong className="text-foreground">
+                  {formatMoney(filteredMetrics.totalCostValue)}
+                </strong>
+              </span>
+            )}
+            {canQuantity && canField("price") && (
+              <span>
+                القيمة البيعية:{" "}
+                <strong className="text-primary">
+                  {formatMoney(filteredMetrics.totalRetailValue)}
+                </strong>
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              value={sortBy}
+              onValueChange={(value) => {
+                updateGridPrefs((prev) => ({ ...prev, sortBy: value }));
+                setPage(1);
+              }}
+            >
+              <SelectTrigger aria-label="ترتيب الأصناف" className="h-7 w-36 bg-card text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="default">الترتيب الافتراضي</SelectItem>
+                <SelectItem value="name">الاسم (أ-ي)</SelectItem>
+                {canQuantity && <SelectItem value="qty_desc">الأعلى كمية</SelectItem>}
+                {canQuantity && <SelectItem value="qty_asc">الأقل كمية</SelectItem>}
+                {canField("price") && <SelectItem value="price_desc">الأعلى سعراً</SelectItem>}
+                {canField("price") && <SelectItem value="price_asc">الأقل سعراً</SelectItem>}
+              </SelectContent>
+            </Select>
+            <Select
+              value={String(pageSize)}
+              onValueChange={(value) => {
+                updateGridPrefs((prev) => ({ ...prev, pageSize: Number(value) }));
+                setPage(1);
+              }}
+            >
+              <SelectTrigger aria-label="عدد الصفوف" className="h-7 w-24 bg-card text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="25">25 صفاً</SelectItem>
+                <SelectItem value="50">50 صفاً</SelectItem>
+                <SelectItem value="100">100 صف</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+
         {/* Inventory table */}
         {loading ? (
-          <div className="flex min-h-[300px] items-center justify-center">
-            <Loader2 className="size-8 animate-spin text-primary" />
+          <div className="rounded-xl border border-border bg-card">
+            <TableSkeleton rows={8} cols={6} />
           </div>
         ) : (
           <div
-            className="rounded-xl border shadow-sm overflow-x-auto"
+            className="rounded-xl border shadow-sm overflow-auto max-h-[65vh]"
             tabIndex={0}
             role="region"
             aria-label="جدول الأصناف"
           >
             <table className="w-full text-sm">
-              <thead className="bg-muted/50 border-b">
+              <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur-xs border-b">
                 <tr>
-                  <th className="p-4 text-right text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                  <th className="p-4 text-start text-xs font-medium text-muted-foreground uppercase tracking-wider">
                     الصنف
                   </th>
                   {(canField("code") || canField("barcode") || canField("custom_barcode")) && (
-                    <th className="p-4 text-right text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    <th className="p-4 text-start text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       الكود / الباركود
                     </th>
                   )}
                   {(canField("category_id") || canField("shelf")) && (
-                    <th className="p-4 text-right text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    <th className="p-4 text-start text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       الفئة / الرف
                     </th>
                   )}
                   {canField("price") && (
-                    <th className="p-4 text-right text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    <th className="p-4 text-start text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       سعر التجزئة
                     </th>
                   )}
@@ -702,17 +885,17 @@ function InventoryPage() {
                     warehouses.map((w) => (
                       <th
                         key={w.id}
-                        className="p-4 text-right text-xs font-medium text-muted-foreground uppercase tracking-wider whitespace-nowrap"
+                        className="p-4 text-start text-xs font-medium text-muted-foreground uppercase tracking-wider whitespace-nowrap"
                       >
                         {w.name}
                       </th>
                     ))}
                   {canField("quantity") && (
-                    <th className="p-4 text-right text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                    <th className="p-4 text-start text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       الإجمالي
                     </th>
                   )}
-                  {canAction("inventory.edit") && <th className="p-4 text-right w-12"></th>}
+                  {canAction("inventory.edit") && <th className="p-4 text-start w-12"></th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -722,9 +905,10 @@ function InventoryPage() {
                   return (
                     <tr
                       key={p.id}
+                      onClick={() => setInspected(p)}
                       className={cn(
-                        "border-b hover:bg-muted/30 transition-colors",
-                        low && "bg-amber-50/50",
+                        "cursor-pointer border-b even:bg-muted/20 hover:bg-muted/40 transition-colors",
+                        low && "bg-warning-soft/50 even:bg-warning-soft/50",
                       )}
                     >
                       <td className="p-4">
@@ -735,6 +919,7 @@ function InventoryPage() {
                                 src={p.image_url}
                                 alt=""
                                 loading="lazy"
+                                referrerPolicy="no-referrer"
                                 className="size-10 shrink-0 rounded-md object-cover border border-border"
                               />
                             ) : (
@@ -752,7 +937,7 @@ function InventoryPage() {
                             {missingFields.some((field) => !p[field]) && (
                               <Badge
                                 variant="outline"
-                                className="ml-1 text-xs border-amber-400 text-amber-600 bg-amber-50/50"
+                                className="ms-1 text-xs border-warning text-warning-foreground bg-warning-soft"
                                 title="بيانات ناقصة"
                               >
                                 ناقص
@@ -785,20 +970,20 @@ function InventoryPage() {
                         </td>
                       )}
                       {canField("price") && (
-                        <td className="p-4 text-right font-mono text-xs">
+                        <td className="p-4 text-start font-mono text-xs">
                           {Number(p.price).toLocaleString()}
                         </td>
                       )}
                       {canField("quantity") &&
                         warehouses.map((w) => (
-                          <td key={w.id} className="p-4 text-right font-mono text-xs">
+                          <td key={w.id} className="p-4 text-start font-mono text-xs">
                             {qty(p.id, w.id)}
                           </td>
                         ))}
                       {canField("quantity") && (
                         <td
                           className={cn(
-                            "p-4 font-bold text-right",
+                            "p-4 font-bold text-start",
                             low ? "text-destructive" : "text-foreground",
                           )}
                         >
@@ -806,7 +991,7 @@ function InventoryPage() {
                           {low && (
                             <Badge
                               variant="outline"
-                              className="ml-2 text-xs border-destructive text-destructive"
+                              className="me-2 text-xs border-destructive text-destructive"
                             >
                               ناقص
                             </Badge>
@@ -818,7 +1003,10 @@ function InventoryPage() {
                           <Button
                             size="icon"
                             variant="ghost"
-                            onClick={() => setDialog({ open: true, product: p })}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDialog({ open: true, product: p });
+                            }}
                             aria-label="تعديل الصنف"
                             className="hover:bg-destructive/10 text-destructive hover:text-destructive"
                           >
@@ -858,7 +1046,7 @@ function InventoryPage() {
             </table>
           </div>
         )}
-        {!loading && filtered.length > PAGE_SIZE && (
+        {!loading && filtered.length > pageSize && (
           <div
             className="flex flex-wrap items-center justify-center gap-3"
             aria-label="صفحات الأصناف"
@@ -896,6 +1084,137 @@ function InventoryPage() {
           units={inv.units}
           fields={inv.fields}
         />
+
+        {/* Slide-Over Quick Product Inspector */}
+        <Sheet
+          open={Boolean(inspected)}
+          onOpenChange={(open) => {
+            if (!open) setInspected(null);
+          }}
+        >
+          <SheetContent side="left" className="w-full sm:max-w-lg" dir="rtl">
+            {inspected && (
+              <div className="space-y-4">
+                <SheetHeader>
+                  <SheetTitle>{canField("name") ? inspected.name : "تفاصيل الصنف"}</SheetTitle>
+                  <SheetDescription>
+                    {[
+                      canField("code") && inspected.code ? `كود ${inspected.code}` : null,
+                      canField("barcode") && inspected.barcode
+                        ? `باركود ${inspected.barcode}`
+                        : null,
+                      canField("category_id") ? categoryName(inspected.category_id) || null : null,
+                      canField("shelf") && inspected.shelf ? `رف ${inspected.shelf}` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ") || inspected.unit}
+                  </SheetDescription>
+                </SheetHeader>
+
+                {(canField("price") || canField("cost") || canQuantity) && (
+                  <div className="grid grid-cols-2 gap-2 rounded-lg border border-border bg-muted/30 p-3 text-xs sm:grid-cols-3">
+                    {canQuantity && (
+                      <div>
+                        <div className="text-muted-foreground">الرصيد الإجمالي</div>
+                        <div className="mt-0.5 text-base font-bold tabular-nums">
+                          {qty(inspected.id)} {inspected.unit}
+                        </div>
+                      </div>
+                    )}
+                    {canField("price") && (
+                      <div>
+                        <div className="text-muted-foreground">سعر التجزئة</div>
+                        <div
+                          className="mt-0.5 text-base font-bold text-primary tabular-nums"
+                          dir="ltr"
+                        >
+                          {Number(inspected.price).toLocaleString()}
+                        </div>
+                      </div>
+                    )}
+                    {canField("cost") && (
+                      <div>
+                        <div className="text-muted-foreground">التكلفة</div>
+                        <div className="mt-0.5 text-base font-semibold tabular-nums" dir="ltr">
+                          {Number(inspected.cost).toLocaleString()}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {canQuantity && warehouses.length > 0 && (
+                  <div className="space-y-2">
+                    <h3 className="text-xs font-bold text-foreground">الأرصدة حسب المستودع</h3>
+                    <div className="divide-y divide-border rounded-lg border border-border">
+                      {warehouses.map((w) => (
+                        <div
+                          key={w.id}
+                          className="flex items-center justify-between px-3 py-2 text-xs"
+                        >
+                          <span className="font-medium text-foreground">{w.name}</span>
+                          <span className="font-bold tabular-nums">{qty(inspected.id, w.id)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <h3 className="text-xs font-bold text-foreground">شرائح الأسعار</h3>
+                  <div className="grid grid-cols-2 gap-2">
+                    {PRICE_TIERS.filter((t) => canField(t.key)).map((t) => (
+                      <div
+                        key={t.key}
+                        className="flex items-center justify-between rounded-md border border-border bg-card px-3 py-2 text-xs"
+                      >
+                        <span className="text-muted-foreground">{t.label}</span>
+                        <span className="font-bold tabular-nums" dir="ltr">
+                          {Number(inspected[t.key] ?? 0).toLocaleString()}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2 border-t border-border pt-3">
+                  {canAction("inventory.edit") && (
+                    <Button
+                      size="sm"
+                      className="flex-1"
+                      onClick={() => {
+                        const target = inspected;
+                        setInspected(null);
+                        setDialog({ open: true, product: target });
+                      }}
+                    >
+                      <Pencil className="me-1.5 size-3.5" aria-hidden="true" />
+                      تعديل الصنف
+                    </Button>
+                  )}
+                  {canPage("purchases") && canAction("purchases.post") && (
+                    <Button asChild size="sm" variant="outline">
+                      <Link to="/purchases" search={{ productId: inspected.id }}>
+                        <ShoppingBag className="me-1.5 size-3.5" aria-hidden="true" />
+                        فاتورة شراء
+                      </Link>
+                    </Button>
+                  )}
+                  {canPage("movements") && (
+                    <Button asChild size="sm" variant="outline">
+                      <Link to="/movements">حركة الصنف</Link>
+                    </Button>
+                  )}
+                  {canPage("labels") && (
+                    <Button asChild size="sm" variant="outline">
+                      <Link to="/labels">طباعة باركود</Link>
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+          </SheetContent>
+        </Sheet>
       </div>
     </AppShell>
   );

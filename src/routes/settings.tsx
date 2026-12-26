@@ -1,3 +1,4 @@
+import { useConfirmDialog } from "@/components/ConfirmDialog";
 import { SettingsNav } from "@/components/SettingsNav";
 import { useEffect, useState, type FormEvent } from "react";
 import { createFileRoute, Outlet, useLocation } from "@tanstack/react-router";
@@ -485,6 +486,7 @@ function ListEditor({
   const [draft, setDraft] = useState<Record<string, string>>(empty);
   const [editing, setEditing] = useState<string | null>(null);
   const [edit, setEdit] = useState<Record<string, string>>({});
+  const { confirmAction, confirmDialog } = useConfirmDialog();
   const [localRows, setLocalRows] = useState(rows);
   useEffect(() => setLocalRows(rows), [rows]);
 
@@ -598,7 +600,15 @@ function ListEditor({
     setEditing(null);
   }
   async function remove(id: string) {
-    if (!confirm("تأكيد الحذف؟")) return;
+    if (
+      !(await confirmAction({
+        title: "تأكيد الحذف؟",
+        description: "سيُحذف هذا العنصر إذا لم يكن مرتبطًا ببيانات أخرى.",
+        confirmLabel: "تأكيد الحذف",
+        variant: "destructive",
+      }))
+    )
+      return;
     const { error } = await supabase.from(table).delete().eq("id", id);
     if (error)
       toast.error(error.code === "23503" ? "لا يمكن الحذف لوجود بيانات مرتبطة" : error.message);
@@ -699,7 +709,12 @@ function ListEditor({
                 >
                   <Pencil className="size-4" />
                 </Button>
-                <Button size="icon" variant="ghost" aria-label="حذف" onClick={() => remove(r.id)}>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label="حذف"
+                  onClick={() => void remove(r.id)}
+                >
                   <Trash2 className="size-4 text-destructive" />
                 </Button>
               </>
@@ -710,6 +725,7 @@ function ListEditor({
           <div className="p-6 text-center text-muted-foreground">لا توجد عناصر بعد</div>
         )}
       </div>
+      {confirmDialog}
     </div>
   );
 }

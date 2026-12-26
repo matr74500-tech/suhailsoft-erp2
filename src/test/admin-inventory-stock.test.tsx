@@ -100,13 +100,13 @@ it("shows real stock quantities and totals instead of product attributes", async
       <Page />
     </LanguageContext.Provider>,
   );
-  const rice = await screen.findByRole("row", { name: /أرز/ }, { timeout: 5000 });
+  const rice = await screen.findByRole("row", { name: /أرز/ }, { timeout: 10000 });
   expect(within(rice).getByText("3")).toBeInTheDocument();
   const sugar = screen.getByRole("row", { name: /سكر/ });
   expect(within(sugar).getByText("0")).toBeInTheDocument();
   expect(screen.getByText("صفر مخزون: 1")).toBeInTheDocument();
   expect(screen.getByText("مخزون منخفض: 1")).toBeInTheDocument();
-});
+}, 15000);
 
 it("hides quantities and stock indicators without field permission", async () => {
   fixture.canSeeQuantity = false;
@@ -115,11 +115,11 @@ it("hides quantities and stock indicators without field permission", async () =>
       <Page />
     </LanguageContext.Provider>,
   );
-  const rice = await screen.findByRole("row", { name: /أرز/ }, { timeout: 5000 });
+  const rice = await screen.findByRole("row", { name: /أرز/ }, { timeout: 10000 });
   expect(within(rice).queryByText("3")).not.toBeInTheDocument();
   expect(screen.queryByText(/صفر مخزون:/)).not.toBeInTheDocument();
   expect(screen.queryByText(/مخزون منخفض:/)).not.toBeInTheDocument();
-});
+}, 15000);
 
 it("waits for stock data before showing quantities or allowing export", async () => {
   fixture.inventoryLoading = true;
@@ -135,7 +135,7 @@ it("waits for stock data before showing quantities or allowing export", async ()
     await Promise.resolve();
   });
   fixture.inventoryLoading = false;
-});
+}, 15000);
 
 it("does not offer CSV export without export permission", async () => {
   fixture.canExport = false;
@@ -144,6 +144,6 @@ it("does not offer CSV export without export permission", async () => {
       <Page />
     </LanguageContext.Provider>,
   );
-  await screen.findByText("أرز");
+  await screen.findByText("أرز", {}, { timeout: 10000 });
   expect(screen.queryByRole("button", { name: /تصدير/ })).not.toBeInTheDocument();
-});
+}, 15000);

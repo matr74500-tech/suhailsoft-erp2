@@ -4,12 +4,10 @@
  *
  * توفر دوال لجلب الفروع، اختيار الفرع الحالي، والتحقق من صلاحية الوصول للفرع.
  * يتم تخزين الفرع المختار في localStorage للبقاء بعد إعادة تحميل الصفحة.
- *
- * ملاحظة: جدول branches غير موجود في أنواع Supabase المولدة،
- * لذا نستخدم نوع محلي ونسدّد الاستعلامات عبره.
  */
 
 import { supabase } from "@/integrations/supabase/client";
+import type { Tables } from "@/integrations/supabase/types";
 import { isMissingBranchesTable } from "./request-error";
 import { errorMessage } from "./utils";
 import { toast } from "sonner";
@@ -20,17 +18,8 @@ const CURRENT_BRANCH_KEY = "smart_inventory_current_branch";
 /** معرف الفرع الافتراضي (الفرع الرئيسي) */
 export const DEFAULT_BRANCH_ID = "00000000-0000-0000-0000-000000000001";
 
-/** نوع الفرع (يُعرّف محلياً لعدم الاعتماد على نوع مولد لجدول branches) */
-export type Branch = {
-  id: string;
-  name: string;
-  code: string;
-  address: string | null;
-  phone: string | null;
-  is_active: boolean;
-  created_at: string;
-  updated_at: string;
-};
+/** نوع الفرع المولّد من مخطط قاعدة البيانات */
+export type Branch = Tables<"branches">;
 
 /** حالة اختيار الفرع */
 export type BranchSelection = {
@@ -39,57 +28,48 @@ export type BranchSelection = {
   branchCode: string;
 };
 
-/** خطأ Supabase مبسّط */
-type SupabaseError = { message: string };
+const BRANCH_CACHE_TTL_MS = 60_000;
+let branchesCache: { data: Branch[]; expiresAt: number } | null = null;
+let branchesInFlight: Promise<Branch[]> | null = null;
 
-/** نتيجة استعلام جلب الفروع */
-type BranchListResult = { data: Branch[] | null; error: SupabaseError | null };
-type SingleBranchResult = { data: Branch | null; error: SupabaseError | null };
-type UpdateResult = { error: SupabaseError | null };
+/** تفريغ ذاكرة التخزين المؤقت للفروع بعد أي تعديل */
+export function invalidateBranchesCache(): void {
+  branchesCache = null;
+  branchesInFlight = null;
+}
 
-/** بناء استعلامات جدول branches بأنواع محلية (الجدول غير مولد في أنواع Supabase) */
-type BranchesQuery = {
-  select: (columns?: string) => BranchesQuery;
-  order: (column: string, options: { ascending: boolean }) => Promise<BranchListResult>;
-  eq: (column: string, value: string) => BranchesQuery;
-  maybeSingle: () => Promise<SingleBranchResult>;
-  insert: (values: Record<string, unknown>) => BranchesQuery;
-  update: (values: Record<string, unknown>) => {
-    eq: (column: string, value: string) => Promise<UpdateResult>;
-  };
-};
-
-type BranchCountQuery = {
-  select: (columns: string, options: { count: "exact"; head: boolean }) => BranchCountQuery;
-  eq: (
-    column: string,
-    value: string | boolean,
-  ) => Promise<{ count: number | null; error: SupabaseError | null }>;
-};
-
-type BranchTableClient = {
-  from: (table: "branches") => BranchesQuery & BranchCountQuery;
-};
-
-/** عميل Supabase مع أنواع محلية لجدول branches */
-const branchClient = supabase as unknown as BranchTableClient;
-
-/** جلب جميع الفروع (مرتّبة حسب الاسم) */
-export async function fetchBranches(options?: { quietIfUnavailable?: boolean }): Promise<Branch[]> {
-  try {
-    const { data, error } = await branchClient
-      .from("branches")
-      .select("*")
-      .order("name", { ascending: true });
-
-    if (error) throw error;
-    return (data ?? []).sort((a, b) => a.name.localeCompare(b.name, "ar"));
-  } catch (error) {
-    if (!options?.quietIfUnavailable || !isMissingBranchesTable(error)) {
-      toast.error(`تعذر جلب الفروع: ${errorMessage(error)}`);
-    }
-    return [];
+/** جلب جميع الفروع (مرتّبة حسب الاسم) مع تخزين مؤقت خفيف لمنع الطلبات المكررة */
+export async function fetchBranches(options?: {
+  quietIfUnavailable?: boolean;
+  forceRefresh?: boolean;
+}): Promise<Branch[]> {
+  if (!options?.forceRefresh && branchesCache && Date.now() < branchesCache.expiresAt) {
+    return branchesCache.data;
   }
+  if (!options?.forceRefresh && branchesInFlight) {
+    return branchesInFlight;
+  }
+  branchesInFlight = (async () => {
+    try {
+      const { data, error } = await supabase
+        .from("branches")
+        .select("*")
+        .order("name", { ascending: true });
+
+      if (error) throw error;
+      const sorted = (data ?? []).sort((a, b) => a.name.localeCompare(b.name, "ar"));
+      branchesCache = { data: sorted, expiresAt: Date.now() + BRANCH_CACHE_TTL_MS };
+      return sorted;
+    } catch (error) {
+      if (!options?.quietIfUnavailable || !isMissingBranchesTable(error)) {
+        toast.error(`تعذر جلب الفروع: ${errorMessage(error)}`);
+      }
+      return branchesCache?.data ?? [];
+    } finally {
+      branchesInFlight = null;
+    }
+  })();
+  return branchesInFlight;
 }
 
 /** جلب الفرع الحالي المختار من التخزين المحلي أو القيمة الافتراضية */
@@ -117,7 +97,7 @@ export function setCurrentBranchId(branchId: string): void {
 export async function getCurrentBranch(): Promise<Branch | null> {
   const branchId = getCurrentBranchId();
   try {
-    const { data, error } = await branchClient
+    const { data, error } = await supabase
       .from("branches")
       .select("*")
       .eq("id", branchId)
@@ -164,7 +144,7 @@ export async function canAccessBranch(branchId: string): Promise<boolean> {
       .eq("id", user.id)
       .maybeSingle();
 
-    const userBranchId = (profile as { branch_id?: string | null } | null)?.branch_id ?? null;
+    const userBranchId = profile?.branch_id ?? null;
 
     // إذا كان المستخدم مرتبطاً بفرع آخر فلا يصل إليه إلا المديرون
     return userBranchId === null || userBranchId === branchId;
@@ -206,7 +186,7 @@ export async function createBranch({
   is_active?: boolean;
 }): Promise<{ success: boolean; branch?: Branch; error?: string }> {
   try {
-    const { data, error } = await branchClient
+    const { data, error } = await supabase
       .from("branches")
       .insert({
         name,
@@ -219,6 +199,7 @@ export async function createBranch({
       .maybeSingle();
 
     if (error) throw error;
+    invalidateBranchesCache();
     return { success: true, ...(data ? { branch: data } : {}) };
   } catch (error) {
     const msg = errorMessage(error);
@@ -244,7 +225,7 @@ export async function updateBranch({
   is_active?: boolean;
 }): Promise<{ success: boolean; error?: string }> {
   try {
-    const { error } = await branchClient
+    const { error } = await supabase
       .from("branches")
       .update({
         ...(name !== undefined ? { name } : {}),
@@ -257,6 +238,7 @@ export async function updateBranch({
       .eq("id", id);
 
     if (error) throw error;
+    invalidateBranchesCache();
     return { success: true };
   } catch (error) {
     const msg = errorMessage(error);
@@ -277,12 +259,13 @@ export async function deleteBranch(id: string): Promise<{
       return { success: false, error: "لا يمكن حذف الفرع الرئيسي" };
     }
 
-    const { error } = await branchClient
+    const { error } = await supabase
       .from("branches")
       .update({ is_active: false, updated_at: new Date().toISOString() })
       .eq("id", id);
 
     if (error) throw error;
+    invalidateBranchesCache();
     return { success: true };
   } catch (error) {
     const msg = errorMessage(error);
@@ -304,7 +287,7 @@ export function isBranchActive(branch: Branch | null): boolean {
 /** جلب عدد الفروع النشطة */
 export async function fetchActiveBranchesCount(): Promise<number> {
   try {
-    const { count, error } = await branchClient
+    const { count, error } = await supabase
       .from("branches")
       .select("*", { count: "exact", head: true })
       .eq("is_active", true);

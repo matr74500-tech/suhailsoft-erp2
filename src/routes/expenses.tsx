@@ -1,3 +1,4 @@
+import { useConfirmDialog } from "@/components/ConfirmDialog";
 import { catalogPages } from "@/lib/catalog-pages";
 import { FinancePageHeader } from "@/components/FinanceWorkspace";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -5,8 +6,10 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Plus, RotateCcw, Filter, CreditCard, Calendar, Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
+import { DateRangePresets } from "@/components/DateRangePresets";
 import { useAuth } from "@/lib/use-auth";
 import { useInventory } from "@/hooks/use-inventory";
+import { useGridPreferences, type GridPreferences } from "@/hooks/use-grid-preferences";
 import { errorMessage } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
@@ -64,11 +67,27 @@ const EXPENSE_CATEGORIES: { value: string; label: string }[] = [
 
 const PAYMENT_METHODS = ["نقدي", "تحويل بنكي", "محفظة إلكترونية"];
 
+const EXPENSE_TABS = ["expenses"] as const;
+const EXPENSE_GRID_DEFAULTS: GridPreferences<(typeof EXPENSE_TABS)[number]> = {
+  visibleColumns: { expenses: ["expense_date", "amount"] },
+  pageSize: 50,
+  sortBy: "date_desc",
+  sortDesc: true,
+};
+
 function ExpensesPage() {
-  const { canAction, can } = useAuth();
+  const { canAction, can, session } = useAuth();
   const { currencies } = useInventory();
   const activeCurrencies = currencies.filter((c) => c.active);
+  const { prefs: gridPrefs, updatePrefs: updateGridPrefs } = useGridPreferences(
+    "expenses",
+    session?.user?.id,
+    EXPENSE_GRID_DEFAULTS,
+    EXPENSE_TABS,
+  );
+  const sortBy = gridPrefs.sortBy;
 
+  const { confirmAction, confirmDialog } = useConfirmDialog();
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -148,13 +167,34 @@ function ExpensesPage() {
   );
 
   const filteredExpenses = useMemo(() => {
-    return expenses.filter((e) => {
+    const list = expenses.filter((e) => {
       if (filterType !== "all" && e.expense_type !== filterType) return false;
       if (filterDateFrom && e.expense_date < filterDateFrom) return false;
       if (filterDateTo && e.expense_date > filterDateTo) return false;
       return true;
     });
-  }, [expenses, filterType, filterDateFrom, filterDateTo]);
+    if (sortBy === "amount_desc")
+      return [...list].sort((a, b) => Number(b.amount) - Number(a.amount));
+    if (sortBy === "amount_asc")
+      return [...list].sort((a, b) => Number(a.amount) - Number(b.amount));
+    if (sortBy === "date_asc")
+      return [...list].sort((a, b) => a.expense_date.localeCompare(b.expense_date));
+    return list;
+  }, [expenses, filterType, filterDateFrom, filterDateTo, sortBy]);
+
+  const categoryTotals = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const exp of filteredExpenses) {
+      map.set(exp.category, (map.get(exp.category) ?? 0) + Number(exp.amount));
+    }
+    return [...map.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([cat, sum]) => ({
+        label: EXPENSE_CATEGORIES.find((c) => c.value === cat)?.label ?? cat,
+        sum,
+      }));
+  }, [filteredExpenses]);
 
   async function saveExpense() {
     if (!canAction("expenses.manage")) {
@@ -244,7 +284,15 @@ function ExpensesPage() {
   }
 
   async function deleteExpense(id: string) {
-    if (!confirm("تأكيد حذف المصروف؟")) return;
+    if (
+      !(await confirmAction({
+        title: "تأكيد حذف المصروف؟",
+        description: "سيتم حذف المصروف وإلغاء أثره المحاسبي إن وجد.",
+        confirmLabel: "حذف المصروف",
+        variant: "destructive",
+      }))
+    )
+      return;
     const { error } = await supabase.rpc("delete_general_expense", { _id: id });
     if (error) toast.error(`تعذر الحذف: ${error.message}`);
     else {
@@ -326,7 +374,44 @@ function ExpensesPage() {
               onChange={(e) => setFilterDateTo(e.target.value)}
               placeholder="إلى تاريخ"
             />
+            <Select
+              value={sortBy}
+              onValueChange={(value) => updateGridPrefs((prev) => ({ ...prev, sortBy: value }))}
+            >
+              <SelectTrigger aria-label="ترتيب المصروفات" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="date_desc">الأحدث تاريخاً</SelectItem>
+                <SelectItem value="date_asc">الأقدم تاريخاً</SelectItem>
+                <SelectItem value="amount_desc">الأعلى مبلغاً</SelectItem>
+                <SelectItem value="amount_asc">الأقل مبلغاً</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
+          <DateRangePresets
+            from={filterDateFrom}
+            to={filterDateTo}
+            onChange={(from, to) => {
+              setFilterDateFrom(from);
+              setFilterDateTo(to);
+            }}
+            onClear={() => {
+              setFilterDateFrom("");
+              setFilterDateTo("");
+            }}
+          />
+          {categoryTotals.length > 0 && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border pt-2.5 text-xs text-muted-foreground tabular-nums">
+              <span>أعلى التصنيفات:</span>
+              {categoryTotals.map((item) => (
+                <span key={item.label}>
+                  {item.label}:{" "}
+                  <strong className="text-foreground">{formatMoney(item.sum, "YER")}</strong>
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Add expense form */}
@@ -428,6 +513,7 @@ function ExpensesPage() {
           )}
         </div>
       </div>
+      {confirmDialog}
     </AppShell>
   );
 }
@@ -485,6 +571,18 @@ function DialogForm({
   paymentMethods: string[];
   canSave: boolean;
 }) {
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+        event.preventDefault();
+        if (!busy && canSave) onSave();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, busy, canSave, onSave]);
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent dir="rtl">
@@ -609,6 +707,9 @@ function DialogForm({
                 <CreditCard className="size-4" />
               )}
               {" تسجيل المصروف"}
+              <kbd className="ms-1.5 hidden rounded border border-primary-foreground/30 px-1 text-[10px] font-mono sm:inline">
+                Ctrl+Enter
+              </kbd>
             </Button>
           </div>
         </form>

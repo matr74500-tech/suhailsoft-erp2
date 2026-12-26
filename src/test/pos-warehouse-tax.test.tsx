@@ -52,6 +52,9 @@ const fixture = vi.hoisted(() => ({
 vi.mock("@/components/AppShell", () => ({
   AppShell: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
+vi.mock("@/components/SalesWorkspace", () => ({
+  SalesDocumentHeader: ({ actions }: { actions: ReactNode }) => <>{actions}</>,
+}));
 vi.mock("@/components/BarcodeScanner", () => ({ BarcodeScanner: () => null }));
 vi.mock("@/components/SaleLineWarehouse", () => ({ SaleLineWarehouse: () => null }));
 vi.mock("@/hooks/use-held-carts", () => ({ useHeldCarts: () => [[], vi.fn(() => true)] }));
@@ -135,18 +138,22 @@ describe("POS warehouse selection and tax", () => {
     vi.unstubAllGlobals();
   });
 
+  const confirmCashCustomer = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "متابعة كعميل نقدي" }));
+  };
+
   it("offers service entry directly in the sale screen", async () => {
     render(<POSPage />);
     expect(screen.getByRole("button", { name: "تسجيل عمل أو خدمة" })).toBeEnabled();
   });
 
   it("posts the full invoice total on Enter with no amount entered", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<POSPage />);
     fireEvent.click(within(screen.getByRole("list")).getByRole("button", { name: /حليب/ }));
     const amount = screen.getByLabelText("المبلغ المستلم");
     expect(amount).toHaveValue(null);
     fireEvent.keyDown(amount, { key: "Enter" });
+    await confirmCashCustomer();
     await waitFor(() =>
       expect(fixture.save).toHaveBeenCalledWith(
         expect.objectContaining({ paymentMethod: "cash", receivedAmountYer: 100 }),
@@ -156,12 +163,12 @@ describe("POS warehouse selection and tax", () => {
   });
 
   it("shows and posts excess cash as additional income", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<POSPage />);
     fireEvent.click(within(screen.getByRole("list")).getByRole("button", { name: /حليب/ }));
     fireEvent.change(screen.getByLabelText("المبلغ المستلم"), { target: { value: "120" } });
     expect(screen.getByText(/الزيادة النقدية كدخل إضافي: 20.00/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
+    await confirmCashCustomer();
     await waitFor(() =>
       expect(fixture.save).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -179,12 +186,12 @@ describe("POS warehouse selection and tax", () => {
     fixture.post.mockRejectedValueOnce(
       new SalePostingOutcomeUnknownError("sale-1", new Error("queue failed")),
     );
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     try {
       render(<POSPage />);
       fireEvent.click(within(screen.getByRole("list")).getByRole("button", { name: /حليب/ }));
       fireEvent.change(screen.getByLabelText("المبلغ المستلم"), { target: { value: "100" } });
       fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
+      await confirmCashCustomer();
       expect(await screen.findByRole("alert")).toHaveTextContent("sale-1");
       fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
       expect(fixture.save).toHaveBeenCalledTimes(1);
@@ -227,11 +234,10 @@ describe("POS warehouse selection and tax", () => {
     for (const key of "111") fireEvent.keyDown(received, { key });
     fireEvent.keyDown(received, { key: "Enter" });
     expect((received as HTMLInputElement).value).toBe("500");
-    expect(screen.getByText("200.00 ر.ي")).toBeInTheDocument();
+    expect(screen.getAllByText("200.00 ر.ي").length).toBeGreaterThanOrEqual(1);
   });
 
   it("keeps existing line warehouses, recalculates tax, and prints the chosen shelves", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const write = vi.fn();
     vi.spyOn(window, "open").mockReturnValue({
       document: { write, close: vi.fn() },
@@ -249,6 +255,7 @@ describe("POS warehouse selection and tax", () => {
     fireEvent.click(screen.getByRole("button", { name: "نقدي" }));
     fireEvent.change(screen.getByLabelText("المبلغ المستلم"), { target: { value: "300" } });
     fireEvent.click(screen.getByRole("button", { name: "إتمام البيع (F5)" }));
+    await confirmCashCustomer();
     await waitFor(() => expect(fixture.save).toHaveBeenCalledTimes(1));
     const draft = fixture.save.mock.calls[0]![0];
     expect(draft.headerTaxYer).toBe(0);
@@ -271,11 +278,11 @@ describe("POS warehouse selection and tax", () => {
 
   it("shares the confirmed invoice as PDF or image without exposing restricted shelf data", async () => {
     fixture.canShelf = false;
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<POSPage />);
     fireEvent.click(within(screen.getByRole("list")).getByRole("button", { name: /حليب/ }));
     fireEvent.change(screen.getByLabelText("المبلغ المستلم"), { target: { value: "100" } });
     fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
+    await confirmCashCustomer();
     const pdf = await screen.findByRole("button", { name: "مشاركة الفاتورة PDF" });
     await waitFor(() => expect(pdf).toBeEnabled());
     fireEvent.click(pdf);
@@ -315,7 +322,6 @@ describe("POS warehouse selection and tax", () => {
 
   it("does not include shelf data in a receipt without field permission", async () => {
     fixture.canShelf = false;
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const write = vi.fn();
     vi.spyOn(window, "open").mockReturnValue({
       document: { write, close: vi.fn() },
@@ -325,6 +331,7 @@ describe("POS warehouse selection and tax", () => {
     fireEvent.click(screen.getByRole("button", { name: "نقدي" }));
     fireEvent.change(screen.getByLabelText("المبلغ المستلم"), { target: { value: "100" } });
     fireEvent.click(screen.getByRole("button", { name: "إتمام البيع (F5)" }));
+    await confirmCashCustomer();
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
     expect(write.mock.calls[0]![0]).not.toContain("المستودع / الرف");
   });

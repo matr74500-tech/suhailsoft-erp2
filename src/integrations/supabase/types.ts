@@ -1993,6 +1993,7 @@ export type Database = {
           id: string;
           invoice_id: string;
           payment_method: string | null;
+          reference_no: string | null;
           voucher_id: string | null;
           wallet_id: string | null;
         };
@@ -2004,6 +2005,7 @@ export type Database = {
           id?: string;
           invoice_id: string;
           payment_method?: string | null;
+          reference_no?: string | null;
           voucher_id?: string | null;
           wallet_id?: string | null;
         };
@@ -2014,6 +2016,7 @@ export type Database = {
           id?: string;
           invoice_id?: string;
           payment_method?: string | null;
+          reference_no?: string | null;
           voucher_id?: string | null;
           wallet_id?: string | null;
         };
@@ -3223,6 +3226,7 @@ export type Database = {
           posted_at: string | null;
           reference_no: string;
           sales_rep_id: string | null;
+          sales_rep_name: string | null;
           status: string;
           subtotal_yer: number;
           tax_yer: number;
@@ -3256,6 +3260,7 @@ export type Database = {
           posted_at?: string | null;
           reference_no?: string;
           sales_rep_id?: string | null;
+          sales_rep_name?: string | null;
           status?: string;
           subtotal_yer?: number;
           tax_yer?: number;
@@ -3288,6 +3293,7 @@ export type Database = {
           posted_at?: string | null;
           reference_no?: string;
           sales_rep_id?: string | null;
+          sales_rep_name?: string | null;
           status?: string;
           subtotal_yer?: number;
           tax_yer?: number;
@@ -4620,6 +4626,7 @@ export type Database = {
           payee: string | null;
           payment_method: string;
           posted_at: string | null;
+          reference_no: string | null;
           status: string;
           supplier_id: string | null;
           wallet_id: string | null;
@@ -4647,6 +4654,7 @@ export type Database = {
           payee?: string | null;
           payment_method?: string;
           posted_at?: string | null;
+          reference_no?: string | null;
           status?: string;
           supplier_id?: string | null;
           wallet_id?: string | null;
@@ -4673,6 +4681,7 @@ export type Database = {
           payee?: string | null;
           payment_method?: string;
           posted_at?: string | null;
+          reference_no?: string | null;
           status?: string;
           supplier_id?: string | null;
           wallet_id?: string | null;
@@ -5424,6 +5433,7 @@ export type Database = {
           _customer_name: string;
           _discount_yer: number;
           _document_date?: string;
+          _due_date?: string | null;
           _id: string;
           _is_backdated?: boolean;
           _items: Json;
@@ -5432,6 +5442,9 @@ export type Database = {
           _paid_amount: number;
           _payment_method: string;
           _rate_to_yer: number;
+          _reference_no?: string | null;
+          _sales_rep_id?: string | null;
+          _sales_rep_name?: string | null;
           _tax_yer: number;
           _warehouse: string;
         };
@@ -5464,6 +5477,7 @@ export type Database = {
           _customer_name: string;
           _discount_yer: number;
           _document_date?: string;
+          _due_date?: string | null;
           _id: string;
           _is_backdated?: boolean;
           _items: Json;
@@ -5472,6 +5486,9 @@ export type Database = {
           _paid_amount: number;
           _payment_method: string;
           _rate_to_yer: number;
+          _reference_no?: string | null;
+          _sales_rep_id?: string | null;
+          _sales_rep_name?: string | null;
           _tax_yer: number;
           _warehouse: string;
         };

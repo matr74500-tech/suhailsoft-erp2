@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { createFileRoute } from "@tanstack/react-router";
-import { Plus, Trash2, RefreshCw, Loader2 } from "lucide-react";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { Plus, Trash2, RefreshCw, Loader2, Eye, ShoppingBag, ArrowUpLeft } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
@@ -13,8 +13,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { useAuth } from "@/lib/use-auth";
 import { errorMessage } from "@/lib/utils";
+import { formatMoney } from "@/lib/money";
 import { useInventory, type Product } from "@/hooks/use-inventory";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
@@ -47,7 +55,7 @@ type PurchaseOrderItem = Tables<"purchase_order_items">;
 type OrderLine = { product: Product; quantity: string; unitCost: string };
 
 function PurchaseOrdersPage() {
-  const { canAction, session } = useAuth();
+  const { canAction, canPage, session } = useAuth();
   const { products, warehouses } = useInventory();
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [orders, setOrders] = useState<PurchaseOrder[]>([]);
@@ -58,6 +66,7 @@ function PurchaseOrdersPage() {
   const [lines, setLines] = useState<OrderLine[]>([]);
   const [productToAdd, setProductToAdd] = useState("");
   const [draftId, setDraftId] = useState<string | null>(null);
+  const [inspectedOrder, setInspectedOrder] = useState<PurchaseOrder | null>(null);
   const [busy, setBusy] = useState(false);
   const [genBusy, setGenBusy] = useState(false);
   const busyRef = useRef(false);
@@ -479,7 +488,19 @@ function PurchaseOrdersPage() {
           </div>
           <div className="divide-y">
             {visibleOrders.map((order) => (
-              <div key={order.id} className="flex flex-wrap items-center gap-3 p-4 text-sm">
+              <div
+                key={order.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => setInspectedOrder(order)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setInspectedOrder(order);
+                  }
+                }}
+                className="flex flex-wrap items-center gap-3 p-4 text-sm transition-colors hover:bg-muted/40 cursor-pointer"
+              >
                 <strong>أمر #{order.number}</strong>
                 <span className="flex-1">
                   {suppliers.find((supplier) => supplier.id === order.supplier_id)?.name ?? "مورد"}
@@ -488,7 +509,7 @@ function PurchaseOrdersPage() {
                   {warehouses.find((warehouse) => warehouse.id === order.warehouse_id)?.name ??
                     "مستودع"}
                 </span>
-                <span className="rounded-full bg-muted px-3 py-1">
+                <span className="rounded-md border border-border bg-muted/60 px-2.5 py-0.5 text-xs font-medium">
                   {statusLabels[order.status] ?? order.status}
                 </span>
                 {order.status === "draft" && (
@@ -496,7 +517,10 @@ function PurchaseOrdersPage() {
                     size="sm"
                     variant="outline"
                     disabled={busy || !products.length}
-                    onClick={() => void loadDraft(order)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void loadDraft(order);
+                    }}
                   >
                     فتح المسودة
                   </Button>
@@ -507,11 +531,42 @@ function PurchaseOrdersPage() {
                     disabled={
                       busy || !canAction("purchase_orders.manage") || !canAction("purchases.post")
                     }
-                    onClick={() => void receiveOrder(order.id)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void receiveOrder(order.id);
+                    }}
                   >
                     استلام وإضافة للمخزون
                   </Button>
                 )}
+                {(order.status === "draft" || order.status === "ordered") &&
+                  canPage("purchases") &&
+                  canAction("purchases.post") && (
+                    <Button
+                      asChild
+                      size="sm"
+                      variant="outline"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <Link to="/purchases" search={{ poId: order.id }}>
+                        <ShoppingBag className="size-3.5 me-1" />
+                        فاتورة مشتريات
+                      </Link>
+                    </Button>
+                  )}
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className="size-8 shrink-0"
+                  aria-label={`معاينة أمر #${order.number}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setInspectedOrder(order);
+                  }}
+                >
+                  <Eye className="size-4 text-muted-foreground" />
+                </Button>
                 <div className="basis-full text-xs text-muted-foreground">
                   {orderItems
                     .filter((item) => item.order_id === order.id)
@@ -531,6 +586,99 @@ function PurchaseOrdersPage() {
           </div>
         </section>
       </div>
+
+      {/* Slide-Over Purchase Order Quick Inspector */}
+      <Sheet
+        open={Boolean(inspectedOrder)}
+        onOpenChange={(open) => !open && setInspectedOrder(null)}
+      >
+        <SheetContent side="left" className="w-full overflow-y-auto sm:max-w-md" dir="rtl">
+          <SheetHeader>
+            <SheetTitle>أمر شراء #{inspectedOrder?.number}</SheetTitle>
+            <SheetDescription>
+              {suppliers.find((s) => s.id === inspectedOrder?.supplier_id)?.name ?? "مورد"} ·{" "}
+              {warehouses.find((w) => w.id === inspectedOrder?.warehouse_id)?.name ?? "مستودع"}
+            </SheetDescription>
+          </SheetHeader>
+          {inspectedOrder &&
+            (() => {
+              const items = orderItems.filter((item) => item.order_id === inspectedOrder.id);
+              const poTotal = items.reduce(
+                (s, item) => s + Number(item.quantity) * Number(item.unit_cost),
+                0,
+              );
+              return (
+                <div className="mt-4 space-y-4 text-sm">
+                  <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-border bg-muted/30 p-3">
+                    <div>
+                      <div className="text-xs text-muted-foreground">الحالة</div>
+                      <div className="mt-0.5 font-bold">
+                        {statusLabels[inspectedOrder.status] ?? inspectedOrder.status}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-xs text-muted-foreground">التكلفة التقديرية</div>
+                      <div className="mt-0.5 text-base font-bold text-primary tabular-nums">
+                        {formatMoney(poTotal)}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="overflow-hidden rounded-lg border border-border">
+                    <table className="w-full text-xs [&_th]:bg-muted/50 [&_th]:px-2.5 [&_th]:py-2 [&_th]:text-start [&_td]:px-2.5 [&_td]:py-2">
+                      <thead>
+                        <tr className="border-b border-border">
+                          <th>الصنف</th>
+                          <th className="text-end">الكمية</th>
+                          <th className="text-end">التكلفة</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {items.map((item) => (
+                          <tr key={item.id}>
+                            <td className="font-medium">
+                              {products.find((p) => p.id === item.product_id)?.name ?? "صنف"}
+                            </td>
+                            <td className="text-end tabular-nums">{Number(item.quantity)}</td>
+                            <td className="text-end font-semibold tabular-nums">
+                              {formatMoney(Number(item.unit_cost))}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="flex flex-wrap gap-2 border-t border-border pt-3">
+                    {canPage("purchases") && canAction("purchases.post") && (
+                      <Button asChild size="sm" className="flex-1">
+                        <Link to="/purchases" search={{ poId: inspectedOrder.id }}>
+                          <ShoppingBag className="size-3.5 me-1.5" />
+                          تحويل لفاتورة مشتريات
+                          <ArrowUpLeft className="size-3.5 ms-1" />
+                        </Link>
+                      </Button>
+                    )}
+                    {inspectedOrder.status === "ordered" &&
+                      canAction("purchase_orders.manage") &&
+                      canAction("purchases.post") && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() => {
+                            const id = inspectedOrder.id;
+                            setInspectedOrder(null);
+                            void receiveOrder(id);
+                          }}
+                        >
+                          استلام مباشر للمخزون
+                        </Button>
+                      )}
+                  </div>
+                </div>
+              );
+            })()}
+        </SheetContent>
+      </Sheet>
     </AppShell>
   );
 }

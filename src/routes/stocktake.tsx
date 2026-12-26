@@ -1,3 +1,4 @@
+import { useConfirmDialog } from "@/components/ConfirmDialog";
 import { useScannerSettings } from "@/hooks/use-scanner-settings";
 import type { SetStateAction } from "react";
 import { useAuth } from "@/lib/use-auth";
@@ -40,6 +41,7 @@ export const Route = createFileRoute("/stocktake")({
 function StocktakePage() {
   const { canAction, canField } = useAuth();
   const { products, warehouses, qty, categories, units, fields, reload } = useInventory();
+  const { confirmAction, confirmDialog } = useConfirmDialog();
   const [wh, setWh] = useState<string>("");
   const [kind, setKind] = useState<"initial" | "count">("count");
   const [addOpen, setAddOpen] = useState(false);
@@ -132,7 +134,16 @@ function StocktakePage() {
       return;
     }
     const name = warehouses.find((row) => row.id === warehouse)?.name ?? "";
-    if (!pending.length || !confirm(`اعتماد ${pending.length} صنف في ${name}؟`)) return;
+    if (
+      !pending.length ||
+      !(await confirmAction({
+        title: `اعتماد ${pending.length} صنف في ${name}؟`,
+        description: "سيتم تحديث كميات المخزون في المستودع المحدد وفق القيم المدخلة.",
+        confirmLabel: "اعتماد الجرد",
+        variant: "warning",
+      }))
+    )
+      return;
     savingRef.current = true;
     setSaving("all");
     const operationId = crypto.randomUUID();
@@ -506,6 +517,7 @@ function StocktakePage() {
         units={units}
         fields={fields}
       />
+      {confirmDialog}
     </AppShell>
   );
 }

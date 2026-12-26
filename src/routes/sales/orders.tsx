@@ -1,3 +1,4 @@
+import { useConfirmDialog } from "@/components/ConfirmDialog";
 import {
   escapeCompanionPrint,
   persistCompanionSalesDocument,
@@ -93,8 +94,17 @@ import {
   TableCell,
   TableFooter,
 } from "@/components/ui/table";
+import { NewSalesCustomerDialog } from "@/components/NewSalesCustomerDialog";
+import { buildWhatsAppUrl } from "@/lib/share";
 import { cn, errorMessage } from "@/lib/utils";
 import { formatCurrency, formatNumber } from "@/lib/arabic";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 
 export const Route = createFileRoute("/sales/orders")({
   head: () => ({
@@ -182,6 +192,7 @@ function SalesOrdersPage() {
   const [reps, setReps] = useState<SalesRep[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [orders, setOrders] = useState<SalesOrder[]>([]);
+  const { confirmAction, confirmDialog } = useConfirmDialog();
   const [cart, setCart] = useState<OrderItem[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [selectedRep, setSelectedRep] = useState<string>("");
@@ -205,6 +216,10 @@ function SalesOrdersPage() {
   const [orderId, setOrderId] = useState<string | null>(null);
   const [orderNumber, setOrderNumber] = useState<string>("");
   const [showCustomerDialog, setShowCustomerDialog] = useState(false);
+  const [showNewCustomerDialog, setShowNewCustomerDialog] = useState(false);
+  const [inspectedOrder, setInspectedOrder] = useState<
+    (SalesOrder & { sales_order_items?: Tables<"sales_order_items">[] }) | null
+  >(null);
   const [filterStatus, setFilterStatus] = useState<string>("all");
 
   const loadOrders = useCallback(async () => {
@@ -255,6 +270,10 @@ function SalesOrdersPage() {
     () =>
       orders.filter((row) => matchesSearch([String(row.number), row.customer_name], recordsQuery)),
     [orders, recordsQuery],
+  );
+  const filteredOrdersTotal = useMemo(
+    () => filteredOrders.reduce((sum, o) => sum + Number(o.total_yer || 0), 0),
+    [filteredOrders],
   );
 
   const totals = useMemo(() => {
@@ -405,13 +424,33 @@ function SalesOrdersPage() {
   const saveDraft = () => void persistDocument();
   const changeStatus = (target: typeof status) => void persistDocument(target);
 
-  async function convertToInvoice() {
-    if (!orderId || mutation.current || !canAction("sales.post")) return;
+  useEffect(() => {
+    const onShortcut = (e: KeyboardEvent) => {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.key === "Enter" &&
+        !isSaving &&
+        canAction("sales.draft") &&
+        status !== "invoiced" &&
+        cart.length > 0 &&
+        Boolean(selectedWarehouse)
+      ) {
+        e.preventDefault();
+        void persistDocument();
+      }
+    };
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  });
+
+  async function convertToInvoice(targetId: string | null = orderId) {
+    if (!targetId || mutation.current || !canAction("sales.post")) return;
     mutation.current = true;
     setIsSaving(true);
     try {
-      const invoice = await convertCompanionSalesDocument("order", orderId);
-      setStatus("invoiced");
+      const invoice = await convertCompanionSalesDocument("order", targetId);
+      if (targetId === orderId) setStatus("invoiced");
+      setInspectedOrder(null);
       toast.success(`تم إنشاء مسودة الفاتورة #${invoice.number}`);
       void loadOrders();
     } catch (error) {
@@ -422,11 +461,18 @@ function SalesOrdersPage() {
     }
   }
 
-  function openDocument(row: SalesOrder & { sales_order_items?: Tables<"sales_order_items">[] }) {
+  async function openDocument(
+    row: SalesOrder & { sales_order_items?: Tables<"sales_order_items">[] },
+  ) {
     if (mutation.current) return;
     if (
       cart.length &&
-      !window.confirm("فتح مستند آخر؟ احفظ تعديلات المستند الحالي أولًا إذا أردت الاحتفاظ بها.")
+      !(await confirmAction({
+        title: "فتح مستند آخر؟",
+        description: "احفظ تعديلات المستند الحالي أولًا إذا أردت الاحتفاظ بها.",
+        confirmLabel: "فتح المستند",
+        variant: "warning",
+      }))
     )
       return;
     try {
@@ -530,51 +576,64 @@ function SalesOrdersPage() {
   return (
     <AppShell>
       <div className="h-full flex flex-col">
-        <header className="sticky top-0 z-10 bg-card border-b p-3 flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-3">
-            <h1 className="font-bold text-xl text-primary">أوامر البيع</h1>
+        <header className="sticky top-0 z-10 flex flex-wrap items-center gap-2.5 rounded-lg border border-border bg-card px-3 py-2">
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-lg font-bold text-primary">أوامر البيع</h1>
             {orderNumber && (
-              <>
-                {" "}
-                <Badge variant="secondary">#{orderNumber}</Badge>{" "}
-              </>
+              <Badge variant="secondary" className="tabular-nums">
+                #{orderNumber}
+              </Badge>
             )}
             <Badge className={statusConfig.color}>
-              <StatusIcon className="h-3 w-3 mr-1" />
+              <StatusIcon className="me-1 size-3" />
               {statusConfig.label}
             </Badge>
           </div>
           <div className="flex-1" />
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <Button
               variant="outline"
               size="sm"
+              className="h-8 rounded-md border-primary/40 bg-secondary px-2.5 text-xs font-semibold text-secondary-foreground hover:bg-primary/15 hover:text-primary"
               onClick={saveDraft}
               disabled={isSaving || !canAction("sales.draft") || status === "invoiced"}
             >
-              <Save className="h-4 w-4 mr-1" /> حفظ مسودة
-            </Button>
-            <Button variant="outline" size="sm" onClick={printOrder} disabled={!orderId}>
-              <Printer className="h-4 w-4 mr-1" /> طباعة
-            </Button>
-            <Button variant="outline" size="sm" onClick={duplicateOrder} disabled={!orderId}>
-              <Copy className="h-4 w-4 mr-1" /> نسخة
+              <Save className="size-3.5" /> حفظ مسودة
             </Button>
             <Button
-              className="bg-primary text-primary-foreground"
+              variant="outline"
+              size="sm"
+              className="h-8 rounded-md border-primary/35 bg-primary/10 px-2.5 text-xs font-semibold text-primary hover:bg-primary/20"
+              onClick={printOrder}
+              disabled={!orderId}
+            >
+              <Printer className="size-3.5" /> طباعة
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 rounded-md border-accent-foreground/25 bg-accent px-2.5 text-xs font-semibold text-accent-foreground hover:bg-accent/80"
+              onClick={duplicateOrder}
+              disabled={!orderId}
+            >
+              <Copy className="size-3.5" /> نسخة
+            </Button>
+            <Button
+              size="sm"
+              className="h-8 rounded-md bg-primary px-3 text-xs font-bold text-primary-foreground shadow-xs hover:bg-primary/90"
               onClick={saveDraft}
               disabled={isSaving || !canAction("sales.draft") || status === "invoiced"}
             >
-              <CheckCircle2 className="h-4 w-4 mr-1" /> حفظ
+              <CheckCircle2 className="size-3.5" /> حفظ
             </Button>
           </div>
         </header>
-        <main className="flex-1 overflow-auto p-4">
-          <div className="grid lg:grid-cols-3 gap-4">
-            <div className="lg:col-span-2 space-y-4">
+        <main className="flex-1 overflow-auto p-3">
+          <div className="grid gap-3 lg:grid-cols-3">
+            <div className="space-y-3 lg:col-span-2">
               <Card>
                 <CardHeader className="pb-2">
-                  <CardTitle className="text-lg">بيانات الأمر</CardTitle>
+                  <CardTitle className="text-base">بيانات الأمر</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-3">
                   <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
@@ -693,7 +752,7 @@ function SalesOrdersPage() {
                       className="w-full sm:w-64"
                     />
                     <Button variant="outline" onClick={() => setShowProductSearch(true)}>
-                      <Plus className="h-4 w-4 mr-1" /> إضافة صنف
+                      <Plus className="h-4 w-4 me-1" /> إضافة صنف
                     </Button>
                   </div>
                 </CardHeader>
@@ -795,7 +854,7 @@ function SalesOrdersPage() {
                       </TableBody>
                       <TableFooter>
                         <TableRow>
-                          <TableCell colSpan={4} className="font-bold text-right">
+                          <TableCell colSpan={4} className="font-bold text-start">
                             المجاميع
                           </TableCell>
                           <TableCell className="font-bold">{totals.subtotal.toFixed(2)}</TableCell>
@@ -851,76 +910,88 @@ function SalesOrdersPage() {
                 <CardContent className="space-y-2 grid grid-cols-2 gap-2">
                   <Button
                     variant="outline"
+                    size="sm"
                     onClick={saveDraft}
                     disabled={isSaving || !canAction("sales.draft") || status === "invoiced"}
-                    className="col-span-2"
+                    className="col-span-2 h-8 border-primary/40 bg-secondary text-xs font-semibold text-secondary-foreground hover:bg-primary/15 hover:text-primary"
                   >
-                    <Save className="h-4 w-4 mr-1" /> حفظ مسودة
+                    <Save className="size-3.5" /> حفظ مسودة
                   </Button>
                   <Button
                     variant="outline"
+                    size="sm"
                     onClick={printOrder}
                     disabled={!orderId}
-                    className="col-span-2"
+                    className="col-span-2 h-8 border-primary/35 bg-primary/10 text-xs font-semibold text-primary hover:bg-primary/20"
                   >
-                    <Printer className="h-4 w-4 mr-1" /> طباعة
+                    <Printer className="size-3.5" /> طباعة
                   </Button>
                   <Button
-                    variant="outline"
+                    size="sm"
                     onClick={() => changeStatus("confirmed")}
                     disabled={!orderId || status === "confirmed"}
-                    className="col-span-2 bg-primary text-primary-foreground"
+                    className="h-8 bg-primary text-xs font-semibold text-primary-foreground hover:bg-primary/90"
                   >
-                    <CheckSquare className="h-4 w-4 mr-1" /> تأكيد
+                    <CheckSquare className="size-3.5" /> تأكيد
                   </Button>
                   <Button
-                    variant="outline"
+                    size="sm"
                     onClick={() => changeStatus("processing")}
                     disabled={!orderId || status === "processing"}
-                    className="col-span-2 bg-warning text-warning-foreground"
+                    className="h-8 bg-warning text-xs font-semibold text-warning-foreground hover:bg-warning/90"
                   >
-                    <Box className="h-4 w-4 mr-1" /> قيد التجهيز
+                    <Box className="size-3.5" /> قيد التجهيز
                   </Button>
                   <Button
-                    variant="outline"
+                    size="sm"
                     onClick={() => changeStatus("ready")}
                     disabled={!orderId || status === "ready"}
-                    className="col-span-2 bg-info text-primary-foreground"
+                    className="h-8 bg-info text-xs font-semibold text-primary-foreground hover:bg-info/90"
                   >
-                    <PackageCheck className="h-4 w-4 mr-1" /> جاهز للتسليم
+                    <PackageCheck className="size-3.5" /> جاهز للتسليم
                   </Button>
                   <Button
-                    variant="outline"
+                    size="sm"
                     onClick={() => changeStatus("delivered")}
                     disabled={!orderId || status === "delivered"}
-                    className="col-span-2 bg-success text-success-foreground"
+                    className="h-8 bg-success text-xs font-semibold text-success-foreground hover:bg-success/90"
                   >
-                    <TruckIcon className="h-4 w-4 mr-1" /> تسليم
+                    <TruckIcon className="size-3.5" /> تسليم
                   </Button>
                   <Button
-                    variant="outline"
-                    onClick={convertToInvoice}
+                    size="sm"
+                    onClick={() => void convertToInvoice()}
                     disabled={!orderId || !["delivered", "ready"].includes(status)}
-                    className="col-span-2 bg-primary text-primary-foreground"
+                    className="col-span-2 h-9 bg-primary text-xs font-bold text-primary-foreground shadow-xs hover:bg-primary/90"
                   >
-                    <Receipt className="h-4 w-4 mr-1" /> تحويل لفاتورة
+                    <Receipt className="size-3.5" /> تحويل لفاتورة
                   </Button>
                   <Button
-                    variant="outline"
+                    size="sm"
                     onClick={() => changeStatus("cancelled")}
                     disabled={!orderId || status === "cancelled"}
-                    className="col-span-2 bg-destructive text-destructive-foreground"
+                    className="col-span-2 h-8 bg-destructive text-xs font-semibold text-destructive-foreground hover:bg-destructive/90"
                   >
-                    <X className="h-4 w-4 mr-1" /> إلغاء
+                    <X className="size-3.5" /> إلغاء
                   </Button>
                   <Button
-                    variant="ghost"
-                    className="col-span-2 text-destructive"
-                    onClick={() => {
-                      if (cart.length && confirm("مسح الكل؟")) resetForm();
+                    variant="outline"
+                    size="sm"
+                    className="col-span-2 h-8 border-destructive/35 bg-danger-soft text-xs font-semibold text-destructive hover:bg-destructive hover:text-destructive-foreground"
+                    onClick={async () => {
+                      if (
+                        cart.length &&
+                        (await confirmAction({
+                          title: "مسح الأمر بالكامل؟",
+                          description: "سيتم حذف جميع الأصناف وإعادة ضبط النموذج.",
+                          confirmLabel: "مسح الأمر",
+                          variant: "destructive",
+                        }))
+                      )
+                        resetForm();
                     }}
                   >
-                    <Trash2 className="h-4 w-4 mr-1" /> مسح الأمر
+                    <Trash2 className="size-3.5" /> مسح الأمر
                   </Button>
                 </CardContent>
               </Card>
@@ -957,38 +1028,53 @@ function SalesOrdersPage() {
                       </SelectContent>
                     </Select>
                     <Button variant="outline" size="sm" onClick={loadOrders}>
-                      <RefreshCw className="h-4 w-4 mr-1" /> تحديث
+                      <RefreshCw className="h-4 w-4 me-1" /> تحديث
                     </Button>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-1.5 text-xs text-muted-foreground tabular-nums">
+                    <span>{filteredOrders.length} أمر</span>
+                    <strong className="text-foreground">{formatMoney(filteredOrdersTotal)}</strong>
                   </div>
                   <div className="max-h-64 overflow-y-auto space-y-1">
                     {filteredOrders.length === 0 ? (
                       <p className="text-center text-muted-foreground py-4">لا توجد أوامر</p>
                     ) : (
                       filteredOrders.map((o) => (
-                        <Button
-                          key={o.id}
-                          variant="outline"
-                          className="w-full justify-start gap-3 text-start p-2"
-                          onClick={() => openDocument(o)}
-                        >
-                          <div className="flex-1 text-start">
-                            <div className="font-medium text-sm">
-                              #{o.number} · {o.customer_name}
-                            </div>
-                            <div className="text-xs text-muted-foreground">
-                              ${formatNumber(o.total_yer || 0)} • $
-                              {new Date(o.created_at).toLocaleString("ar-SA")}
-                            </div>
-                          </div>
-                          <Badge
-                            className={
-                              ORDER_STATUSES.find((s) => s.value === o.status)?.color ||
-                              "bg-muted text-muted-foreground"
-                            }
+                        <div key={o.id} className="flex items-center gap-1">
+                          <Button
+                            variant="outline"
+                            className="flex-1 justify-start gap-3 text-start p-2 h-auto"
+                            onClick={() => openDocument(o)}
                           >
-                            {ORDER_STATUSES.find((s) => s.value === o.status)?.label || o.status}
-                          </Badge>
-                        </Button>
+                            <div className="flex-1 text-start min-w-0">
+                              <div className="font-medium text-sm truncate">
+                                #{o.number} · {o.customer_name}
+                              </div>
+                              <div className="text-xs text-muted-foreground tabular-nums">
+                                {formatMoney(o.total_yer || 0)} ·{" "}
+                                {new Date(o.created_at).toLocaleDateString("ar")}
+                              </div>
+                            </div>
+                            <Badge
+                              className={
+                                ORDER_STATUSES.find((s) => s.value === o.status)?.color ||
+                                "bg-muted text-muted-foreground"
+                              }
+                            >
+                              {ORDER_STATUSES.find((s) => s.value === o.status)?.label || o.status}
+                            </Badge>
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="size-8 shrink-0"
+                            aria-label={`معاينة أمر بيع #${o.number}`}
+                            onClick={() => setInspectedOrder(o)}
+                          >
+                            <Eye className="size-4 text-muted-foreground" />
+                          </Button>
+                        </div>
                       ))
                     )}
                   </div>
@@ -999,17 +1085,162 @@ function SalesOrdersPage() {
         </main>
       </div>
 
+      {/* Slide-Over Sales Order Quick Inspector */}
+      <Sheet
+        open={Boolean(inspectedOrder)}
+        onOpenChange={(open) => !open && setInspectedOrder(null)}
+      >
+        <SheetContent side="left" className="w-full overflow-y-auto sm:max-w-lg" dir="rtl">
+          <SheetHeader>
+            <SheetTitle className="flex items-center gap-2">
+              <FileText className="size-4 text-primary" />
+              <span>أمر بيع #{inspectedOrder?.number}</span>
+            </SheetTitle>
+            <SheetDescription>
+              {inspectedOrder?.customer_name || "نقدي"} · {inspectedOrder?.order_date || ""}
+              {inspectedOrder?.delivery_date ? ` · تسليم: ${inspectedOrder.delivery_date}` : ""}
+            </SheetDescription>
+          </SheetHeader>
+          {inspectedOrder &&
+            (() => {
+              const items = inspectedOrder.sales_order_items ?? [];
+              const productMap = new Map(products.map((p) => [p.id, p]));
+              const shareText = `أمر بيع #${inspectedOrder.number}\nالعميل: ${inspectedOrder.customer_name || "نقدي"}\nالتاريخ: ${inspectedOrder.order_date || ""}\nعدد البنود: ${items.length}\nالإجمالي: ${formatMoney(Number(inspectedOrder.total_yer || 0))}`;
+              return (
+                <div className="mt-4 space-y-4 text-sm">
+                  <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-border bg-muted/30 p-3">
+                    <div>
+                      <div className="text-xs text-muted-foreground">الإجمالي النهائي</div>
+                      <div className="text-lg font-bold text-primary tabular-nums">
+                        {formatMoney(Number(inspectedOrder.total_yer || 0))}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-xs text-muted-foreground">الحالة</div>
+                      <div className="font-bold">
+                        {ORDER_STATUSES.find((s) => s.value === inspectedOrder.status)?.label ??
+                          inspectedOrder.status}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <h4 className="font-bold">بنود الأمر ({items.length})</h4>
+                    <div className="overflow-hidden rounded-lg border border-border">
+                      <table className="w-full text-xs [&_th]:bg-muted/50 [&_th]:px-2.5 [&_th]:py-2 [&_th]:text-start [&_td]:px-2.5 [&_td]:py-2">
+                        <thead>
+                          <tr className="border-b border-border">
+                            <th>الصنف</th>
+                            <th className="text-end">الكمية</th>
+                            <th className="text-end">السعر</th>
+                            <th className="text-end">الإجمالي</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border">
+                          {items.map((item) => (
+                            <tr key={item.id}>
+                              <td className="font-medium">
+                                {productMap.get(item.product_id)?.name ??
+                                  item.product_id.slice(0, 8)}
+                              </td>
+                              <td className="text-end tabular-nums">{item.quantity}</td>
+                              <td className="text-end tabular-nums">
+                                {formatMoney(Number(item.unit_price_yer || 0))}
+                              </td>
+                              <td className="text-end font-semibold tabular-nums">
+                                {formatMoney(
+                                  Number(item.quantity) * Number(item.unit_price_yer || 0) -
+                                    Number(item.line_discount_yer || 0),
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 border-t border-border pt-3">
+                    <Button
+                      size="sm"
+                      className="flex-1"
+                      onClick={() => {
+                        const row = inspectedOrder;
+                        setInspectedOrder(null);
+                        void openDocument(row);
+                      }}
+                    >
+                      <Edit className="size-3.5 me-1.5" />
+                      فتح في المحرر
+                    </Button>
+                    {["delivered", "ready"].includes(inspectedOrder.status) &&
+                      canAction("sales.post") && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={isSaving}
+                          onClick={() => void convertToInvoice(inspectedOrder.id)}
+                        >
+                          <Receipt className="size-3.5 me-1.5" />
+                          تحويل لفاتورة
+                        </Button>
+                      )}
+                    <Button asChild size="sm" variant="outline">
+                      <a
+                        href={buildWhatsAppUrl(shareText)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <MessageSquare className="size-3.5 me-1.5 text-success" />
+                        واتساب
+                      </a>
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(shareText).then(
+                          () => toast.success("تم نسخ ملخص الأمر"),
+                          () => toast.error("تعذّر النسخ"),
+                        );
+                      }}
+                    >
+                      <Copy className="size-3.5 me-1.5" />
+                      نسخ
+                    </Button>
+                  </div>
+                </div>
+              );
+            })()}
+        </SheetContent>
+      </Sheet>
+
       <Dialog open={showCustomerDialog} onOpenChange={setShowCustomerDialog}>
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>اختر عميل</DialogTitle>
           </DialogHeader>
           <div className="space-y-3 p-4">
-            <Input
-              placeholder="بحث..."
-              onChange={(e) => setCustomerQuery(e.target.value)}
-              autoFocus
-            />
+            <div className="flex gap-2">
+              <Input
+                placeholder="بحث..."
+                value={customerQuery}
+                onChange={(e) => setCustomerQuery(e.target.value)}
+                autoFocus
+              />
+              {canAction("customers.manage") && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setShowNewCustomerDialog(true)}
+                >
+                  <UserPlus className="size-4 me-1" />
+                  جديد
+                </Button>
+              )}
+            </div>
             <div className="max-h-64 overflow-y-auto space-y-1">
               <Button
                 variant="outline"
@@ -1019,11 +1250,31 @@ function SalesOrdersPage() {
                   setShowCustomerDialog(false);
                 }}
               >
-                <User className="h-4 w-4 mr-2" /> نقدي
+                <User className="h-4 w-4 me-2" /> نقدي
               </Button>
-              {customers
-                .filter((c) => c.name.toLowerCase().includes(customerQuery.toLowerCase()))
-                .map((c) => (
+              {(() => {
+                const matched = customers.filter((c) =>
+                  matchesSearch([c.name, c.phone, c.code], customerQuery),
+                );
+                if (!matched.length && customerQuery.trim()) {
+                  return (
+                    <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground space-y-2">
+                      <p>لا يوجد عميل مطابق لـ «{customerQuery.trim()}»</p>
+                      {canAction("customers.manage") && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => setShowNewCustomerDialog(true)}
+                        >
+                          <UserPlus className="size-3.5 me-1" />
+                          إضافة عميل باسم «{customerQuery.trim()}»
+                        </Button>
+                      )}
+                    </div>
+                  );
+                }
+                return matched.map((c) => (
                   <Button
                     key={c.id}
                     variant="outline"
@@ -1033,18 +1284,38 @@ function SalesOrdersPage() {
                       setShowCustomerDialog(false);
                     }}
                   >
-                    <div className="flex-1 text-right">
+                    <div className="flex-1 text-start">
                       <div className="font-medium">{c.name}</div>
-                      <div className="text-xs text-muted-foreground">
+                      <div className="text-xs text-muted-foreground tabular-nums">
                         رصيد: {formatNumber(c.balance_yer || 0)}
                       </div>
                     </div>
                   </Button>
-                ))}
+                ));
+              })()}
             </div>
           </div>
         </DialogContent>
       </Dialog>
+
+      <NewSalesCustomerDialog
+        open={showNewCustomerDialog}
+        onOpenChange={setShowNewCustomerDialog}
+        initialName={customerQuery.trim()}
+        onCreated={(created) => {
+          const row = {
+            id: created.id,
+            name: created.name,
+            phone: created.phone,
+            code: created.code,
+            balance_yer: created.balance_yer,
+            active: true,
+          } as Customer;
+          setCustomers((prev) => [row, ...prev]);
+          setSelectedCustomer(row);
+          setShowCustomerDialog(false);
+        }}
+      />
 
       <Dialog open={showProductSearch} onOpenChange={setShowProductSearch}>
         <DialogContent className="max-w-3xl max-h-[80vh]">
@@ -1071,8 +1342,8 @@ function SalesOrdersPage() {
                 >
                   <div className="flex-1 text-start">
                     <div className="font-medium">{p.name}</div>
-                    <div className="text-xs text-muted-foreground">
-                      {p.code} • ${p.price.toFixed(2)}
+                    <div className="text-xs text-muted-foreground tabular-nums">
+                      {p.code} • {formatMoney(p.price)}
                     </div>
                   </div>
                   <Badge variant="secondary">{PRICE_TIER_LABELS.price}</Badge>
@@ -1082,6 +1353,7 @@ function SalesOrdersPage() {
           </div>
         </DialogContent>
       </Dialog>
+      {confirmDialog}
     </AppShell>
   );
 }

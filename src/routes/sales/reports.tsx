@@ -42,6 +42,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
+import { DateRangePresets } from "@/components/DateRangePresets";
 import { useAuth } from "@/lib/use-auth";
 import { useInventory } from "@/hooks/use-inventory";
 import { supabase } from "@/integrations/supabase/client";
@@ -642,17 +643,17 @@ function SalesReportsPage() {
           <div className="flex-1" />
           <div className="flex items-center gap-2">
             <Button variant="outline" onClick={() => void runReport()} disabled={loading}>
-              <Loader2 className={cn("h-4 w-4 mr-1", loading && "animate-spin")} /> تحديث
+              <Loader2 className={cn("h-4 w-4 me-1", loading && "animate-spin")} /> تحديث
             </Button>
             <Button variant="outline" onClick={printReport} disabled={loading || !data.length}>
-              <FileText className="h-4 w-4 mr-1" /> طباعة
+              <FileText className="h-4 w-4 me-1" /> طباعة
             </Button>
             <Button
               className="bg-primary text-primary-foreground"
               onClick={() => void runReport()}
               disabled={loading}
             >
-              <BarChart3 className="h-4 w-4 mr-1" /> تشغيل التقرير
+              <BarChart3 className="h-4 w-4 me-1" /> تشغيل التقرير
             </Button>
           </div>
         </header>
@@ -660,7 +661,15 @@ function SalesReportsPage() {
         <main className="flex-1 overflow-auto p-4">
           {/* Filters */}
           <Card className="mb-4">
-            <CardContent className="p-4">
+            <CardContent className="space-y-3 p-4">
+              <DateRangePresets
+                from={dateFrom}
+                to={dateTo}
+                onChange={(nextFrom, nextTo) => {
+                  setDateFrom(nextFrom);
+                  setDateTo(nextTo);
+                }}
+              />
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4 items-end">
                 <div className="lg:col-span-2">
                   <Label>نوع التقرير</Label>
@@ -677,7 +686,7 @@ function SalesReportsPage() {
                     <SelectContent>
                       {REPORT_TYPES.map((r) => (
                         <SelectItem key={r.value} value={r.value}>
-                          <r.icon className="h-4 w-4 mr-2" />
+                          <r.icon className="h-4 w-4 me-2" />
                           {r.label}
                         </SelectItem>
                       ))}
@@ -775,7 +784,7 @@ function SalesReportsPage() {
                     <p className="text-sm text-muted-foreground">فواتير</p>
                     <p className="text-2xl font-bold">{summary.totalInvoices}</p>
                   </div>
-                  <FileText className="h-8 w-8 text-blue-600" />
+                  <FileText className="h-8 w-8 text-primary" />
                 </div>
               </CardContent>
             </Card>
@@ -786,7 +795,7 @@ function SalesReportsPage() {
                     <p className="text-sm text-muted-foreground">الكمية</p>
                     <p className="text-2xl font-bold">{summary.totalQty}</p>
                   </div>
-                  <Package className="h-8 w-8 text-green-600" />
+                  <Package className="h-8 w-8 text-success" />
                 </div>
               </CardContent>
             </Card>
@@ -795,11 +804,11 @@ function SalesReportsPage() {
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="text-sm text-muted-foreground">إجمالي المبيعات</p>
-                    <p className="text-2xl font-bold text-blue-600">
+                    <p className="text-2xl font-bold text-primary">
                       {formatNumber(summary.totalSales)}
                     </p>
                   </div>
-                  <TrendingUp className="h-8 w-8 text-blue-600" />
+                  <TrendingUp className="h-8 w-8 text-primary" />
                 </div>
               </CardContent>
             </Card>
@@ -810,11 +819,11 @@ function SalesReportsPage() {
                     <div className="flex items-center justify-between">
                       <div>
                         <p className="text-sm text-muted-foreground">الخصم</p>
-                        <p className="text-2xl font-bold text-red-600">
+                        <p className="text-2xl font-bold text-destructive">
                           {formatNumber(summary.totalDiscount)}
                         </p>
                       </div>
-                      <ArrowDownRight className="h-8 w-8 text-red-600" />
+                      <ArrowDownRight className="h-8 w-8 text-destructive" />
                     </div>
                   </CardContent>
                 </Card>
@@ -823,11 +832,11 @@ function SalesReportsPage() {
                     <div className="flex items-center justify-between">
                       <div>
                         <p className="text-sm text-muted-foreground">الضريبة</p>
-                        <p className="text-2xl font-bold text-orange-600">
+                        <p className="text-2xl font-bold text-warning-foreground">
                           {formatNumber(summary.totalTax)}
                         </p>
                       </div>
-                      <Receipt className="h-8 w-8 text-orange-600" />
+                      <Receipt className="h-8 w-8 text-warning-foreground" />
                     </div>
                   </CardContent>
                 </Card>
@@ -836,11 +845,11 @@ function SalesReportsPage() {
                     <div className="flex items-center justify-between">
                       <div>
                         <p className="text-sm text-muted-foreground">صافي المبيعات</p>
-                        <p className="text-2xl font-bold text-green-600">
+                        <p className="text-2xl font-bold text-success">
                           {formatNumber(summary.totalNet)}
                         </p>
                       </div>
-                      <DollarSign className="h-8 w-8 text-green-600" />
+                      <DollarSign className="h-8 w-8 text-success" />
                     </div>
                   </CardContent>
                 </Card>
@@ -851,7 +860,7 @@ function SalesReportsPage() {
                         <p className="text-sm text-muted-foreground">متوسط الفاتورة</p>
                         <p className="text-2xl font-bold">{formatNumber(summary.avgInvoice)}</p>
                       </div>
-                      <BarChart3 className="h-8 w-8 text-purple-600" />
+                      <BarChart3 className="h-8 w-8 text-info" />
                     </div>
                   </CardContent>
                 </Card>
@@ -914,9 +923,13 @@ function SalesReportsPage() {
                           <TableCell>{d.invoices}</TableCell>
                           <TableCell>{d.qty}</TableCell>
                           <TableCell>{formatNumber(d.sales)}</TableCell>
-                          <TableCell className="text-red-600">{formatNumber(d.discount)}</TableCell>
-                          <TableCell className="text-orange-600">{formatNumber(d.tax)}</TableCell>
-                          <TableCell className="font-bold text-green-600">
+                          <TableCell className="text-destructive">
+                            {formatNumber(d.discount)}
+                          </TableCell>
+                          <TableCell className="text-warning-foreground">
+                            {formatNumber(d.tax)}
+                          </TableCell>
+                          <TableCell className="font-bold text-success">
                             {formatNumber(d.net)}
                           </TableCell>
                         </TableRow>
@@ -927,16 +940,16 @@ function SalesReportsPage() {
                         <TableCell className="font-bold">الإجمالي</TableCell>
                         <TableCell className="font-bold">{summary.totalInvoices}</TableCell>
                         <TableCell className="font-bold">{summary.totalQty}</TableCell>
-                        <TableCell className="font-bold text-blue-600">
+                        <TableCell className="font-bold text-primary">
                           {formatNumber(summary.totalSales)}
                         </TableCell>
-                        <TableCell className="font-bold text-red-600">
+                        <TableCell className="font-bold text-destructive">
                           {formatNumber(summary.totalDiscount)}
                         </TableCell>
-                        <TableCell className="font-bold text-orange-600">
+                        <TableCell className="font-bold text-warning-foreground">
                           {formatNumber(summary.totalTax)}
                         </TableCell>
-                        <TableCell className="font-bold text-green-600">
+                        <TableCell className="font-bold text-success">
                           {formatNumber(summary.totalNet)}
                         </TableCell>
                       </TableRow>
@@ -958,7 +971,7 @@ function SalesReportsPage() {
                           <TableCell className="font-medium">{i + 1}</TableCell>
                           <TableCell>{d.name}</TableCell>
                           <TableCell>{d.qty}</TableCell>
-                          <TableCell className="font-bold text-blue-600">
+                          <TableCell className="font-bold text-primary">
                             {formatNumber(d.sales)}
                           </TableCell>
                         </TableRow>
@@ -970,7 +983,7 @@ function SalesReportsPage() {
                           الإجمالي
                         </TableCell>
                         <TableCell className="font-bold">{summary.totalQty}</TableCell>
-                        <TableCell className="font-bold text-blue-600">
+                        <TableCell className="font-bold text-primary">
                           {formatNumber(summary.totalSales)}
                         </TableCell>
                       </TableRow>
@@ -994,7 +1007,7 @@ function SalesReportsPage() {
                           <TableCell>{d.name}</TableCell>
                           <TableCell>{d.invoices}</TableCell>
                           <TableCell>{d.qty}</TableCell>
-                          <TableCell className="font-bold text-blue-600">
+                          <TableCell className="font-bold text-primary">
                             {formatNumber(d.sales)}
                           </TableCell>
                         </TableRow>
@@ -1007,7 +1020,7 @@ function SalesReportsPage() {
                         </TableCell>
                         <TableCell className="font-bold">{summary.totalInvoices}</TableCell>
                         <TableCell className="font-bold">{summary.totalQty}</TableCell>
-                        <TableCell className="font-bold text-blue-600">
+                        <TableCell className="font-bold text-primary">
                           {formatNumber(summary.totalSales)}
                         </TableCell>
                       </TableRow>
@@ -1031,7 +1044,7 @@ function SalesReportsPage() {
                           <TableCell>{d.name}</TableCell>
                           <TableCell>{d.invoices}</TableCell>
                           <TableCell>{d.qty}</TableCell>
-                          <TableCell className="font-bold text-blue-600">
+                          <TableCell className="font-bold text-primary">
                             {formatNumber(d.sales)}
                           </TableCell>
                         </TableRow>
@@ -1044,7 +1057,7 @@ function SalesReportsPage() {
                         </TableCell>
                         <TableCell className="font-bold">{summary.totalInvoices}</TableCell>
                         <TableCell className="font-bold">{summary.totalQty}</TableCell>
-                        <TableCell className="font-bold text-blue-600">
+                        <TableCell className="font-bold text-primary">
                           {formatNumber(summary.totalSales)}
                         </TableCell>
                       </TableRow>
@@ -1078,7 +1091,7 @@ function SalesReportsPage() {
                             <TableCell>{d.name}</TableCell>
                             <TableCell>{d.invoices}</TableCell>
                             <TableCell>{d.qty}</TableCell>
-                            <TableCell className="font-bold text-blue-600">
+                            <TableCell className="font-bold text-primary">
                               {formatNumber(d.sales)}
                             </TableCell>
                           </TableRow>
@@ -1091,7 +1104,7 @@ function SalesReportsPage() {
                           </TableCell>
                           <TableCell className="font-bold">{summary.totalInvoices}</TableCell>
                           <TableCell className="font-bold">{summary.totalQty}</TableCell>
-                          <TableCell className="font-bold text-blue-600">
+                          <TableCell className="font-bold text-primary">
                             {formatNumber(summary.totalSales)}
                           </TableCell>
                         </TableRow>
@@ -1114,7 +1127,7 @@ function SalesReportsPage() {
                           <TableCell className="font-medium">{i + 1}</TableCell>
                           <TableCell>{d.category}</TableCell>
                           <TableCell>{d.qty}</TableCell>
-                          <TableCell className="font-bold text-blue-600">
+                          <TableCell className="font-bold text-primary">
                             {formatNumber(d.sales)}
                           </TableCell>
                         </TableRow>
@@ -1126,7 +1139,7 @@ function SalesReportsPage() {
                           الإجمالي
                         </TableCell>
                         <TableCell className="font-bold">{summary.totalQty}</TableCell>
-                        <TableCell className="font-bold text-blue-600">
+                        <TableCell className="font-bold text-primary">
                           {formatNumber(summary.totalSales)}
                         </TableCell>
                       </TableRow>
@@ -1160,27 +1173,31 @@ function SalesReportsPage() {
                           <TableCell>{d.warehouse}</TableCell>
                           <TableCell className="text-center">{d.items}</TableCell>
                           <TableCell>{formatNumber(d.subtotal)}</TableCell>
-                          <TableCell className="text-red-600">{formatNumber(d.discount)}</TableCell>
-                          <TableCell className="text-orange-600">{formatNumber(d.tax)}</TableCell>
+                          <TableCell className="text-destructive">
+                            {formatNumber(d.discount)}
+                          </TableCell>
+                          <TableCell className="text-warning-foreground">
+                            {formatNumber(d.tax)}
+                          </TableCell>
                           <TableCell className="font-bold">{formatNumber(d.total)}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
                     <TableFooter>
                       <TableRow>
-                        <TableCell colSpan={7} className="font-bold text-right">
+                        <TableCell colSpan={7} className="font-bold text-start">
                           الإجمالي
                         </TableCell>
                         <TableCell className="font-bold">
                           {formatNumber(summary.totalSales + summary.totalDiscount)}
                         </TableCell>
-                        <TableCell className="font-bold text-red-600">
+                        <TableCell className="font-bold text-destructive">
                           {formatNumber(summary.totalDiscount)}
                         </TableCell>
-                        <TableCell className="font-bold text-orange-600">
+                        <TableCell className="font-bold text-warning-foreground">
                           {formatNumber(summary.totalTax)}
                         </TableCell>
-                        <TableCell className="font-bold text-green-600">
+                        <TableCell className="font-bold text-success">
                           {formatNumber(summary.totalNet)}
                         </TableCell>
                       </TableRow>

@@ -1,3 +1,4 @@
+import { useConfirmDialog } from "@/components/ConfirmDialog";
 import {
   type BackupData,
   readBackupFile,
@@ -12,6 +13,7 @@ import { CloudUpload, Download, Loader2, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { supabase } from "@/integrations/supabase/client";
+import type { Json } from "@/integrations/supabase/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -33,11 +35,11 @@ export const Route = createFileRoute("/backup")({
 
 async function fetchAllowedTables(): Promise<Set<string>> {
   const { data, error } = await supabase
-    .from("backup_allowed_tables" as never)
+    .from("backup_allowed_tables")
     .select("table_name")
     .eq("allowed", true);
   if (error) throw new Error("تعذر تحميل قائمة الجداول المسموح بها");
-  return new Set((data ?? []).map((row) => String((row as Record<string, unknown>)["table_name"])));
+  return new Set((data ?? []).map((row) => row.table_name));
 }
 type Row = { id: string; created_at: string; size_bytes: number };
 
@@ -52,6 +54,7 @@ const fname = (d: string) => `suhailsoft-backup-${d.slice(0, 16).replace(/[:T]/g
 
 function BackupPage() {
   const { t } = useTranslation();
+  const { confirmAction, confirmDialog } = useConfirmDialog();
   const [rows, setRows] = useState<Row[]>([]);
   const [busy, setBusy] = useState("");
   const [file, setFile] = useState<BackupData | null>(null);
@@ -84,17 +87,15 @@ function BackupPage() {
         const names = Object.keys(data.tables);
         if (names.some((name) => !allowedTables.has(name)))
           throw new Error("تعذر حفظ النسخة السحابية كاملة؛ راجع قائمة الجداول المسموح بها");
-        const { error } = await supabase.rpc(
-          "backup_create_if_allowed" as never,
-          {
-            _allowed_tables: names,
-            _data: data as never,
-            _user_id: u.user?.id ?? null,
-            _size_bytes: sizeBytes,
-          } as never,
-        );
+        if (!u.user?.id) throw new Error("يجب تسجيل الدخول لإنشاء نسخة سحابية");
+        const { error } = await supabase.rpc("backup_create_if_allowed", {
+          _allowed_tables: names,
+          _data: data as unknown as Json,
+          _user_id: u.user.id,
+          _size_bytes: sizeBytes,
+        });
         if (error) throw error;
-        load();
+        void load();
       }
       toast.success("تم إنشاء النسخة الاحتياطية");
     } catch (e) {
@@ -107,7 +108,15 @@ function BackupPage() {
     if (data) download(data.data, fname(r.created_at));
   }
   async function del(id: string) {
-    if (!confirm("حذف هذه النسخة؟")) return;
+    if (
+      !(await confirmAction({
+        title: "حذف هذه النسخة الاحتياطية؟",
+        description: "لن يمكن استرجاع النسخة بعد حذفها.",
+        confirmLabel: "حذف النسخة",
+        variant: "destructive",
+      }))
+    )
+      return;
     await supabase.from("backups").delete().eq("id", id);
     load();
   }
@@ -157,6 +166,12 @@ function BackupPage() {
       <div className="mb-6 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
         {t("backupWarning")}
       </div>
+      {!rows.length && (
+        <div className="mb-6 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm font-medium text-warning-foreground">
+          تنبيه قبل التشغيل التجاري: لا توجد أي نسخة احتياطية سحابية محفوظة بعد. يُنصح بإنشاء نسخة
+          سحابية وتنزيل نسخة على جهازك الآن.
+        </div>
+      )}
       <div className="grid sm:grid-cols-2 gap-4 mb-6">
         <div className="rounded-xl bg-card shadow-card p-5 space-y-3">
           <div className="font-bold">{t("cloudBackup")}</div>
@@ -271,6 +286,7 @@ function BackupPage() {
           <div className="p-6 text-center text-muted-foreground">{t("noBackups")}</div>
         )}
       </div>
+      {confirmDialog}
     </AppShell>
   );
 }

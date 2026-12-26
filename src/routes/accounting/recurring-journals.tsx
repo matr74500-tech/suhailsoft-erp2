@@ -2,6 +2,7 @@ type AccountOption = { id: string; code: string; name_ar: string };
 
 import { useState, useEffect } from "react";
 import { createFileRoute } from "@tanstack/react-router";
+import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -97,7 +98,7 @@ function RecurringJournalsPage() {
     const totalDebit = form.lines.reduce((s, l) => s + (l.debit || 0), 0);
     const totalCredit = form.lines.reduce((s, l) => s + (l.credit || 0), 0);
     if (totalDebit !== totalCredit) {
-      alert("يجب أن يتساوى إجمالي المدين والدائن");
+      toast.error("يجب أن يتساوى إجمالي المدين والدائن");
       return;
     }
     const { lines: journalLines, ...journalForm } = form;

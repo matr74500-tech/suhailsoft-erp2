@@ -6,6 +6,7 @@
  * تتيح إضافة وتعديل وتفعيل/تعطيل الفروع في النظام.
  */
 
+import { useConfirmDialog } from "@/components/ConfirmDialog";
 import { useCallback, useEffect, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
@@ -61,6 +62,7 @@ export const Route = createFileRoute("/branches")({
 
 function BranchesPage() {
   const { canPage } = useAuth();
+  const { confirmAction, confirmDialog } = useConfirmDialog();
   const [branches, setBranches] = useState<Branch[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -158,7 +160,15 @@ function BranchesPage() {
   };
 
   const handleDelete = async (branch: Branch) => {
-    if (!confirm("هل أنت متأكد من تعطيل هذا الفرع؟ لن يتم حذف البيانات المرتبطة به.")) return;
+    if (
+      !(await confirmAction({
+        title: `تعطيل الفرع "${branch.name}"؟`,
+        description: "لن يتم حذف البيانات المرتبطة بهذا الفرع، وسيتم تعطيله فقط.",
+        confirmLabel: "تعطيل الفرع",
+        variant: "warning",
+      }))
+    )
+      return;
     const result = await deleteBranch(branch.id);
     if (result.success) {
       void loadBranches();
@@ -199,7 +209,7 @@ function BranchesPage() {
 
   return (
     <AppShell title="إدارة الفروع">
-      <div className="p-6 space-y-6">
+      <div className="p-3 space-y-3">
         {/* Header */}
         <div className="flex items-center justify-between">
           <div>
@@ -386,6 +396,7 @@ function BranchesPage() {
           )}
         </section>
       </div>
+      {confirmDialog}
     </AppShell>
   );
 }

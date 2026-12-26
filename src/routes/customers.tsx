@@ -1,4 +1,6 @@
+import { useConfirmDialog } from "@/components/ConfirmDialog";
 import { matchesSearch } from "@/lib/arabic";
+import { buildWhatsAppUrl } from "@/lib/share";
 import { FinancePageHeader, FinanceStat } from "@/components/FinanceWorkspace";
 import { useState, useEffect, useMemo, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -20,6 +22,9 @@ import {
   Receipt,
   Send,
   Contact,
+  Eye,
+  ArrowUpLeft,
+  FileSpreadsheet,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
@@ -36,6 +41,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/lib/use-auth";
 import { useInventory } from "@/hooks/use-inventory";
+import { useGridPreferences, type GridPreferences } from "@/hooks/use-grid-preferences";
 import { Checkbox } from "@/components/ui/checkbox";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
@@ -54,6 +60,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
+import {
   Card,
   CardContent,
   CardDescription,
@@ -70,14 +83,28 @@ export const Route = createFileRoute("/customers")({
     customerId?: string | undefined;
     voucherId?: string | undefined;
     voucher?: "receipt" | "payment" | undefined;
-  } => ({
-    customerId: searchRecordId(search["customerId"]),
-    voucherId: searchRecordId(search["voucherId"]),
-    voucher:
-      search["voucher"] === "receipt" || search["voucher"] === "payment"
-        ? search["voucher"]
-        : undefined,
-  }),
+    prefillCustomerId?: string | undefined;
+    amount?: string | undefined;
+  } => {
+    const rawAmount = search["amount"];
+    const numericAmount =
+      typeof rawAmount === "number"
+        ? rawAmount
+        : typeof rawAmount === "string"
+          ? Number(rawAmount)
+          : NaN;
+    return {
+      customerId: searchRecordId(search["customerId"]),
+      voucherId: searchRecordId(search["voucherId"]),
+      voucher:
+        search["voucher"] === "receipt" || search["voucher"] === "payment"
+          ? search["voucher"]
+          : undefined,
+      prefillCustomerId: searchRecordId(search["prefillCustomerId"]),
+      amount:
+        Number.isFinite(numericAmount) && numericAmount > 0 ? String(numericAmount) : undefined,
+    };
+  },
   head: () => ({
     meta: [
       { title: "إدارة العملاء والحسابات المالية | نظام المخزون الذكي" },
@@ -98,91 +125,23 @@ export const Route = createFileRoute("/customers")({
   component: CustomersPage,
 });
 
-type Customer = {
-  id: string;
-  name: string;
-  phone: string;
-  secondary_phone?: string;
-  address: string;
-  customer_type: "cash" | "credit" | "wholesale";
-  credit_limit: number;
-  balance: number;
-  code?: string;
-  created_at: string;
-  last_sale_at?: string | null;
-  inactive_alert_enabled?: boolean;
+import {
+  isInactiveCustomer,
+  mapCustomer,
+  mapPaymentPlan,
+  mapVoucher,
+  type Customer,
+  type PaymentPlan,
+  type Voucher,
+} from "@/lib/customers-mappers";
+
+const CUSTOMER_TABS = ["directory"] as const;
+const CUSTOMER_GRID_DEFAULTS: GridPreferences<(typeof CUSTOMER_TABS)[number]> = {
+  visibleColumns: { directory: ["name"] },
+  pageSize: 50,
+  sortBy: "default",
+  sortDesc: false,
 };
-
-type PaymentPlan = {
-  id: string;
-  customerId: string;
-  totalAmount: number;
-  installmentsCount: number;
-  dueDate: string;
-  status: "active" | "completed" | "overdue" | "cancelled";
-};
-
-type Voucher = {
-  id: string;
-  type: "receipt" | "payment";
-  customerId: string;
-  amount: number;
-  currency: string;
-  method: string;
-  payee: string;
-  notes: string;
-  at: string;
-  status: "draft" | "posted" | "cancelled";
-};
-
-function mapPaymentPlan(row: Tables<"customer_payment_plans">): PaymentPlan {
-  return {
-    id: row.id,
-    customerId: row.customer_id,
-    totalAmount: row.total_amount_yer,
-    installmentsCount: row.installments_count,
-    dueDate: row.due_date,
-    status: row.status as PaymentPlan["status"],
-  };
-}
-
-function mapCustomer(row: Tables<"customers">): Customer {
-  return {
-    id: row.id,
-    name: row.name,
-    phone: row.phone,
-    ...(row.secondary_phone ? { secondary_phone: row.secondary_phone } : {}),
-    address: row.address,
-    customer_type: row.customer_type as Customer["customer_type"],
-    credit_limit: row.credit_limit_yer,
-    balance: row.balance_yer,
-    ...(row.code ? { code: row.code } : {}),
-    created_at: row.created_at,
-    last_sale_at: row.last_sale_at,
-    inactive_alert_enabled: row.inactive_alert_enabled,
-  };
-}
-
-function mapVoucher(row: Tables<"vouchers">): Voucher {
-  return {
-    id: row.id,
-    type: row.kind as Voucher["type"],
-    customerId: row.customer_id ?? "",
-    amount: row.amount,
-    currency: row.currency_code,
-    method: row.payment_method,
-    payee: row.payee ?? "",
-    notes: row.notes ?? "",
-    at: row.created_at,
-    status: row.status as Voucher["status"],
-  };
-}
-
-function isInactiveCustomer(customer: Customer, days: number | null): boolean {
-  if (!days) return false;
-  const timestamp = Date.parse(customer.last_sale_at ?? customer.created_at);
-  return Number.isFinite(timestamp) && Date.now() - timestamp >= days * 86400000;
-}
 
 function CustomersPage() {
   const { customerId, voucherId } = Route.useSearch();
@@ -202,9 +161,12 @@ function CustomerDirectory({
   customerTarget?: string | undefined;
   voucherTarget?: string | undefined;
 }) {
-  const { canAction, session } = useAuth();
+  const { canAction, canPage, session } = useAuth();
+  const canReadSales = canPage("sales");
+  const canReadStatement = canPage("customers") && (canPage("sales") || canPage("reports"));
   const { settings, currencies, exchangeRates } = useInventory();
-  const { voucher: voucherShortcut } = Route.useSearch();
+  const { voucher: voucherShortcut, prefillCustomerId, amount: prefillAmount } = Route.useSearch();
+  const { confirmAction, confirmDialog } = useConfirmDialog();
   const [customers, setCustomers] = useState<Customer[]>([]);
 
   const [plans, setPlans] = useState<PaymentPlan[]>([]);
@@ -213,6 +175,13 @@ function CustomerDirectory({
 
   const [q, setQ] = useState("");
   const [balanceFilter, setBalanceFilter] = useState("all");
+  const { prefs: gridPrefs, updatePrefs: updateGridPrefs } = useGridPreferences(
+    "customers",
+    session?.user?.id,
+    CUSTOMER_GRID_DEFAULTS,
+    CUSTOMER_TABS,
+  );
+  const sortBy = gridPrefs.sortBy;
   const [foundCustomer, setFoundCustomer] = useState<Customer | null>(null);
   const [foundVoucher, setFoundVoucher] = useState<Voucher | null>(null);
   useEffect(() => {
@@ -247,6 +216,42 @@ function CustomerDirectory({
   const [openVoucher, setOpenVoucher] = useState(false);
   const [openPlan, setOpenPlan] = useState(false);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
+  const [inspectedCustomer, setInspectedCustomer] = useState<Customer | null>(null);
+  const [customerInvoices, setCustomerInvoices] = useState<
+    Array<{
+      id: string;
+      number: number;
+      display_number: string | null;
+      document_date: string;
+      status: string;
+      total_yer: number;
+    }>
+  >([]);
+  const [loadingCustomerInvoices, setLoadingCustomerInvoices] = useState(false);
+
+  useEffect(() => {
+    if (!inspectedCustomer || !canReadSales) {
+      setCustomerInvoices([]);
+      return;
+    }
+    let active = true;
+    setLoadingCustomerInvoices(true);
+    void supabase
+      .from("sales_invoices")
+      .select("id,number,display_number,document_date,status,total_yer")
+      .eq("customer_id", inspectedCustomer.id)
+      .order("document_date", { ascending: false })
+      .order("created_at", { ascending: false })
+      .limit(5)
+      .then(({ data }) => {
+        if (!active) return;
+        setCustomerInvoices(data ?? []);
+        setLoadingCustomerInvoices(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [inspectedCustomer, canReadSales]);
   const [savingCustomer, setSavingCustomer] = useState(false);
   const [pendingCustomerOp, setPendingCustomerOp] = useState<{
     operationId: string;
@@ -361,8 +366,10 @@ function CustomerDirectory({
   useEffect(() => {
     if (!voucherShortcut) return;
     setVType(voucherShortcut === "payment" ? "payment" : "receipt");
+    if (prefillCustomerId) setVCustId(prefillCustomerId);
+    if (prefillAmount) setVAmount(prefillAmount);
     setOpenVoucher(true);
-  }, [voucherShortcut]);
+  }, [voucherShortcut, prefillCustomerId, prefillAmount]);
 
   // Plan Form state
   const [pCustId, setPCustId] = useState("");
@@ -719,7 +726,15 @@ function CustomerDirectory({
       toast.error("ليس لديك صلاحية أرشفة العملاء");
       return;
     }
-    if (!confirm(`تأكيد أرشفة العميل ${custName}؟`)) return;
+    if (
+      !(await confirmAction({
+        title: `تأكيد أرشفة العميل ${custName}؟`,
+        description: "سيتم إخفاء العميل من القائمة النشطة مع الاحتفاظ بسجله المالي.",
+        confirmLabel: "أرشفة العميل",
+        variant: "destructive",
+      }))
+    )
+      return;
     const { error } = await supabase.rpc("archive_customer", { _id: id });
     if (error) {
       toast.error(`تعذر أرشفة العميل: ${error.message}`);
@@ -756,25 +771,48 @@ function CustomerDirectory({
   const targetVoucher = vouchers.find((row) => row.id === voucherTarget) ?? foundVoucher;
   const listedVouchers = voucherTarget ? (targetVoucher ? [targetVoucher] : []) : vouchers;
   const inactivityDays = settings?.inactive_customer_days ?? null;
-  const filtered = useMemo(
-    () =>
-      (customerTarget && foundCustomer && !customers.some((row) => row.id === customerTarget)
+  const filtered = useMemo(() => {
+    const list = (
+      customerTarget && foundCustomer && !customers.some((row) => row.id === customerTarget)
         ? [...customers, foundCustomer]
         : customers
-      ).filter(
-        (c) =>
-          (!customerTarget || c.id === customerTarget) &&
-          matchesSearch([c.name, c.phone, c.secondary_phone, c.address, c.code], q) &&
-          (balanceFilter === "all" ||
-            (balanceFilter === "due" && c.balance > 0) ||
-            (balanceFilter === "over" &&
-              c.customer_type === "credit" &&
-              c.balance > c.credit_limit) ||
-            (balanceFilter === "credit" && c.balance < 0)) &&
-          (!inactiveOnly || isInactiveCustomer(c, inactivityDays)),
-      ),
-    [customers, customerTarget, foundCustomer, q, inactiveOnly, inactivityDays, balanceFilter],
-  );
+    ).filter(
+      (c) =>
+        (!customerTarget || c.id === customerTarget) &&
+        matchesSearch([c.name, c.phone, c.secondary_phone, c.address, c.code], q) &&
+        (balanceFilter === "all" ||
+          (balanceFilter === "due" && c.balance > 0) ||
+          (balanceFilter === "over" &&
+            c.customer_type === "credit" &&
+            c.balance > c.credit_limit) ||
+          (balanceFilter === "credit" && c.balance < 0)) &&
+        (!inactiveOnly || isInactiveCustomer(c, inactivityDays)),
+    );
+    if (sortBy === "name") return [...list].sort((a, b) => a.name.localeCompare(b.name, "ar"));
+    if (sortBy === "balance_desc") return [...list].sort((a, b) => b.balance - a.balance);
+    if (sortBy === "balance_asc") return [...list].sort((a, b) => a.balance - b.balance);
+    return list;
+  }, [
+    customers,
+    customerTarget,
+    foundCustomer,
+    q,
+    inactiveOnly,
+    inactivityDays,
+    balanceFilter,
+    sortBy,
+  ]);
+  const directorySummary = useMemo(() => {
+    let totalDue = 0;
+    let totalCredit = 0;
+    let overLimitCount = 0;
+    for (const c of filtered) {
+      if (c.balance > 0) totalDue += c.balance;
+      else if (c.balance < 0) totalCredit += Math.abs(c.balance);
+      if (c.customer_type === "credit" && c.balance > c.credit_limit) overLimitCount++;
+    }
+    return { totalDue, totalCredit, overLimitCount };
+  }, [filtered]);
   const inactiveCustomers = customers.filter((customer) =>
     isInactiveCustomer(customer, inactivityDays),
   );
@@ -804,8 +842,14 @@ function CustomerDirectory({
   }
 
   function sendWhatsApp(c: Customer, text: string) {
-    const url = `https://wa.me/967${c.phone.replace(/^0+/, "")}?text=${encodeURIComponent(text)}`;
-    window.open(url, "_blank");
+    const raw = (c.phone ?? "").replace(/[^\d+]/g, "");
+    const digits = raw.startsWith("+") ? raw.slice(1) : raw;
+    const normalized =
+      digits && !digits.startsWith("967") && (digits.startsWith("0") || digits.length === 9)
+        ? `967${digits.replace(/^0+/, "")}`
+        : digits;
+    const url = buildWhatsAppUrl(text, normalized);
+    window.open(url, "_blank", "noopener,noreferrer");
     toast.success("تم فتح الواتساب للإرسال");
   }
 
@@ -830,10 +874,10 @@ function CustomerDirectory({
                 disabled={!canAction("cash.manage")}
                 size="sm"
               >
-                <Receipt className="size-4 ml-2" /> سند جديد
+                <Receipt className="size-4 me-2" /> سند جديد
               </Button>
               <Button onClick={openAddCustomer} disabled={!canAction("customers.manage")}>
-                <UserPlus className="size-4 ml-2" /> إضافة عميل
+                <UserPlus className="size-4 me-2" /> إضافة عميل
               </Button>
             </>
           }
@@ -865,9 +909,9 @@ function CustomerDirectory({
           <TabsContent value="directory" className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="relative min-w-0 flex-1 basis-60">
-                <Search className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+                <Search className="absolute start-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
                 <Input
-                  className="pr-10 h-10 bg-card"
+                  className="ps-10 h-10 bg-card"
                   aria-label="بحث في دليل العملاء"
                   placeholder="الاسم أو الهاتف أو الرمز أو العنوان…"
                   value={q}
@@ -885,6 +929,19 @@ function CustomerDirectory({
                 <option value="over">متجاوز الحد الائتماني</option>
                 <option value="credit">رصيد لصالح العميل</option>
               </select>
+              <select
+                aria-label="ترتيب دليل العملاء"
+                className="h-10 rounded-md border bg-card px-3 text-sm"
+                value={sortBy}
+                onChange={(event) =>
+                  updateGridPrefs((prev) => ({ ...prev, sortBy: event.target.value }))
+                }
+              >
+                <option value="default">الترتيب الافتراضي</option>
+                <option value="name">الاسم (أ-ي)</option>
+                <option value="balance_desc">الأعلى مديونية</option>
+                <option value="balance_asc">الأقل رصيداً</option>
+              </select>
               {inactivityDays !== null && (
                 <Button
                   variant={inactiveOnly ? "default" : "outline"}
@@ -896,12 +953,34 @@ function CustomerDirectory({
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-              <span role="status">{filtered.length} عميل مطابق</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground tabular-nums">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <span role="status">{filtered.length} عميل مطابق</span>
+                <span>
+                  مستحق على العملاء:{" "}
+                  <strong className="text-foreground">
+                    {formatMoney(directorySummary.totalDue)} ر.ي
+                  </strong>
+                </span>
+                {directorySummary.totalCredit > 0 && (
+                  <span>
+                    أرصدة دائنة:{" "}
+                    <strong className="text-success">
+                      {formatMoney(directorySummary.totalCredit)} ر.ي
+                    </strong>
+                  </span>
+                )}
+                {directorySummary.overLimitCount > 0 && (
+                  <span className="font-medium text-destructive">
+                    متجاوز الحد: {directorySummary.overLimitCount}
+                  </span>
+                )}
+              </div>
               {(q || balanceFilter !== "all" || inactiveOnly) && (
                 <Button
                   variant="ghost"
                   size="sm"
+                  className="h-7"
                   onClick={() => {
                     setQ("");
                     setBalanceFilter("all");
@@ -923,10 +1002,16 @@ function CustomerDirectory({
                     className="rounded-xl shadow-sm border hover:shadow-md transition-all group"
                   >
                     <CardHeader className="px-4 py-3">
-                      <div className="flex justify-between items-start">
+                      <div className="flex justify-between items-start gap-2">
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <div className="font-bold text-base truncate">{c.name}</div>
+                            <button
+                              type="button"
+                              onClick={() => setInspectedCustomer(c)}
+                              className="font-bold text-base truncate text-start transition-colors hover:text-primary"
+                            >
+                              {c.name}
+                            </button>
                             {c.code && (
                               <Badge variant="outline" className="text-xs px-2 py-1">
                                 {c.code}
@@ -939,7 +1024,7 @@ function CustomerDirectory({
                         </div>
                         <Badge
                           variant={overLimit ? "destructive" : inactive ? "secondary" : "secondary"}
-                          className="text-xs px-2 py-1 shrink-0"
+                          className="text-xs px-2 py-1 shrink-0 tabular-nums"
                         >
                           {overLimit ? "متجاوز الحد" : inactive ? "غير نشط" : `رصيد: ${c.balance}`}
                         </Badge>
@@ -955,7 +1040,8 @@ function CustomerDirectory({
                         {inactive && <div className="font-semibold text-warning">عميل غير نشط</div>}
                         {c.customer_type === "credit" && (
                           <div>
-                            سقف المديونية: {formatMoney(c.credit_limit)}
+                            سقف المديونية:{" "}
+                            <span className="tabular-nums">{formatMoney(c.credit_limit)}</span>
                             {overLimit && (
                               <span className="text-destructive font-bold text-xs">
                                 (متجاوز الحد!)
@@ -966,7 +1052,7 @@ function CustomerDirectory({
                       </div>
                     </CardHeader>
                     <CardFooter className="border-t pt-3 px-4">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center justify-between gap-2 w-full">
                         {inactivityDays !== null && (
                           <label className="flex items-center gap-1 cursor-pointer">
                             <Checkbox
@@ -980,6 +1066,16 @@ function CustomerDirectory({
                           </label>
                         )}
                         <div className="flex gap-1">
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="size-8 p-1.5 text-muted-foreground hover:text-primary"
+                            aria-label={`معاينة ${c.name}`}
+                            title="بطاقة العميل السريعة"
+                            onClick={() => setInspectedCustomer(c)}
+                          >
+                            <Eye className="size-4" />
+                          </Button>
                           <Button
                             size="sm"
                             variant="outline"
@@ -999,7 +1095,7 @@ function CustomerDirectory({
                               )
                             }
                           >
-                            <MessageSquare className="size-4 ml-1" />
+                            <MessageSquare className="size-4 me-1" />
                           </Button>
                           <Button
                             size="icon"
@@ -1019,11 +1115,25 @@ function CustomerDirectory({
                 <div className="col-span-full p-12 text-center text-muted-foreground flex flex-col items-center gap-2">
                   <Users className="size-16 opacity-30" />
                   <p>لا توجد عملاء مطابقة للبحث</p>
-                  {q && (
-                    <Button variant="outline" size="sm" onClick={() => setQ("")}>
-                      مسح البحث
-                    </Button>
-                  )}
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {q.trim() && canAction("customers.manage") && !customerTarget && (
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          setName(q.trim());
+                          openAddCustomer();
+                        }}
+                      >
+                        <UserPlus className="size-4 me-1.5" />
+                        إضافة عميل باسم «{q.trim()}»
+                      </Button>
+                    )}
+                    {q && (
+                      <Button variant="outline" size="sm" onClick={() => setQ("")}>
+                        مسح البحث
+                      </Button>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -1031,7 +1141,7 @@ function CustomerDirectory({
 
           {/* CRM */}
           <TabsContent value="crm" className="space-y-4">
-            <div className="rounded-xl bg-card shadow-card p-6">
+            <div className="rounded-xl bg-card shadow-card p-4">
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-lg font-bold">
                   <Users className="size-5 text-primary" /> تحليل ومتابعة العملاء (CRM)
@@ -1086,7 +1196,7 @@ function CustomerDirectory({
                     disabled={inactivityDays === null}
                     className="flex-1"
                   >
-                    <Send className="size-4 ml-2" /> تنبيه العملاء غير النشطين عبر واتساب
+                    <Send className="size-4 me-2" /> تنبيه العملاء غير النشطين عبر واتساب
                   </Button>
                 </div>
               </CardContent>
@@ -1095,11 +1205,11 @@ function CustomerDirectory({
 
           {/* Vouchers */}
           <TabsContent value="vouchers" className="space-y-4">
-            <div className="rounded-xl bg-card shadow-card p-6">
+            <div className="rounded-xl bg-card shadow-card p-4">
               <CardHeader className="flex justify-between items-center">
                 <CardTitle className="text-lg font-bold">سندات القبض والصرف الخزينة</CardTitle>
                 <Button size="sm" onClick={() => setOpenVoucher(true)}>
-                  <Receipt className="size-4 ml-2" /> سند جديد
+                  <Receipt className="size-4 me-2" /> سند جديد
                 </Button>
               </CardHeader>
               <CardContent>
@@ -1130,7 +1240,7 @@ function CustomerDirectory({
                           </div>
                           <div className="text-xs text-muted-foreground">{v.method}</div>
                         </div>
-                        <div className="text-right">
+                        <div className="text-start">
                           <div className="font-bold">
                             {v.amount} {v.currency}
                           </div>
@@ -1164,11 +1274,11 @@ function CustomerDirectory({
 
           {/* Plans */}
           <TabsContent value="plans" className="space-y-4">
-            <div className="rounded-xl bg-card shadow-card p-6">
+            <div className="rounded-xl bg-card shadow-card p-4">
               <CardHeader className="flex justify-between items-center">
                 <CardTitle className="text-lg font-bold">خطط السداد وجدولة الديون</CardTitle>
                 <Button size="sm" onClick={() => setOpenPlan(true)}>
-                  <Calendar className="size-4 ml-2" /> خطة جديدة
+                  <Calendar className="size-4 me-2" /> خطة جديدة
                 </Button>
               </CardHeader>
               <CardContent>
@@ -1188,7 +1298,7 @@ function CustomerDirectory({
                             عدد الأقساط: {p.installmentsCount} · تاريخ الاستحقاق: {p.dueDate}
                           </div>
                         </div>
-                        <div className="flex items-center gap-3 text-left">
+                        <div className="flex items-center gap-3 text-end">
                           <div>
                             <div className="font-bold text-foreground">
                               {formatMoney(p.totalAmount)}
@@ -1211,7 +1321,7 @@ function CustomerDirectory({
                                 title="تحديد كمكتملة"
                                 onClick={() => void updatePlanStatus(p.id, "completed")}
                               >
-                                <CheckCircle2 className="size-4 text-emerald-600" />
+                                <CheckCircle2 className="size-4 text-success" />
                               </Button>
                               <Button
                                 size="icon"
@@ -1249,7 +1359,16 @@ function CustomerDirectory({
               أضف بيانات العميل الأساسية ورقم الهاتف وسقف المديونية.
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={saveCustomer} className="space-y-4 p-4">
+          <form
+            onSubmit={saveCustomer}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !savingCustomer) {
+                e.preventDefault();
+                e.currentTarget.requestSubmit();
+              }
+            }}
+            className="space-y-4 p-4"
+          >
             <div className="space-y-1">
               <Label>اسم العميل *</Label>
               <Input
@@ -1280,7 +1399,7 @@ function CustomerDirectory({
                     onClick={importCustomerContact}
                     disabled={!isContactPickerSupported()}
                   >
-                    <Contact className="size-3 ml-1" />
+                    <Contact className="size-3 me-1" />
                     استيراد
                   </Button>
                 </div>
@@ -1336,7 +1455,12 @@ function CustomerDirectory({
               <Button type="button" variant="outline" onClick={() => setOpenAdd(false)}>
                 إلغاء
               </Button>
-              <Button type="submit">حفظ العميل</Button>
+              <Button type="submit" disabled={savingCustomer}>
+                حفظ العميل
+                <kbd className="ms-1.5 hidden rounded border border-primary-foreground/30 px-1 text-[10px] font-mono sm:inline">
+                  Ctrl+Enter
+                </kbd>
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -1355,6 +1479,16 @@ function CustomerDirectory({
             onSubmit={(event) => {
               event.preventDefault();
               void saveVoucher(true);
+            }}
+            onKeyDown={(event) => {
+              if (
+                (event.ctrlKey || event.metaKey) &&
+                event.key === "Enter" &&
+                canAction("cash.manage")
+              ) {
+                event.preventDefault();
+                event.currentTarget.requestSubmit();
+              }
             }}
             className="space-y-4 p-4"
           >
@@ -1489,6 +1623,9 @@ function CustomerDirectory({
               </Button>
               <Button type="submit" disabled={!canAction("cash.manage")}>
                 حفظ وترحيل السند
+                <kbd className="ms-1.5 hidden rounded border border-primary-foreground/30 px-1 text-[10px] font-mono sm:inline">
+                  Ctrl+Enter
+                </kbd>
               </Button>
             </DialogFooter>
           </form>
@@ -1626,7 +1763,7 @@ function CustomerDirectory({
                     )
                   }
                 >
-                  <MessageSquare className="size-4 ml-1.5" /> إرسال كشف الحساب واتساب
+                  <MessageSquare className="size-4 me-1.5" /> إرسال كشف الحساب واتساب
                 </Button>
                 <Button variant="outline" onClick={() => setSelectedCustomer(null)}>
                   إغلاق
@@ -1636,6 +1773,187 @@ function CustomerDirectory({
           </DialogContent>
         </Dialog>
       )}
+      {/* Quick Customer Inspector Sheet */}
+      <Sheet
+        open={Boolean(inspectedCustomer)}
+        onOpenChange={(open) => !open && setInspectedCustomer(null)}
+      >
+        <SheetContent side="left" className="w-full overflow-y-auto sm:max-w-md">
+          <SheetHeader>
+            <SheetTitle>{inspectedCustomer?.name}</SheetTitle>
+            <SheetDescription>
+              {inspectedCustomer?.phone}
+              {inspectedCustomer?.address ? ` · ${inspectedCustomer.address}` : ""}
+            </SheetDescription>
+          </SheetHeader>
+          {inspectedCustomer && (
+            <div className="mt-4 space-y-4 text-sm">
+              <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-border bg-muted/30 p-3">
+                <div>
+                  <div className="text-xs text-muted-foreground">الرصيد الحالي</div>
+                  <div className="text-xl font-bold text-primary tabular-nums">
+                    {formatMoney(inspectedCustomer.balance)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-muted-foreground">سقف المديونية</div>
+                  <div className="text-xl font-bold tabular-nums">
+                    {formatMoney(inspectedCustomer.credit_limit)}
+                  </div>
+                </div>
+                {inspectedCustomer.customer_type === "credit" &&
+                  inspectedCustomer.credit_limit > 0 && (
+                    <div className="col-span-2 space-y-1 border-t border-border/60 pt-2">
+                      <div className="flex justify-between text-xs text-muted-foreground">
+                        <span>استغلال السقف الائتماني</span>
+                        <span className="tabular-nums">
+                          {Math.min(
+                            100,
+                            Math.max(
+                              0,
+                              Math.round(
+                                (inspectedCustomer.balance / inspectedCustomer.credit_limit) * 100,
+                              ),
+                            ),
+                          )}
+                          %
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                        <div
+                          className={`h-full transition-all ${
+                            inspectedCustomer.balance > inspectedCustomer.credit_limit
+                              ? "bg-destructive"
+                              : "bg-primary"
+                          }`}
+                          style={{
+                            width: `${Math.min(100, Math.max(0, (inspectedCustomer.balance / inspectedCustomer.credit_limit) * 100))}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+              </div>
+
+              {canReadSales && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h4 className="font-bold">آخر الفواتير</h4>
+                    {customerInvoices.length > 0 && (
+                      <Link
+                        to="/documents_review"
+                        search={{ tab: "sales" }}
+                        className="text-xs text-primary hover:underline"
+                      >
+                        مراجعة الفواتير
+                      </Link>
+                    )}
+                  </div>
+                  {loadingCustomerInvoices ? (
+                    <div className="rounded-lg border p-3 text-xs text-muted-foreground">
+                      جارٍ تحميل آخر الفواتير…
+                    </div>
+                  ) : customerInvoices.length === 0 ? (
+                    <div className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
+                      لا توجد فواتير مسجلة لهذا العميل.
+                    </div>
+                  ) : (
+                    <div className="divide-y rounded-lg border border-border overflow-hidden text-xs">
+                      {customerInvoices.map((inv) => (
+                        <div key={inv.id} className="flex items-center justify-between px-3 py-2">
+                          <div>
+                            <div className="font-semibold">#{inv.display_number || inv.number}</div>
+                            <div className="text-muted-foreground tabular-nums">
+                              {inv.document_date} · {inv.status}
+                            </div>
+                          </div>
+                          <span className="font-bold tabular-nums">
+                            {formatMoney(inv.total_yer)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <h4 className="font-bold">آخر السندات</h4>
+                {vouchers.filter((v) => v.customerId === inspectedCustomer.id).length === 0 ? (
+                  <div className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
+                    لا توجد سندات مسجلة لهذا العميل.
+                  </div>
+                ) : (
+                  <div className="divide-y rounded-lg border border-border overflow-hidden text-xs">
+                    {vouchers
+                      .filter((v) => v.customerId === inspectedCustomer.id)
+                      .slice(0, 5)
+                      .map((v) => (
+                        <div key={v.id} className="flex items-center justify-between px-3 py-2">
+                          <div>
+                            <div className="font-semibold">
+                              {v.type === "receipt" ? "سند قبض" : "سند صرف"}
+                            </div>
+                            <div className="text-muted-foreground">{v.method}</div>
+                          </div>
+                          <span
+                            className={`font-bold tabular-nums ${
+                              v.type === "receipt" ? "text-success" : "text-destructive"
+                            }`}
+                          >
+                            {v.amount} {v.currency}
+                          </span>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-2 border-t border-border pt-3">
+                <Button
+                  size="sm"
+                  disabled={!canAction("cash.manage")}
+                  onClick={() => {
+                    const target = inspectedCustomer;
+                    setInspectedCustomer(null);
+                    setVType("receipt");
+                    setVCustId(target.id);
+                    setOpenVoucher(true);
+                  }}
+                >
+                  <Receipt className="size-3.5 me-1.5" />
+                  تحصيل سند قبض
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const target = inspectedCustomer;
+                    setInspectedCustomer(null);
+                    setSelectedCustomer(target);
+                  }}
+                >
+                  <FileText className="size-3.5 me-1.5" />
+                  ملخص الحركات
+                </Button>
+                {canReadStatement && (
+                  <Button asChild size="sm" variant="outline">
+                    <Link
+                      to="/accounting/customer-statement"
+                      search={{ customerId: inspectedCustomer.id }}
+                    >
+                      <FileSpreadsheet className="size-3.5 me-1.5" />
+                      كشف الحساب الكامل
+                      <ArrowUpLeft className="size-3.5 ms-1" />
+                    </Link>
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+        </SheetContent>
+      </Sheet>
+      {confirmDialog}
     </AppShell>
   );
 }

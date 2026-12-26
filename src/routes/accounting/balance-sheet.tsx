@@ -1,21 +1,17 @@
 import { useDefaultTodayDate } from "@/lib/dates";
-import { Button } from "@/components/ui/button";
 import { useState, useEffect } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { ArrowUpLeft } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { PointDatePresets } from "@/components/DateRangePresets";
+import { EmptyState, ErrorState, LoadingState, PageHeader } from "@/components/PageState";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { formatMoney } from "@/lib/money";
 import { useTranslation } from "@/lib/i18n";
 
-export type BalanceSheetItem = {
-  id: string;
-  code: string;
-  name_ar: string;
-  account_type: "asset" | "liability" | "equity";
-  balance: number;
-};
+import type { BalanceSheetItem } from "@/lib/accounting-types";
 
 export const Route = createFileRoute("/accounting/balance-sheet")({
   head: () => ({
@@ -33,6 +29,26 @@ export const Route = createFileRoute("/accounting/balance-sheet")({
   }),
   component: BalanceSheetPage,
 });
+
+function BalanceSheetAccountRow({ a, to }: { a: BalanceSheetItem; to: string }) {
+  return (
+    <Link
+      to="/accounting/general-ledger"
+      search={{ page: 1, from: "", to, account: a.code, account_type: "" }}
+      className="group flex justify-between rounded px-1.5 py-2 text-sm transition-colors hover:bg-muted/40"
+    >
+      <span className="inline-flex items-center gap-1.5 group-hover:text-primary">
+        <span className="font-mono text-muted-foreground">{a.code}</span>
+        <span>{a.name_ar}</span>
+        <ArrowUpLeft
+          className="size-3.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-hover:text-primary"
+          aria-hidden="true"
+        />
+      </span>
+      <span className="tabular-nums font-medium">{formatMoney(a.balance)}</span>
+    </Link>
+  );
+}
 
 function BalanceSheetPage() {
   const { t } = useTranslation();
@@ -67,99 +83,91 @@ function BalanceSheetPage() {
   }, [to, retry]);
 
   const sum = (arr: BalanceSheetItem[]) => arr.reduce((s, r) => s + r.balance, 0);
+  const assets = items.filter((i) => i.account_type === "asset");
+  const liabilities = items.filter((i) => i.account_type === "liability");
+  const equity = items.filter((i) => i.account_type === "equity");
+  const totalAssets = sum(assets);
+  const totalLiabilities = sum(liabilities);
+  const totalEquity = sum(equity);
+  const isBalanced = Math.abs(totalAssets - (totalLiabilities + totalEquity)) < 0.005;
 
   return (
     <AppShell title={t("balanceSheet")}>
-      <div className="p-4 space-y-4">
-        <h1 className="text-xl font-bold">{t("balanceSheet")}</h1>
-        <div className="max-w-xs space-y-1">
-          <Label htmlFor="balance-sheet-date">أرصدة الحسابات حتى تاريخ</Label>
-          <Input
-            id="balance-sheet-date"
-            type="date"
-            value={to}
-            onChange={(event) => setTo(event.target.value)}
-          />
-        </div>
-        {!to && <p role="status">اختر تاريخًا لعرض الميزانية.</p>}
-        {to && status === "loading" && <p role="status">جارٍ تحميل أرصدة الميزانية…</p>}
-        {to && status === "error" && (
-          <div role="alert" className="space-y-2">
-            <p>تعذّر تحميل الميزانية لهذا التاريخ.</p>
-            <Button variant="outline" onClick={() => setRetry((previous) => previous + 1)}>
-              إعادة المحاولة
-            </Button>
+      <div className="space-y-5 p-4">
+        <PageHeader title={t("balanceSheet")} />
+        <div className="space-y-3 rounded-xl border border-border bg-card p-3.5">
+          <PointDatePresets value={to} onChange={setTo} />
+          <div className="max-w-xs space-y-1.5">
+            <Label htmlFor="balance-sheet-date">أرصدة الحسابات حتى تاريخ</Label>
+            <Input
+              id="balance-sheet-date"
+              type="date"
+              value={to}
+              onChange={(event) => setTo(event.target.value)}
+            />
           </div>
+        </div>
+        {!to && <EmptyState title="اختر تاريخًا لعرض الميزانية" />}
+        {to && status === "loading" && <LoadingState label="جارٍ تحميل أرصدة الميزانية…" />}
+        {to && status === "error" && (
+          <ErrorState
+            message="تعذّر تحميل الميزانية لهذا التاريخ."
+            onRetry={() => setRetry((previous) => previous + 1)}
+          />
         )}
         {to && status === "ready" && (
           <>
-            <div className="grid md:grid-cols-2 gap-4">
-              <div className="border p-4">
-                <h3 className="font-bold mb-2">{t("assets")}</h3>
-                {items
-                  .filter((i) => i.account_type === "asset")
-                  .map((a) => (
-                    <div key={a.id} className="flex justify-between">
-                      <span>
-                        {a.code} {a.name_ar}
-                      </span>
-                      <span>{formatMoney(a.balance)}</span>
-                    </div>
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="space-y-2 rounded-xl border border-border bg-card p-5">
+                <h3 className="font-bold">{t("assets")}</h3>
+                <div className="divide-y divide-border">
+                  {assets.map((a) => (
+                    <BalanceSheetAccountRow key={a.id} a={a} to={to} />
                   ))}
-                <div className="border-t pt-2 font-bold flex justify-between">
+                </div>
+                <div className="flex justify-between border-t border-border pt-2 font-bold">
                   <span>{t("totalAssets")}</span>
-                  <span>{formatMoney(sum(items.filter((i) => i.account_type === "asset")))}</span>
+                  <span className="tabular-nums">{formatMoney(totalAssets)}</span>
                 </div>
               </div>
-              <div className="border p-4">
-                <h3 className="font-bold mb-2">{t("liabilities")}</h3>
-                {items
-                  .filter((i) => i.account_type === "liability")
-                  .map((a) => (
-                    <div key={a.id} className="flex justify-between">
-                      <span>
-                        {a.code} {a.name_ar}
-                      </span>
-                      <span>{formatMoney(a.balance)}</span>
-                    </div>
+              <div className="space-y-2 rounded-xl border border-border bg-card p-5">
+                <h3 className="font-bold">{t("liabilities")}</h3>
+                <div className="divide-y divide-border">
+                  {liabilities.map((a) => (
+                    <BalanceSheetAccountRow key={a.id} a={a} to={to} />
                   ))}
-                <div className="border-t pt-2 font-bold flex justify-between">
+                </div>
+                <div className="flex justify-between border-t border-border pt-2 font-bold">
                   <span>{t("totalLiabilities")}</span>
-                  <span>
-                    {formatMoney(sum(items.filter((i) => i.account_type === "liability")))}
-                  </span>
+                  <span className="tabular-nums">{formatMoney(totalLiabilities)}</span>
                 </div>
               </div>
-              <div className="border p-4 md:col-span-2">
-                <h3 className="font-bold mb-2">{t("equity")}</h3>
-                {items
-                  .filter((i) => i.account_type === "equity")
-                  .map((a) => (
-                    <div key={a.id} className="flex justify-between">
-                      <span>
-                        {a.code} {a.name_ar}
-                      </span>
-                      <span>{formatMoney(a.balance)}</span>
-                    </div>
+              <div className="space-y-2 rounded-xl border border-border bg-card p-5 md:col-span-2">
+                <h3 className="font-bold">{t("equity")}</h3>
+                <div className="divide-y divide-border">
+                  {equity.map((a) => (
+                    <BalanceSheetAccountRow key={a.id} a={a} to={to} />
                   ))}
-                <div className="border-t pt-2 font-bold flex justify-between">
+                </div>
+                <div className="flex justify-between border-t border-border pt-2 font-bold">
                   <span>{t("totalEquity")}</span>
-                  <span>{formatMoney(sum(items.filter((i) => i.account_type === "equity")))}</span>
+                  <span className="tabular-nums">{formatMoney(totalEquity)}</span>
                 </div>
               </div>
             </div>
-            <div className="font-bold">
+            <div
+              className={`rounded-xl border px-4 py-3 text-sm font-bold ${
+                items.length === 0
+                  ? "border-border bg-muted text-muted-foreground"
+                  : isBalanced
+                    ? "border-success/40 bg-success-soft/60 text-success"
+                    : "border-destructive/40 bg-danger-soft/60 text-destructive"
+              }`}
+            >
               {t("balanceCheck")}{" "}
               {items.length === 0
                 ? "لا توجد حسابات متاحة"
-                : Math.abs(
-                      sum(items.filter((i) => i.account_type === "asset")) -
-                        sum(
-                          items.filter(
-                            (i) => i.account_type === "liability" || i.account_type === "equity",
-                          ),
-                        ),
-                    ) < 0.005
+                : isBalanced
                   ? t("balanced")
                   : t("unbalanced")}
             </div>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
+import type { FileRouteTypes } from "@/routeTree.gen";
 import { searchRecordId } from "@/lib/dashboard-search";
 import {
   FileSearch,
@@ -31,10 +32,15 @@ import {
   Copy,
   Mail,
   FileText,
+  ArrowUpLeft,
+  BookOpen,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
+import { DateRangePresets } from "@/components/DateRangePresets";
+import { useGridPreferences, type GridPreferences } from "@/hooks/use-grid-preferences";
 import { useAuth } from "@/lib/use-auth";
+import { useInventory } from "@/hooks/use-inventory";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { getRpcQueue, sendOrQueueRpc } from "@/lib/offline/rpc-queue";
@@ -62,6 +68,7 @@ import {
   TableCell,
   TableFooter,
 } from "@/components/ui/table";
+import { TableSkeleton } from "@/components/ui/table-skeleton";
 import {
   Dialog,
   DialogContent,
@@ -70,6 +77,13 @@ import {
   DialogFooter,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn, errorMessage } from "@/lib/utils";
@@ -167,6 +181,20 @@ const ALL_COLUMNS = {
   ],
 };
 
+const DOC_TABS: readonly DocTab[] = ["sales", "returns", "receipts", "payments"];
+
+const DEFAULT_GRID_PREFS: GridPreferences<DocTab> = {
+  visibleColumns: {
+    sales: ["number", "display_number", "document_date", "customer_name", "status", "total_yer"],
+    returns: ["number", "display_number", "document_date", "customer_name", "status", "total_yer"],
+    receipts: ["number", "display_number", "document_date", "kind", "payee", "status", "amount"],
+    payments: ["number", "display_number", "document_date", "kind", "payee", "status", "amount"],
+  },
+  pageSize: 50,
+  sortBy: "created_at",
+  sortDesc: true,
+};
+
 const STATUS_BADGE: Record<string, "default" | "secondary" | "destructive" | "outline"> = {
   draft: "secondary",
   posted: "default",
@@ -193,8 +221,10 @@ function DocumentsReview({
   documentId?: string | undefined;
   initialTab?: DocTab | undefined;
 }) {
-  const { canAction, session } = useAuth();
+  const { canAction, canPage, session } = useAuth();
+  const { products } = useInventory();
   const user = session?.user;
+  const canReadAccounting = canPage("accounting");
   const [tab, setTab] = useState<DocTab>(initialTab ?? "sales");
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -216,7 +246,18 @@ function DocumentsReview({
     payments: 0,
   });
   const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(50);
+  const {
+    prefs: gridPrefs,
+    updatePrefs: updateGridPrefs,
+    resetPrefs: resetGridPrefs,
+  } = useGridPreferences("documents_review", user?.id, DEFAULT_GRID_PREFS, DOC_TABS);
+  const { pageSize, sortBy, sortDesc, visibleColumns } = gridPrefs;
+
+  const setPageSize = (nextSize: number) =>
+    updateGridPrefs((prev) => ({ ...prev, pageSize: nextSize }));
+  const setVisibleColumns = (
+    updater: (prev: Record<DocTab, string[]>) => Record<DocTab, string[]>,
+  ) => updateGridPrefs((prev) => ({ ...prev, visibleColumns: updater(prev.visibleColumns) }));
 
   const [search, setSearch] = useState("");
   const [dateFrom, setDateFrom] = useState("");
@@ -224,20 +265,143 @@ function DocumentsReview({
   const [dateMode, setDateMode] = useState<"doc" | "created">("doc");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [onlyBackdated, setOnlyBackdated] = useState(false);
-  const [sortBy, setSortBy] = useState<string>("created_at");
-  const [sortDesc, setSortDesc] = useState(true);
 
   const [selectedRows, setSelectedRows] = useState<Set<string>>(new Set());
 
-  const [visibleColumns, setVisibleColumns] = useState<Record<DocTab, string[]>>({
-    sales: ["number", "display_number", "document_date", "customer_name", "status", "total_yer"],
-    returns: ["number", "display_number", "document_date", "customer_name", "status", "total_yer"],
-    receipts: ["number", "display_number", "document_date", "kind", "payee", "status", "amount"],
-    payments: ["number", "display_number", "document_date", "kind", "payee", "status", "amount"],
-  });
-
   const [showColumnPicker, setShowColumnPicker] = useState(false);
   const [showExportDialog, setShowExportDialog] = useState(false);
+  const [inspectedDoc, setInspectedDoc] = useState<DocumentRow | null>(null);
+  const [inspectorLoading, setInspectorLoading] = useState(false);
+  const [inspectorItems, setInspectorItems] = useState<
+    Array<{
+      id: string;
+      productName: string;
+      quantity: number;
+      unitPrice: number;
+      total: number;
+      meta?: string | undefined;
+    }>
+  >([]);
+  const [inspectorJournal, setInspectorJournal] = useState<{
+    entryNumber: string | null;
+    entryDate: string;
+    description: string;
+    status: string;
+    lines: Array<{
+      id: string;
+      accountCode: string;
+      accountName: string;
+      debit: number;
+      credit: number;
+      description: string | null;
+    }>;
+  } | null>(null);
+
+  const productNameById = useMemo(
+    () => new Map(products.map((product) => [product.id, product.name])),
+    [products],
+  );
+
+  useEffect(() => {
+    if (!inspectedDoc) {
+      setInspectorItems([]);
+      setInspectorJournal(null);
+      return;
+    }
+    let active = true;
+    setInspectorLoading(true);
+    setInspectorItems([]);
+    setInspectorJournal(null);
+
+    const loadDetails = async () => {
+      try {
+        if (tab === "sales") {
+          const { data: items } = await supabase
+            .from("sales_items")
+            .select("id,product_id,quantity,bonus_qty,unit_price_yer,total_yer,unit_name")
+            .eq("invoice_id", inspectedDoc.id)
+            .order("id");
+          if (active) {
+            setInspectorItems(
+              (items ?? []).map((item) => ({
+                id: item.id,
+                productName: productNameById.get(item.product_id) ?? item.product_id.slice(0, 8),
+                quantity: Number(item.quantity || 0),
+                unitPrice: Number(item.unit_price_yer || 0),
+                total: Number(item.total_yer || 0),
+                meta: item.unit_name || undefined,
+              })),
+            );
+          }
+        } else if (tab === "returns") {
+          const { data: items } = await supabase
+            .from("sales_return_items")
+            .select("id,product_id,quantity,unit_price_yer,total_yer,condition,disposition")
+            .eq("return_id", inspectedDoc.id)
+            .order("id");
+          if (active) {
+            setInspectorItems(
+              (items ?? []).map((item) => ({
+                id: item.id,
+                productName: productNameById.get(item.product_id) ?? item.product_id.slice(0, 8),
+                quantity: Number(item.quantity || 0),
+                unitPrice: Number(item.unit_price_yer || 0),
+                total: Number(item.total_yer || 0),
+                meta: item.condition || undefined,
+              })),
+            );
+          }
+        }
+
+        if (canReadAccounting) {
+          const { data: entry } = await supabase
+            .from("journal_entries")
+            .select("id,entry_number,entry_date,description,status")
+            .eq("source_id", inspectedDoc.id)
+            .order("created_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+          if (active && entry) {
+            const { data: lines } = await supabase
+              .from("journal_lines")
+              .select("id,line_no,description,debit_base,credit_base,accounts(code,name_ar)")
+              .eq("journal_entry_id", entry.id)
+              .order("line_no");
+            if (active) {
+              setInspectorJournal({
+                entryNumber: entry.entry_number,
+                entryDate: entry.entry_date,
+                description: entry.description,
+                status: entry.status,
+                lines: (lines ?? []).map((line) => {
+                  const account = line.accounts as unknown as {
+                    code?: string;
+                    name_ar?: string;
+                  } | null;
+                  return {
+                    id: line.id,
+                    accountCode: account?.code ?? "—",
+                    accountName: account?.name_ar ?? "حساب",
+                    debit: Number(line.debit_base || 0),
+                    credit: Number(line.credit_base || 0),
+                    description: line.description,
+                  };
+                }),
+              });
+            }
+          }
+        }
+      } finally {
+        if (active) setInspectorLoading(false);
+      }
+    };
+
+    void loadDetails();
+    return () => {
+      active = false;
+    };
+  }, [inspectedDoc, tab, canReadAccounting, productNameById]);
 
   // Fetch data from server with pagination, sorting, filtering
   const fetchData = useCallback(
@@ -543,11 +707,11 @@ function DocumentsReview({
   };
 
   function handleSort(key: string) {
-    if (sortBy === key) setSortDesc((d) => !d);
-    else {
-      setSortBy(key);
-      setSortDesc(false);
-    }
+    updateGridPrefs((prev) => ({
+      ...prev,
+      sortBy: key,
+      sortDesc: prev.sortBy === key ? !prev.sortDesc : false,
+    }));
     setPage(0);
   }
 
@@ -574,7 +738,10 @@ function DocumentsReview({
         return <Badge variant="outline">{val === "receipt" ? "قبض" : "صرف"}</Badge>;
       case "is_backdated":
         return val ? (
-          <Badge variant="outline" className="text-amber-700 border-amber-300">
+          <Badge
+            variant="outline"
+            className="border-warning bg-warning-soft text-warning-foreground"
+          >
             قديم
           </Badge>
         ) : null;
@@ -598,18 +765,33 @@ function DocumentsReview({
           </div>
           <div className="flex items-center gap-2">
             <Button variant="outline" size="sm" onClick={() => fetchData(tab)} disabled={loading}>
-              <RefreshCw className={`size-4 ml-1 ${loading ? "animate-spin" : ""}`} /> تحديث
+              <RefreshCw className={`size-4 me-1 ${loading ? "animate-spin" : ""}`} /> تحديث
             </Button>
             <Popover>
               <PopoverTrigger asChild>
                 <Button variant="outline" size="sm">
-                  <Columns className="size-4 ml-1" /> أعمدة
+                  <Columns className="size-4 me-1" /> أعمدة
                 </Button>
               </PopoverTrigger>
               <PopoverContent className="w-64" align="end">
-                <p className="px-2 py-1 text-xs font-medium text-muted-foreground">
-                  أعمدة {tab === "sales" ? "المبيعات" : tab === "returns" ? "المرتجعات" : "السندات"}
-                </p>
+                <div className="mb-1 flex items-center justify-between px-2 py-1">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    أعمدة{" "}
+                    {tab === "sales" ? "المبيعات" : tab === "returns" ? "المرتجعات" : "السندات"}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetGridPrefs();
+                      setPage(0);
+                      toast.success("تمت استعادة الإعدادات الافتراضية للجدول");
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                  >
+                    <RotateCcw className="size-3" />
+                    افتراضي
+                  </button>
+                </div>
                 {ALL_COLUMNS[tab === "receipts" || tab === "payments" ? "vouchers" : tab]
                   .filter((c) => c.key !== "select")
                   .map((c) => (
@@ -619,7 +801,7 @@ function DocumentsReview({
                     >
                       <Checkbox
                         checked={visibleColumns[tab].includes(c.key)}
-                        onCheckedChange={(e) =>
+                        onCheckedChange={() =>
                           setVisibleColumns((prev) => {
                             const arr = prev[tab].includes(c.key)
                               ? prev[tab].filter((x) => x !== c.key)
@@ -636,12 +818,12 @@ function DocumentsReview({
             <Popover>
               <PopoverTrigger asChild>
                 <Button variant="outline" size="sm">
-                  <Download className="size-4 ml-1" /> تصدير
+                  <Download className="size-4 me-1" /> تصدير
                 </Button>
               </PopoverTrigger>
               <PopoverContent className="w-56" align="end">
                 <Button variant="outline" className="w-full justify-start" onClick={exportCSV}>
-                  <Download className="size-4 ml-1" /> CSV (المصفى)
+                  <Download className="size-4 me-1" /> CSV (المصفى)
                 </Button>
                 <Button
                   variant="outline"
@@ -649,7 +831,7 @@ function DocumentsReview({
                   onClick={exportPDF}
                   disabled={loading || exportingPdf}
                 >
-                  <FileText className="size-4 ml-1" /> PDF (الصفحة الحالية)
+                  <FileText className="size-4 me-1" /> PDF (الصفحة الحالية)
                 </Button>
               </PopoverContent>
             </Popover>
@@ -662,7 +844,7 @@ function DocumentsReview({
             <CardHeader className="pb-2">
               <CardTitle className="text-sm font-medium text-muted-foreground">المستندات</CardTitle>
             </CardHeader>
-            <CardContent className="text-2xl font-bold">{summary.count}</CardContent>
+            <CardContent className="text-2xl font-bold tabular-nums">{summary.count}</CardContent>
           </Card>
           <Card>
             <CardHeader className="pb-2">
@@ -670,7 +852,9 @@ function DocumentsReview({
                 إجمالي الصفحة (ر.ي)
               </CardTitle>
             </CardHeader>
-            <CardContent className="text-2xl font-bold">{formatMoney(summary.total)}</CardContent>
+            <CardContent className="text-2xl font-bold tabular-nums">
+              {formatMoney(summary.total)}
+            </CardContent>
           </Card>
           <Card>
             <CardHeader className="pb-2">
@@ -678,7 +862,7 @@ function DocumentsReview({
                 مسودات الصفحة
               </CardTitle>
             </CardHeader>
-            <CardContent className="text-2xl font-bold text-amber-600">
+            <CardContent className="text-2xl font-bold text-warning-foreground tabular-nums">
               {summary.drafts}
             </CardContent>
           </Card>
@@ -688,7 +872,7 @@ function DocumentsReview({
                 مرحّلة في الصفحة
               </CardTitle>
             </CardHeader>
-            <CardContent className="text-2xl font-bold text-green-600">
+            <CardContent className="text-2xl font-bold text-success tabular-nums">
               {summary.posted}
             </CardContent>
           </Card>
@@ -724,12 +908,26 @@ function DocumentsReview({
         )}
 
         {/* Filters */}
-        <Card className="p-4 shadow-card">
+        <Card className="space-y-3 p-4 shadow-card">
+          <DateRangePresets
+            from={dateFrom}
+            to={dateTo}
+            onChange={(from, to) => {
+              setDateFrom(from);
+              setDateTo(to);
+              setPage(0);
+            }}
+            onClear={() => {
+              setDateFrom("");
+              setDateTo("");
+              setPage(0);
+            }}
+          />
           <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-6">
             <div className="space-y-1 lg:col-span-2">
               <Label>بحث فوري</Label>
               <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+                <Search className="absolute end-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
                 <Input
                   placeholder="رقم، عميل/طرف، ملاحظة..."
                   value={search}
@@ -737,7 +935,7 @@ function DocumentsReview({
                     setSearch(e.target.value);
                     setPage(0);
                   }}
-                  className="pl-10"
+                  className="pe-10"
                 />
               </div>
             </div>
@@ -853,6 +1051,7 @@ function DocumentsReview({
               postingDisabled={posting || loading || !canBulkPost}
               onClearSelection={clearSelection}
               onBulkPrint={bulkPrint}
+              onInspectRow={setInspectedDoc}
             />
           </TabsContent>
 
@@ -874,6 +1073,7 @@ function DocumentsReview({
               postingDisabled={posting || loading || !canBulkPost}
               onClearSelection={clearSelection}
               onBulkPrint={bulkPrint}
+              onInspectRow={setInspectedDoc}
             />
           </TabsContent>
 
@@ -895,6 +1095,7 @@ function DocumentsReview({
               postingDisabled={posting || loading || !canBulkPost}
               onClearSelection={clearSelection}
               onBulkPrint={bulkPrint}
+              onInspectRow={setInspectedDoc}
             />
           </TabsContent>
 
@@ -916,6 +1117,7 @@ function DocumentsReview({
               postingDisabled={posting || loading || !canBulkPost}
               onClearSelection={clearSelection}
               onBulkPrint={bulkPrint}
+              onInspectRow={setInspectedDoc}
             />
           </TabsContent>
         </Tabs>
@@ -963,22 +1165,249 @@ function DocumentsReview({
 
         {/* Bulk Action Bar */}
         {anySelected && (
-          <div className="fixed bottom-4 right-4 left-4 md:left-auto md:right-4 md:w-auto z-50 animate-slide-up bg-card border shadow-lg p-3 rounded-xl flex flex-wrap items-center gap-2">
+          <div className="fixed bottom-16 lg:bottom-4 right-4 left-4 md:left-auto md:right-4 md:w-auto z-50 animate-slide-up bg-card border shadow-lg p-3 rounded-xl flex flex-wrap items-center gap-2">
             <span className="font-medium">محدد: {selectedRows.size}</span>
             <Button onClick={bulkPost} disabled={posting || loading || !canBulkPost}>
-              <CheckCheck className="size-4 ml-1" /> ترحيل المسودات المحددة
+              <CheckCheck className="size-4 me-1" /> ترحيل المسودات المحددة
             </Button>
             <Button variant="outline" onClick={bulkPrint}>
-              <Printer className="size-4 ml-1" /> طباعة المحدد
+              <Printer className="size-4 me-1" /> طباعة المحدد
             </Button>
             <Button variant="outline" onClick={exportCSV}>
-              <Download className="size-4 ml-1" /> تصدير CSV
+              <Download className="size-4 me-1" /> تصدير CSV
             </Button>
             <Button variant="ghost" onClick={clearSelection}>
               <X className="size-4" /> إلغاء
             </Button>
           </div>
         )}
+
+        {/* Slide-Over Document & Accounting Inspector */}
+        <Sheet open={Boolean(inspectedDoc)} onOpenChange={(open) => !open && setInspectedDoc(null)}>
+          <SheetContent side="left" className="w-full overflow-y-auto sm:max-w-lg">
+            <SheetHeader>
+              <SheetTitle className="flex items-center gap-2">
+                <FileText className="size-4 text-primary" />
+                <span>
+                  مستند #
+                  {String(inspectedDoc?.["display_number"] || inspectedDoc?.["number"] || "—")}
+                </span>
+              </SheetTitle>
+              <SheetDescription>
+                {String(inspectedDoc?.["customer_name"] || "طرف غير محدد")} ·{" "}
+                {String(inspectedDoc?.["document_date"] || "").slice(0, 10) || "—"}
+              </SheetDescription>
+            </SheetHeader>
+            {inspectedDoc && (
+              <div className="mt-4 space-y-4 text-sm">
+                <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-border bg-muted/30 p-3">
+                  <div>
+                    <div className="text-xs text-muted-foreground">الإجمالي</div>
+                    <div className="text-lg font-bold text-primary tabular-nums">
+                      {formatMoney(
+                        Number(inspectedDoc["total_yer"] ?? inspectedDoc["amount"] ?? 0),
+                      )}{" "}
+                      <span className="text-xs font-normal text-muted-foreground">
+                        {inspectedDoc["total_yer"] != null
+                          ? "ر.ي"
+                          : String(inspectedDoc["currency_code"] ?? "")}
+                      </span>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-muted-foreground">الحالة وطريقة الدفع</div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                      <Badge
+                        variant={STATUS_BADGE[String(inspectedDoc["status"] ?? "")] ?? "secondary"}
+                      >
+                        {String(inspectedDoc["status"] ?? "")}
+                      </Badge>
+                      {Boolean(inspectedDoc["payment_method"]) && (
+                        <span className="text-xs text-muted-foreground">
+                          {String(inspectedDoc["payment_method"])}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  {Boolean(inspectedDoc["notes"]) && (
+                    <div className="col-span-2 border-t border-border/60 pt-2 text-xs text-muted-foreground">
+                      ملاحظات: {String(inspectedDoc["notes"])}
+                    </div>
+                  )}
+                </div>
+
+                {(tab === "sales" || tab === "returns") && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <h4 className="font-bold">بنود المستند</h4>
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        {inspectorItems.length} صنف
+                      </span>
+                    </div>
+                    {inspectorLoading ? (
+                      <TableSkeleton rows={3} cols={3} />
+                    ) : inspectorItems.length === 0 ? (
+                      <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                        لا توجد بنود مسجلة لهذا المستند
+                      </div>
+                    ) : (
+                      <div className="rounded-lg border border-border overflow-hidden">
+                        <table className="w-full text-xs [&_th]:bg-muted/50 [&_th]:px-2.5 [&_th]:py-2 [&_th]:text-start [&_td]:px-2.5 [&_td]:py-2">
+                          <thead>
+                            <tr className="border-b border-border">
+                              <th>الصنف</th>
+                              <th className="text-end">الكمية</th>
+                              <th className="text-end">الإجمالي</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-border">
+                            {inspectorItems.map((item) => (
+                              <tr key={item.id}>
+                                <td className="font-medium">
+                                  <div>{item.productName}</div>
+                                  {item.meta && (
+                                    <span className="text-[11px] text-muted-foreground">
+                                      {item.meta}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="text-end tabular-nums">{item.quantity}</td>
+                                <td className="text-end font-semibold tabular-nums">
+                                  {formatMoney(item.total)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {canReadAccounting && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <h4 className="flex items-center gap-1.5 font-bold">
+                        <BookOpen className="size-4 text-primary" />
+                        القيد المحاسبي المرتبط
+                      </h4>
+                      {inspectorJournal?.entryNumber && (
+                        <span className="font-mono text-xs text-muted-foreground">
+                          {inspectorJournal.entryNumber}
+                        </span>
+                      )}
+                    </div>
+                    {inspectorLoading ? (
+                      <TableSkeleton rows={2} cols={3} />
+                    ) : !inspectorJournal ? (
+                      <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                        لم يُنشأ قيد محاسبي لهذا المستند بعد (أو لا يزال مسودة).
+                      </div>
+                    ) : (
+                      <div className="rounded-lg border border-border overflow-hidden">
+                        <div className="border-b border-border bg-muted/35 px-3 py-1.5 text-xs text-muted-foreground">
+                          {inspectorJournal.description}
+                        </div>
+                        <table className="w-full text-xs [&_th]:bg-muted/30 [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-start [&_td]:px-2.5 [&_td]:py-1.5">
+                          <thead>
+                            <tr className="border-b border-border">
+                              <th>الحساب</th>
+                              <th className="text-end">مدين</th>
+                              <th className="text-end">دائن</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-border">
+                            {inspectorJournal.lines.map((line) => (
+                              <tr key={line.id}>
+                                <td>
+                                  <span className="font-mono text-muted-foreground me-1">
+                                    {line.accountCode}
+                                  </span>
+                                  <span>{line.accountName}</span>
+                                </td>
+                                <td className="text-end tabular-nums text-success">
+                                  {line.debit > 0 ? formatMoney(line.debit) : "—"}
+                                </td>
+                                <td className="text-end tabular-nums text-destructive">
+                                  {line.credit > 0 ? formatMoney(line.credit) : "—"}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-2 border-t border-border pt-3">
+                  {tab === "sales" && (
+                    <>
+                      <Button asChild variant="outline" size="sm">
+                        <Link to={"/sales/invoice" as FileRouteTypes["to"]}>
+                          شاشة الفواتير
+                          <ArrowUpLeft className="size-3.5 ms-1" />
+                        </Link>
+                      </Button>
+                      {inspectedDoc["customer_id"] != null &&
+                        canPage("customers") &&
+                        Math.max(
+                          0,
+                          Number(inspectedDoc["total_yer"] ?? 0) -
+                            Number(inspectedDoc["paid_amount"] ?? 0),
+                        ) > 0 && (
+                          <Button asChild variant="outline" size="sm">
+                            <Link
+                              to="/customers"
+                              search={{
+                                voucher: "receipt",
+                                prefillCustomerId: String(inspectedDoc["customer_id"]),
+                                amount: String(
+                                  Math.max(
+                                    0,
+                                    Number(inspectedDoc["total_yer"] ?? 0) -
+                                      Number(inspectedDoc["paid_amount"] ?? 0),
+                                  ),
+                                ),
+                              }}
+                            >
+                              تحصيل سند قبض
+                            </Link>
+                          </Button>
+                        )}
+                      {inspectedDoc["status"] === "posted" && canPage("returns") && (
+                        <Button asChild variant="outline" size="sm">
+                          <Link to="/returns" search={{ invoiceId: inspectedDoc.id }}>
+                            إنشاء مرتجع
+                          </Link>
+                        </Button>
+                      )}
+                    </>
+                  )}
+                  {tab === "returns" && (
+                    <Button asChild variant="outline" size="sm">
+                      <Link to="/returns">
+                        شاشة المرتجعات
+                        <ArrowUpLeft className="size-3.5 ms-1" />
+                      </Link>
+                    </Button>
+                  )}
+                  {canReadAccounting && (
+                    <Button asChild variant="outline" size="sm">
+                      <Link
+                        to="/accounting/general-ledger"
+                        search={{ page: 1, from: "", to: "", account: "", account_type: "" }}
+                      >
+                        دفتر الأستاذ
+                        <ArrowUpLeft className="size-3.5 ms-1" />
+                      </Link>
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+          </SheetContent>
+        </Sheet>
       </div>
     </AppShell>
   );
@@ -1001,6 +1430,7 @@ function DocumentTable({
   postingDisabled,
   onClearSelection,
   onBulkPrint,
+  onInspectRow,
 }: {
   tab: DocTab;
   rows: DocumentRow[];
@@ -1018,52 +1448,81 @@ function DocumentTable({
   postingDisabled: boolean;
   onClearSelection: () => void;
   onBulkPrint: () => void;
+  onInspectRow: (row: DocumentRow) => void;
 }) {
   if (loading && rows.length === 0) {
-    return (
-      <div className="py-10 text-center text-muted-foreground">
-        <Loader2 className="size-8 animate-spin mx-auto mb-2" /> جارٍ التحميل...
-      </div>
-    );
+    return <TableSkeleton rows={8} cols={Math.max(4, columns.length)} />;
   }
+
+  const pageTotal = rows.reduce(
+    (sum, row) =>
+      sum +
+      Number(
+        row["total_yer"] ?? Number(row["amount"] ?? 0) * Number(row["exchange_rate_to_yer"] ?? 1),
+      ),
+    0,
+  );
+  const selectedTotal = rows
+    .filter((row) => selectedRows.has(row.id))
+    .reduce(
+      (sum, row) =>
+        sum +
+        Number(
+          row["total_yer"] ?? Number(row["amount"] ?? 0) * Number(row["exchange_rate_to_yer"] ?? 1),
+        ),
+      0,
+    );
 
   return (
     <div className="rounded-lg border overflow-hidden">
       {/* Toolbar */}
       <div className="p-2 bg-muted/50 border-b flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Checkbox
-            checked={selectAll}
-            onCheckedChange={(e) => onToggleAll()}
-            aria-label="تحديد الكل"
-          />
-          <span className="text-sm text-muted-foreground">تحديد الكل ({rows.length})</span>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2">
+            <Checkbox
+              checked={selectAll}
+              onCheckedChange={() => onToggleAll()}
+              aria-label="تحديد الكل"
+            />
+            <span className="text-sm text-muted-foreground tabular-nums">
+              تحديد الكل ({rows.length})
+            </span>
+          </div>
+          <span className="text-xs text-muted-foreground tabular-nums">
+            إجمالي المعروض:{" "}
+            <strong className="text-foreground">{formatMoney(pageTotal)} ر.ي</strong>
+          </span>
+          {anySelected && (
+            <span className="text-xs font-medium text-primary tabular-nums">
+              المحدد ({selectedRows.size}): {formatMoney(selectedTotal)} ر.ي
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-2">
           {anySelected && (
             <>
               <Button size="sm" onClick={onBulkPost} disabled={postingDisabled}>
-                <CheckCheck className="size-3 ml-1" /> ترحيل
+                <CheckCheck className="size-3 me-1" /> ترحيل
               </Button>
               <Button size="sm" variant="outline" onClick={onBulkPrint}>
-                <Printer className="size-3 ml-1" /> طباعة
+                <Printer className="size-3 me-1" /> طباعة
               </Button>
               <Button size="sm" variant="ghost" onClick={onClearSelection}>
-                <X className="size-3 ml-1" /> إلغاء التحديد
+                <X className="size-3 me-1" /> إلغاء التحديد
               </Button>
             </>
           )}
         </div>
       </div>
 
-      <div className="overflow-x-auto">
+      <div className="overflow-auto max-h-[65vh]">
         <Table>
-          <TableHeader>
+          <TableHeader className="sticky top-0 z-10 bg-muted/95 backdrop-blur-xs">
             <TableRow>
               {columns.map((col) => (
                 <TableHead
                   key={col.key}
-                  className={cn("p-2 text-right cursor-pointer select-none", col.width)}
+                  className={cn("p-2 text-start cursor-pointer select-none", col.width)}
                   onClick={() => col.key !== "select" && onSort(col.key)}
                 >
                   <div className="flex items-center justify-end gap-1">
@@ -1090,17 +1549,24 @@ function DocumentTable({
               rows.map((row) => (
                 <TableRow
                   key={row.id}
+                  onClick={() => onInspectRow(row)}
                   className={cn(
-                    row.is_backdated ? "bg-amber-50/80 dark:bg-amber-950/20" : "",
-                    "hover:bg-muted/30",
+                    row.is_backdated ? "bg-warning-soft/60" : "",
+                    "cursor-pointer transition-colors hover:bg-muted/40",
                   )}
                 >
                   {columns.map((col) => (
-                    <TableCell key={col.key} className={cn("p-2", col.width)}>
+                    <TableCell
+                      key={col.key}
+                      className={cn("p-2", col.width)}
+                      onClick={(event) => {
+                        if (col.key === "select") event.stopPropagation();
+                      }}
+                    >
                       {col.key === "select" ? (
                         <Checkbox
                           checked={selectedRows.has(row.id)}
-                          onCheckedChange={(e) => onToggleRow(row.id)}
+                          onCheckedChange={() => onToggleRow(row.id)}
                         />
                       ) : (
                         <Cell row={row} colKey={col.key} />
@@ -1134,7 +1600,7 @@ function Cell({ row, colKey }: { row: DocumentRow; colKey: string }) {
       return <Badge variant="outline">{val === "receipt" ? "قبض" : "صرف"}</Badge>;
     case "is_backdated":
       return val ? (
-        <Badge variant="outline" className="text-amber-700 border-amber-300">
+        <Badge variant="outline" className="border-warning bg-warning-soft text-warning-foreground">
           تاريخ قديم
         </Badge>
       ) : null;

@@ -1,6 +1,3 @@
-import { supabase } from "@/integrations/supabase/client";
-import { addDaysISO, todayISO, useSystemTimezone } from "@/lib/dates";
-import { formatCurrency } from "@/lib/arabic";
 /**
  * dashboard.tsx
  * صفحة لوحة التحكم المتقدمة (KPI Dashboard).
@@ -11,13 +8,27 @@ import { formatCurrency } from "@/lib/arabic";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
+import {
+  DollarSign,
+  Package,
+  Users,
+  FileText,
+  RefreshCw,
+  ArrowUpLeft,
+  Wallet,
+  AlertTriangle,
+  Clock,
+  Home,
+  TrendingUp,
+} from "lucide-react";
+import { supabase } from "@/integrations/supabase/client";
+import { addDaysISO, todayISO, useSystemTimezone } from "@/lib/dates";
+import { formatCurrency } from "@/lib/arabic";
+import { cn } from "@/lib/utils";
 import { AppShell } from "@/components/AppShell";
+import { ErrorState, LoadingState } from "@/components/PageState";
 import { useAuth } from "@/lib/use-auth";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { DollarSign, Package, Users, FileText, Loader2, RefreshCw } from "lucide-react";
 import { fetchDashboardKPIs, type DashboardKPIs } from "@/lib/dashboard-analytics";
 import { DashboardStats } from "@/components/dashboard-stats";
 import { DashboardSalesChart } from "@/components/dashboard-chart";
@@ -92,6 +103,9 @@ function DashboardPage() {
 
   const canViewShortages = canViewInventory && canField("quantity") && canField("reorder_level");
   const canViewReorders = canPage("reorders");
+  const canShowTopProducts = canViewSales && canViewInventory;
+  const canShowTopCustomers = canViewSales && canViewCustomers;
+
   const loadKPIs = useCallback(async () => {
     setLoading(true);
     setRefreshing(true);
@@ -120,12 +134,7 @@ function DashboardPage() {
   if (loading) {
     return (
       <AppShell title="لوحة التحكم المتقدمة">
-        <div className="p-6 flex h-[60vh] items-center justify-center">
-          <div className="flex flex-col items-center gap-2 text-muted-foreground">
-            <Loader2 className="h-8 w-8 animate-spin" />
-            <p>جاري تحميل بيانات لوحة التحكم…</p>
-          </div>
-        </div>
+        <LoadingState label="جاري تحميل بيانات لوحة التحكم…" className="min-h-[60vh]" />
       </AppShell>
     );
   }
@@ -133,11 +142,11 @@ function DashboardPage() {
   if (!kpis) {
     return (
       <AppShell title="لوحة التحكم المتقدمة">
-        <div className="p-6 text-center text-muted-foreground">
-          <p>تعذر تحميل بيانات لوحة التحكم. يرجى المحاولة مرة أخرى.</p>
-          <Button onClick={() => void loadKPIs()}>
-            <RefreshCw className="size-4 mr-2" /> إعادة المحاولة
-          </Button>
+        <div className="p-4">
+          <ErrorState
+            message="تعذر تحميل بيانات لوحة التحكم. يرجى المحاولة مرة أخرى."
+            onRetry={() => void loadKPIs()}
+          />
         </div>
       </AppShell>
     );
@@ -145,134 +154,187 @@ function DashboardPage() {
 
   return (
     <AppShell title="لوحة التحكم المتقدمة">
-      <div className="p-6 space-y-6">
-        {/* Header */}
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-bold">لوحة التحكم المتقدمة</h1>
-            <p className="text-muted-foreground">
-              مؤشرات الأداء الرئيسية (KPIs) للمبيعات والمخزون والعملاء.
+      <div className="space-y-4" dir="rtl">
+        {/* Compact Executive Header + Period Filter */}
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold tracking-tight text-foreground">
+              المؤشرات المالية والإدارية
+            </h1>
+            <p className="text-xs text-muted-foreground tabular-nums">
+              الفترة: <span dir="ltr">{from}</span> إلى <span dir="ltr">{to}</span> · النواقص
+              والاستحقاقات تعرض الوضع الحالي
             </p>
           </div>
-          <Button
-            onClick={() => {
-              void loadKPIs();
-              void loadCollections();
-            }}
-            disabled={refreshing}
-            className="flex items-center gap-2"
-          >
-            <RefreshCw className={`size-4 ${refreshing && "animate-spin"}`} />
-            تحديث البيانات
-          </Button>
-        </div>
-
-        <section className="space-y-3" aria-label="متابعة الإدارة">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-lg font-bold">متابعة الإدارة</h2>
-            <div className="flex flex-wrap gap-1" aria-label="الفترة">
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              className="inline-flex items-center gap-0.5 rounded-md border border-border bg-muted/50 p-0.5"
+              role="group"
+              aria-label="الفترة"
+            >
               {(["today", "week", "month"] as const).map((key) => (
-                <Button
+                <button
                   key={key}
                   type="button"
-                  size="sm"
-                  variant={period === key ? "default" : "outline"}
                   aria-pressed={period === key}
                   onClick={() => setPeriod(key)}
+                  className={cn(
+                    "h-7 rounded px-2.5 text-xs font-semibold transition-colors",
+                    period === key
+                      ? "bg-card text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
                 >
                   {{ today: "اليوم", week: "الأسبوع", month: "الشهر" }[key]}
-                </Button>
+                </button>
               ))}
             </div>
+            <Button variant="outline" size="sm" asChild className="h-8 text-xs whitespace-nowrap">
+              <Link to="/">
+                <Home className="size-3.5" />
+                الرئيسية
+              </Link>
+            </Button>
+            <Button
+              size="sm"
+              className="h-8 text-xs whitespace-nowrap"
+              onClick={() => {
+                void loadKPIs();
+                void loadCollections();
+              }}
+              disabled={refreshing}
+            >
+              <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
+              {refreshing ? "جارٍ التحديث…" : "تحديث"}
+            </Button>
           </div>
-          <p className="text-xs text-muted-foreground">
-            الفترة من {from} إلى {to}. النواقص والاستحقاقات تعرض الوضع الحالي.
-          </p>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {canViewSales && (
-              <SummaryLink
-                to="/sales"
-                title="المبيعات"
-                value={
-                  selectedSales?.dateRange
-                    ? formatCurrency(selectedSales.totalSales)
-                    : "تعذّر التحميل"
-                }
-              />
-            )}
-            {canViewCash && (
-              <SummaryLink
-                to="/cash"
-                title="سندات القبض المرحلة"
-                value={
-                  receiptError
-                    ? "تعذّر التحميل"
-                    : collections == null
-                      ? "—"
-                      : formatCurrency(collections)
-                }
-              />
-            )}
-            {canViewShortages && (
-              <SummaryLink
-                to={canPage("alerts") ? "/alerts" : "/inventory"}
-                title="تنبيهات النقص"
-                value={String(kpis.lowStockCount)}
-              />
-            )}
-            {canViewCustomers && canViewSales && (
-              <SummaryLink
-                to="/customers"
-                title="استحقاقات تحتاج مراجعة"
-                value={String(kpis.overdueCustomersCount)}
-              />
-            )}
-          </div>
+        </header>
+
+        {/* Period Summary Strip */}
+        <section aria-label="ملخص الفترة" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {canViewSales && (
+            <SummaryLink
+              to="/sales"
+              title="إجمالي المبيعات"
+              value={
+                selectedSales?.dateRange ? formatCurrency(selectedSales.totalSales) : "تعذّر التحميل"
+              }
+              icon={TrendingUp}
+              tone="bg-success-soft text-success"
+            />
+          )}
+          {canViewCash && (
+            <SummaryLink
+              to="/cash"
+              title="سندات القبض المرحلة"
+              value={
+                receiptError
+                  ? "تعذّر التحميل"
+                  : collections == null
+                    ? "—"
+                    : formatCurrency(collections)
+              }
+              icon={Wallet}
+              tone="bg-info-soft text-info"
+            />
+          )}
+          {canViewShortages && (
+            <SummaryLink
+              to={canPage("alerts") ? "/alerts" : "/inventory"}
+              title="تنبيهات النقص"
+              value={kpis.lowStockCount.toLocaleString("en-US")}
+              subtitle={kpis.lowStockCount > 0 ? "عند حد الطلب" : "مستقر"}
+              icon={AlertTriangle}
+              tone={
+                kpis.lowStockCount > 0
+                  ? "bg-warning-soft text-warning-foreground"
+                  : "bg-success-soft text-success"
+              }
+            />
+          )}
+          {canViewCustomers && canViewSales && (
+            <SummaryLink
+              to="/customers"
+              title="استحقاقات للمراجعة"
+              value={kpis.overdueCustomersCount.toLocaleString("en-US")}
+              subtitle={kpis.overdueCustomersCount > 0 ? "تحتاج متابعة" : "لا توجد متأخرات"}
+              icon={Clock}
+              tone={
+                kpis.overdueCustomersCount > 0
+                  ? "bg-destructive/10 text-destructive"
+                  : "bg-success-soft text-success"
+              }
+            />
+          )}
         </section>
 
-        {/* KPI Cards */}
+        {/* Compact KPI Grid */}
         <DashboardStats kpis={kpis} />
 
-        {/* Charts & Insights Section */}
-        <div className="grid gap-6 lg:grid-cols-3">
-          {/* Sales chart - takes 2 columns */}
-          <div className="lg:col-span-2" hidden={!canViewSales}>
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-bold">مبيعات الأيام السبعة الماضية</CardTitle>
-                <Badge variant="secondary">
-                  {kpis.dailySalesChart[0]?.date ?? "—"} إلى {to}
-                </Badge>
-              </CardHeader>
-              <CardContent>
-                <DashboardSalesChart data={kpis.dailySalesChart} />
-              </CardContent>
-            </Card>
-          </div>
+        {/* Sales Chart */}
+        {canViewSales && (
+          <section className="rounded-lg border border-border bg-card p-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-foreground">مبيعات الأيام السبعة الماضية</h2>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                <span dir="ltr">{kpis.dailySalesChart[0]?.date ?? "—"}</span>
+                <span className="mx-1">إلى</span>
+                <span dir="ltr">{to}</span>
+              </span>
+            </div>
+            <DashboardSalesChart data={kpis.dailySalesChart} height={240} />
+          </section>
+        )}
 
-          {/* Top products */}
-          <div className="lg:col-span-1" hidden={!canViewSales || !canViewInventory}>
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-sm font-bold">أفضل الأصناف مبيعاً (الشهر)</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
+        {/* Balanced Top Products & Top Customers */}
+        {(canShowTopProducts || canShowTopCustomers) && (
+          <div
+            className={cn(
+              "grid items-stretch gap-4",
+              canShowTopProducts && canShowTopCustomers ? "lg:grid-cols-2" : "lg:grid-cols-1",
+            )}
+          >
+            {canShowTopProducts && (
+              <section className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-card">
+                <div className="flex items-center justify-between border-b border-border bg-muted/30 px-3.5 py-2.5">
+                  <h2 className="text-sm font-bold text-foreground">أفضل الأصناف مبيعاً (الشهر)</h2>
+                  <Button asChild variant="link" size="sm" className="h-auto px-0 text-xs">
+                    <Link to="/inventory" search={{ q: "" }}>
+                      عرض الكل
+                      <ArrowUpLeft className="size-3.5" />
+                    </Link>
+                  </Button>
+                </div>
                 {kpis.topProducts.length > 0 ? (
-                  <div className="overflow-y-auto max-h-[300px]">
+                  <div className="max-h-[300px] overflow-auto">
                     <table className="w-full text-sm">
+                      <thead>
+                        <tr>
+                          <th className="w-9 text-center">#</th>
+                          <th>الصنف</th>
+                          <th>الكمية</th>
+                          <th>الإيراد (ر.ي)</th>
+                        </tr>
+                      </thead>
                       <tbody>
                         {kpis.topProducts.map((p, i) => (
-                          <tr key={p.id} className="border-b last:border-0">
-                            <td className="p-2 text-right">
-                              <div className="font-medium text-sm">{p.name}</div>
-                              <div className="text-xs text-muted-foreground">
+                          <tr key={p.id}>
+                            <td className="text-center text-xs font-semibold text-muted-foreground tabular-nums">
+                              {i + 1}
+                            </td>
+                            <td>
+                              <div className="font-semibold text-foreground">{p.name}</div>
+                              <div className="text-[11px] text-muted-foreground">
                                 {p.code ?? "بدون رمز"}
                               </div>
                             </td>
-                            <td className="p-2 dir-ltr tabular-nums text-sm">
+                            <td className="tabular-nums whitespace-nowrap">
                               {p.qty} {p.unit}
                             </td>
-                            <td className="p-2 dir-ltr tabular-nums text-sm text-muted-foreground">
+                            <td
+                              dir="ltr"
+                              className="text-start font-semibold text-foreground tabular-nums whitespace-nowrap"
+                            >
                               {p.revenue.toLocaleString("en-US", {
                                 minimumFractionDigits: 2,
                                 maximumFractionDigits: 2,
@@ -284,39 +346,61 @@ function DashboardPage() {
                     </table>
                   </div>
                 ) : (
-                  <div className="p-4 text-center text-muted-foreground text-sm">
-                    لا توجد بيانات مبيعات هذا الشهر
+                  <div className="flex flex-1 items-center justify-center p-8 text-center text-xs text-muted-foreground">
+                    لا توجد بيانات مبيعات للأصناف هذا الشهر
                   </div>
                 )}
-              </CardContent>
-            </Card>
-          </div>
+              </section>
+            )}
 
-          {/* Top customers */}
-          <div className="lg:col-span-1" hidden={!canViewSales || !canViewCustomers}>
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-sm font-bold">أفضل العملاء (الشهر)</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
+            {canShowTopCustomers && (
+              <section className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-card">
+                <div className="flex items-center justify-between border-b border-border bg-muted/30 px-3.5 py-2.5">
+                  <h2 className="text-sm font-bold text-foreground">أفضل العملاء (الشهر)</h2>
+                  <Button asChild variant="link" size="sm" className="h-auto px-0 text-xs">
+                    <Link to="/customers" search={{}}>
+                      عرض الكل
+                      <ArrowUpLeft className="size-3.5" />
+                    </Link>
+                  </Button>
+                </div>
                 {kpis.topCustomers.length > 0 ? (
-                  <div className="overflow-y-auto max-h-[300px]">
+                  <div className="max-h-[300px] overflow-auto">
                     <table className="w-full text-sm">
+                      <thead>
+                        <tr>
+                          <th className="w-9 text-center">#</th>
+                          <th>العميل</th>
+                          <th>الفواتير</th>
+                          <th>الإجمالي (ر.ي)</th>
+                        </tr>
+                      </thead>
                       <tbody>
-                        {kpis.topCustomers.map((c) => (
-                          <tr key={c.name} className="border-b last:border-0">
-                            <td className="p-2 text-right">
-                              <div className="font-medium text-sm">{c.name}</div>
-                              <div className="text-xs text-muted-foreground">{c.phone ?? "—"}</div>
+                        {kpis.topCustomers.map((c, i) => (
+                          <tr key={c.name}>
+                            <td className="text-center text-xs font-semibold text-muted-foreground tabular-nums">
+                              {i + 1}
                             </td>
-                            <td className="p-2 dir-ltr tabular-nums text-sm">
+                            <td>
+                              <div className="font-semibold text-foreground">{c.name}</div>
+                              <div
+                                dir="ltr"
+                                className="text-start text-[11px] text-muted-foreground tabular-nums"
+                              >
+                                {c.phone ?? "—"}
+                              </div>
+                            </td>
+                            <td className="text-muted-foreground tabular-nums whitespace-nowrap">
+                              {c.invoiceCount} فاتورة
+                            </td>
+                            <td
+                              dir="ltr"
+                              className="text-start font-semibold text-foreground tabular-nums whitespace-nowrap"
+                            >
                               {c.total.toLocaleString("en-US", {
                                 minimumFractionDigits: 2,
                                 maximumFractionDigits: 2,
                               })}
-                            </td>
-                            <td className="p-2 dir-ltr tabular-nums text-sm text-muted-foreground">
-                              {c.invoiceCount} فاتورة
                             </td>
                           </tr>
                         ))}
@@ -324,118 +408,90 @@ function DashboardPage() {
                     </table>
                   </div>
                 ) : (
-                  <div className="p-4 text-center text-muted-foreground text-sm">
+                  <div className="flex flex-1 items-center justify-center p-8 text-center text-xs text-muted-foreground">
                     لا توجد بيانات عملاء هذا الشهر
                   </div>
                 )}
-              </CardContent>
-            </Card>
-          </div>
-        </div>
-
-        <Separator />
-
-        {/* Quick Actions */}
-        <section aria-label="إجراءات سريعة">
-          <h2 className="text-lg font-bold mb-4">إجراءات سريعة</h2>
-          <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4">
-            {canViewSales && (
-              <Card className="cursor-pointer hover:shadow-[var(--shadow-elevated)] transition-shadow">
-                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">فاتورة مبيعات جديدة</CardTitle>
-                  <DollarSign className="size-4 text-primary" />
-                </CardHeader>
-                <CardContent className="pt-0">
-                  <p className="text-xs text-muted-foreground">إنشاء فاتورة مبيعات وتسجيل الدفع</p>
-                </CardContent>
-                <CardFooter>
-                  <Button size="sm" asChild variant="outline">
-                    <Link to="/sales/pos" search={{ view: "pos" }}>
-                      إنشاء فاتورة <ArrowRight className="ml-1 size-4" />
-                    </Link>
-                  </Button>
-                </CardFooter>
-              </Card>
-            )}
-            {canViewInventory && (
-              <Card className="cursor-pointer hover:shadow-[var(--shadow-elevated)] transition-shadow">
-                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">إضافة صنف جديد</CardTitle>
-                  <Package className="size-4 text-primary" />
-                </CardHeader>
-                <CardContent className="pt-0">
-                  <p className="text-xs text-muted-foreground">إضافة صنف جديد إلى الكتالوج</p>
-                </CardContent>
-                <CardFooter>
-                  <Button size="sm" asChild variant="outline">
-                    <Link to="/inventory" search={{ q: "" }}>
-                      إضافة صنف
-                    </Link>
-                  </Button>
-                </CardFooter>
-              </Card>
-            )}
-            {canViewCustomers && (
-              <Card className="cursor-pointer hover:shadow-[var(--shadow-elevated)] transition-shadow">
-                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">إضافة عميل جديد</CardTitle>
-                  <Users className="size-4 text-primary" />
-                </CardHeader>
-                <CardContent className="pt-0">
-                  <p className="text-xs text-muted-foreground">تسجيل عميل جديد في النظام</p>
-                </CardContent>
-                <CardFooter>
-                  <Button size="sm" asChild variant="outline">
-                    <Link to="/customers" search={{}}>
-                      إضافة عميل
-                    </Link>
-                  </Button>
-                </CardFooter>
-              </Card>
-            )}
-            {canViewReports && (
-              <Card className="cursor-pointer hover:shadow-[var(--shadow-elevated)] transition-shadow">
-                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">التقارير المالية</CardTitle>
-                  <FileText className="size-4 text-primary" />
-                </CardHeader>
-                <CardContent className="pt-0">
-                  <p className="text-xs text-muted-foreground">عرض تقارير المبيعات والمخزون</p>
-                </CardContent>
-                <CardFooter>
-                  <Button size="sm" asChild variant="outline">
-                    <Link to="/reports" search={{}}>
-                      عرض التقارير
-                    </Link>
-                  </Button>
-                </CardFooter>
-              </Card>
+              </section>
             )}
           </div>
+        )}
+
+        {/* Compact Quick Actions */}
+        <section aria-label="إجراءات سريعة" className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+          {canViewSales && (
+            <QuickActionLink
+              to="/sales/pos"
+              search={{ view: "pos" }}
+              title="فاتورة مبيعات جديدة"
+              icon={DollarSign}
+              tone="bg-success-soft text-success"
+            />
+          )}
+          {canViewInventory && (
+            <QuickActionLink
+              to="/inventory"
+              search={{ q: "" }}
+              title="إضافة صنف جديد"
+              icon={Package}
+              tone="bg-secondary text-primary"
+            />
+          )}
+          {canViewCustomers && (
+            <QuickActionLink
+              to="/customers"
+              search={{}}
+              title="إضافة عميل جديد"
+              icon={Users}
+              tone="bg-info-soft text-info"
+            />
+          )}
+          {canViewReports && (
+            <QuickActionLink
+              to="/reports"
+              search={{}}
+              title="التقارير المالية"
+              icon={FileText}
+              tone="bg-warning-soft text-warning-foreground"
+            />
+          )}
         </section>
       </div>
     </AppShell>
   );
 }
 
-function ArrowRight({ className }: { className?: string }) {
+function QuickActionLink({
+  to,
+  search,
+  title,
+  icon: Icon,
+  tone,
+}: {
+  to: "/sales/pos" | "/inventory" | "/customers" | "/reports";
+  search: Record<string, string | undefined>;
+  title: string;
+  icon: React.ComponentType<{ className?: string }>;
+  tone: string;
+}) {
   return (
-    <svg
-      className={className}
-      xmlns="http://www.w3.org/2000/svg"
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
+    <Link
+      to={to}
+      search={search}
+      className="group flex items-center gap-2.5 rounded-lg border border-border bg-card px-3 py-2.5 transition-colors hover:border-primary/40 hover:bg-secondary/25 focus-visible:outline-2 focus-visible:outline-primary"
     >
-      <path d="m5 12 14 0" />
-      <path d="m12 5 7 7" />
-      <path d="m12 19 7-7" />
-    </svg>
+      <span
+        className={cn("flex size-8 shrink-0 items-center justify-center rounded-md", tone)}
+        aria-hidden="true"
+      >
+        <Icon className="size-4" />
+      </span>
+      <span className="min-w-0 flex-1 truncate text-xs font-bold text-foreground">{title}</span>
+      <ArrowUpLeft
+        className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-hover:-translate-x-0.5 group-hover:text-primary"
+        aria-hidden="true"
+      />
+    </Link>
   );
 }
 
@@ -443,18 +499,41 @@ function SummaryLink({
   to,
   title,
   value,
+  subtitle,
+  icon: Icon,
+  tone,
 }: {
   to: "/sales" | "/cash" | "/inventory" | "/alerts" | "/customers";
   title: string;
   value: string;
+  subtitle?: string;
+  icon: React.ComponentType<{ className?: string }>;
+  tone: string;
 }) {
   return (
     <Link
       to={to}
-      className="block rounded-xl border bg-card p-4 hover:bg-muted focus-visible:outline focus-visible:outline-primary"
+      className="group flex items-center gap-3 rounded-lg border border-border bg-card px-3.5 py-3 transition-colors hover:border-primary/40 hover:bg-secondary/25 focus-visible:outline-2 focus-visible:outline-primary"
     >
-      <span className="block text-sm text-muted-foreground">{title}</span>
-      <strong className="block text-lg tabular-nums">{value}</strong>
+      <span
+        className={cn("flex size-9 shrink-0 items-center justify-center rounded-md", tone)}
+        aria-hidden="true"
+      >
+        <Icon className="size-4" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <span className="block truncate text-xs font-medium text-muted-foreground">{title}</span>
+        <strong dir="ltr" className="block text-start text-lg font-bold tabular-nums">
+          {value}
+        </strong>
+        {subtitle && (
+          <span className="block truncate text-[11px] text-muted-foreground">{subtitle}</span>
+        )}
+      </div>
+      <ArrowUpLeft
+        className="size-3.5 shrink-0 text-muted-foreground/60 transition-transform duration-150 group-hover:-translate-x-0.5 group-hover:text-primary"
+        aria-hidden="true"
+      />
     </Link>
   );
 }

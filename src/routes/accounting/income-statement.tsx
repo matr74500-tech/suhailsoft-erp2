@@ -1,6 +1,9 @@
 import { useState, useEffect } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { ArrowUpLeft } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { DateRangePresets } from "@/components/DateRangePresets";
+import { ErrorState, LoadingState, PageHeader } from "@/components/PageState";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { fetchPeriodIncome } from "@/lib/income-summary";
@@ -54,63 +57,113 @@ function IncomeStatementPage() {
   const revenue = summary?.revenue ?? [];
   const expenses = summary?.expenses ?? [];
   const sum = (arr: typeof revenue) => arr.reduce((s, r) => s + (r.amount || 0), 0);
-  const net = sum(revenue) - sum(expenses);
+  const totalRevenue = sum(revenue);
+  const totalExpenses = sum(expenses);
+  const net = totalRevenue - totalExpenses;
 
   return (
     <AppShell title={t("incomeStatement")}>
-      <div className="p-4 space-y-4">
-        <h1 className="text-xl font-bold">{t("incomeStatement")}</h1>
-        <div className="flex gap-2">
-          <div>
-            <Label>{t("fromDate")}</Label>
-            <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-          </div>
-          <div>
-            <Label>{t("toDate")}</Label>
-            <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+      <div className="space-y-5 p-4">
+        <PageHeader title={t("incomeStatement")} />
+        <div className="space-y-3 rounded-xl border border-border bg-card p-3.5">
+          <DateRangePresets
+            from={from}
+            to={to}
+            onChange={(nextFrom, nextTo) => {
+              setFrom(nextFrom);
+              setTo(nextTo);
+            }}
+          />
+          <div className="flex flex-wrap gap-3">
+            <div className="space-y-1">
+              <Label>{t("fromDate")}</Label>
+              <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <Label>{t("toDate")}</Label>
+              <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+            </div>
           </div>
         </div>
         {failed && (
-          <p role="alert">{from > to ? "تاريخ البداية بعد النهاية" : "تعذّر تحميل قائمة الدخل"}</p>
+          <ErrorState
+            message={from > to ? "تاريخ البداية بعد النهاية" : "تعذّر تحميل قائمة الدخل"}
+          />
         )}
-        {!failed && !summary && <p role="status">جارٍ تحميل قائمة الدخل…</p>}
+        {!failed && !summary && <LoadingState label="جارٍ تحميل قائمة الدخل…" />}
         {summary && (
           <div className="space-y-4">
-            <div className="border p-4">
-              <h3 className="font-bold mb-2">{t("revenue")}</h3>
-              {revenue.map((r) => (
-                <div key={r.id} className="flex justify-between">
-                  <span>
-                    {r.code} {r.name_ar}
-                  </span>
-                  <span>{formatMoney(r.amount ?? 0)}</span>
+            <div className="space-y-2 rounded-xl border border-border bg-card p-4">
+              <h3 className="font-bold">{t("revenue")}</h3>
+              {revenue.length === 0 ? (
+                <p className="text-sm text-muted-foreground">لا توجد إيرادات في هذه الفترة</p>
+              ) : (
+                <div className="divide-y divide-border">
+                  {revenue.map((r) => (
+                    <Link
+                      key={r.id}
+                      to="/accounting/general-ledger"
+                      search={{ page: 1, from, to, account: r.code, account_type: "" }}
+                      className="group flex justify-between rounded px-1.5 py-2 text-sm transition-colors hover:bg-muted/40"
+                    >
+                      <span className="inline-flex items-center gap-1.5 group-hover:text-primary">
+                        <span className="font-mono text-muted-foreground">{r.code}</span>
+                        <span>{r.name_ar}</span>
+                        <ArrowUpLeft
+                          className="size-3.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-hover:text-primary"
+                          aria-hidden="true"
+                        />
+                      </span>
+                      <span className="tabular-nums font-medium">{formatMoney(r.amount ?? 0)}</span>
+                    </Link>
+                  ))}
                 </div>
-              ))}
-              <div className="border-t pt-2 font-bold flex justify-between">
+              )}
+              <div className="flex justify-between border-t border-border pt-2 font-bold">
                 <span>{t("totalRevenue")}</span>
-                <span>{formatMoney(sum(revenue))}</span>
+                <span className="text-success tabular-nums">{formatMoney(totalRevenue)}</span>
               </div>
             </div>
-            <div className="border p-4">
-              <h3 className="font-bold mb-2">{t("expenses")}</h3>
-              {expenses.map((e) => (
-                <div key={e.id} className="flex justify-between">
-                  <span>
-                    {e.code} {e.name_ar}
-                  </span>
-                  <span>{formatMoney(e.amount ?? 0)}</span>
+            <div className="space-y-2 rounded-xl border border-border bg-card p-4">
+              <h3 className="font-bold">{t("expenses")}</h3>
+              {expenses.length === 0 ? (
+                <p className="text-sm text-muted-foreground">لا توجد مصروفات في هذه الفترة</p>
+              ) : (
+                <div className="divide-y divide-border">
+                  {expenses.map((e) => (
+                    <Link
+                      key={e.id}
+                      to="/accounting/general-ledger"
+                      search={{ page: 1, from, to, account: e.code, account_type: "" }}
+                      className="group flex justify-between rounded px-1.5 py-2 text-sm transition-colors hover:bg-muted/40"
+                    >
+                      <span className="inline-flex items-center gap-1.5 group-hover:text-primary">
+                        <span className="font-mono text-muted-foreground">{e.code}</span>
+                        <span>{e.name_ar}</span>
+                        <ArrowUpLeft
+                          className="size-3.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-hover:text-primary"
+                          aria-hidden="true"
+                        />
+                      </span>
+                      <span className="tabular-nums font-medium">{formatMoney(e.amount ?? 0)}</span>
+                    </Link>
+                  ))}
                 </div>
-              ))}
-              <div className="border-t pt-2 font-bold flex justify-between">
+              )}
+              <div className="flex justify-between border-t border-border pt-2 font-bold">
                 <span>{t("totalExpenses")}</span>
-                <span>{formatMoney(sum(expenses))}</span>
+                <span className="text-destructive tabular-nums">{formatMoney(totalExpenses)}</span>
               </div>
             </div>
-            <div className="font-bold text-lg border-t pt-2 flex justify-between">
+            <div
+              className={`flex justify-between rounded-xl border p-4 text-lg font-bold ${
+                net >= 0
+                  ? "border-success/40 bg-success-soft/50 text-success"
+                  : "border-destructive/40 bg-danger-soft/50 text-destructive"
+              }`}
+            >
               <span>{t("netProfitLoss")}</span>
-              <span className={net >= 0 ? "text-green-600" : "text-red-600"}>
-                {formatMoney(net)}
-              </span>
+              <span className="tabular-nums">{formatMoney(net)}</span>
             </div>
           </div>
         )}

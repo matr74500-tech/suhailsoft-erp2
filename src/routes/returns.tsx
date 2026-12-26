@@ -2,6 +2,7 @@ import { useScannerSettings } from "@/hooks/use-scanner-settings";
 import { matchesSearch } from "@/lib/arabic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
+import { searchRecordId } from "@/lib/dashboard-search";
 import {
   Search,
   RotateCcw,
@@ -34,6 +35,9 @@ import {
 } from "@/components/ui/select";
 
 export const Route = createFileRoute("/returns")({
+  validateSearch: (search: Record<string, unknown>): { invoiceId?: string | undefined } => ({
+    invoiceId: searchRecordId(search["invoiceId"]),
+  }),
   head: () => ({
     meta: [
       { title: "المرتجعات والمردودات | نظام المخزون الذكي" },
@@ -170,6 +174,42 @@ function ReturnsPage() {
     void refreshInvoices();
     void refreshReturns();
   }, [refreshInvoices, refreshReturns]);
+
+  const prefilledInvoiceRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const targetId = searchRecordId(new URLSearchParams(window.location.search).get("invoiceId"));
+    if (!targetId || prefilledInvoiceRef.current === targetId) return;
+    const existing = invoices.find((inv) => inv.id === targetId);
+    if (existing) {
+      prefilledInvoiceRef.current = targetId;
+      setSelected(existing);
+      setWarehouseChoice("");
+      setNotes("");
+      setRefundKind("cash");
+      return;
+    }
+    if (loadingInvoices) return;
+    prefilledInvoiceRef.current = targetId;
+    let active = true;
+    void supabase
+      .from("sales_invoices")
+      .select("*")
+      .eq("id", targetId)
+      .eq("status", "posted")
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!active || !data) return;
+        setInvoices((prev) => (prev.some((inv) => inv.id === data.id) ? prev : [data, ...prev]));
+        setSelected(data);
+        setWarehouseChoice("");
+        setNotes("");
+        setRefundKind("cash");
+      });
+    return () => {
+      active = false;
+    };
+  }, [invoices, loadingInvoices]);
 
   useEffect(() => {
     if (!selected) {
@@ -548,7 +588,7 @@ function ReturnsPage() {
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="بحث برقم الفاتورة أو اسم العميل"
-              className="pr-9"
+              className="ps-9"
             />
           </div>
           <span className="text-xs text-muted-foreground">
@@ -580,7 +620,7 @@ function ReturnsPage() {
                   type="button"
                   disabled={busy}
                   onClick={() => selectInvoice(inv)}
-                  className={`flex w-full items-center justify-between gap-2 p-3 text-right text-sm hover:bg-accent ${
+                  className={`flex w-full items-center justify-between gap-2 p-3 text-start text-sm hover:bg-accent ${
                     selected?.id === inv.id ? "bg-accent" : ""
                   }`}
                 >
@@ -622,7 +662,10 @@ function ReturnsPage() {
 
                 <div className="overflow-x-auto">
                   {hasRepeatedProduct && (
-                    <p role="status" className="text-sm text-amber-700 dark:text-amber-400 mb-2">
+                    <p
+                      role="status"
+                      className="text-sm rounded-md bg-warning-soft text-warning-foreground px-3 py-2 mb-2"
+                    >
                       يظهر الصنف في أكثر من بند. راجع المرتجعات السابقة، وسجّل كل بند في مرتجع مستقل
                       بالتتابع حتى لا تتجاوز الكمية المباعة. التحقق عند الاتصال لا يشمل عمليات
                       متزامنة أو مرتجعات معلّقة للمزامنة.
@@ -631,14 +674,14 @@ function ReturnsPage() {
                   {lines.some(
                     (line) => !line.factor && line.unitName && line.unitName !== "حبة",
                   ) && (
-                    <p className="text-sm text-amber-700 dark:text-amber-400 mb-2">
+                    <p className="text-sm rounded-md bg-warning-soft text-warning-foreground px-3 py-2 mb-2">
                       قد لا يحوّل الخادم وحدة البيع إلى الوحدة الأساسية عند الإرجاع؛ راجع رصيد
                       المخزون وتكلفة المرتجع للوحدات الأكبر.
                     </p>
                   )}
                   <table className="w-full text-sm">
                     <thead>
-                      <tr className="text-right text-muted-foreground border-b">
+                      <tr className="text-start text-muted-foreground border-b">
                         <th className="p-2">الصنف</th>
                         <th className="p-2">المباع</th>
                         <th className="p-2">المرتجع</th>

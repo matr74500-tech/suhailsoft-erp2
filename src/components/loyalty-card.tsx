@@ -96,17 +96,21 @@ export function LoyaltyCard({
         <div className="grid gap-4 md:grid-cols-3">
           <div className="p-3 rounded-lg bg-muted/50">
             <div className="text-xs text-muted-foreground">النقاط الإجمالية</div>
-            <div className="font-bold text-lg">{profile.totalPoints.toLocaleString()}</div>
+            <div className="font-bold text-lg tabular-nums">
+              {profile.totalPoints.toLocaleString()}
+            </div>
           </div>
           <div className="p-3 rounded-lg bg-muted/50">
             <div className="text-xs text-muted-foreground">النقاط المتاحة</div>
-            <div className="font-bold text-lg text-green-600 dark:text-green-400">
+            <div className="font-bold text-lg text-success tabular-nums">
               {profile.availablePoints.toLocaleString()}
             </div>
           </div>
           <div className="p-3 rounded-lg bg-muted/50">
             <div className="text-xs text-muted-foreground">النقاط المستردة</div>
-            <div className="font-bold text-lg">{profile.redeemedPoints.toLocaleString()}</div>
+            <div className="font-bold text-lg tabular-nums">
+              {profile.redeemedPoints.toLocaleString()}
+            </div>
           </div>
         </div>
 

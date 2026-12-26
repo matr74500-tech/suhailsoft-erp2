@@ -1,3 +1,4 @@
+import { useConfirmDialog } from "@/components/ConfirmDialog";
 import {
   escapeCompanionPrint,
   persistCompanionSalesDocument,
@@ -5,7 +6,7 @@ import {
 } from "@/lib/companion-sales";
 import { matchesSearch } from "@/lib/arabic";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   Search,
   ShoppingCart,
@@ -54,9 +55,12 @@ import {
   CheckSquare,
   MapPin,
   Navigation,
+  ExternalLink,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
+import { NewSalesCustomerDialog } from "@/components/NewSalesCustomerDialog";
+import { buildWhatsAppUrl } from "@/lib/share";
 import { useInventory, type Product } from "@/hooks/use-inventory";
 import { todayISO, useDefaultTodayDate, useSystemTimezone } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
@@ -85,6 +89,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import {
   Table,
   TableHeader,
@@ -182,8 +193,12 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   X,
 };
 
+type DeliveryNoteRow = DeliveryNote & {
+  delivery_note_items?: Tables<"delivery_note_items">[];
+};
+
 function DeliveryNotesPage() {
-  const { canAction, session } = useAuth();
+  const { canAction, canPage, session } = useAuth();
   const user = session?.user;
   const { products: inventoryProducts, qty } = useInventory();
   const tz = useSystemTimezone();
@@ -192,7 +207,8 @@ function DeliveryNotesPage() {
   const [reps, setReps] = useState<SalesRep[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [invoices, setInvoices] = useState<SalesInvoice[]>([]);
-  const [deliveryNotes, setDeliveryNotes] = useState<DeliveryNote[]>([]);
+  const [deliveryNotes, setDeliveryNotes] = useState<DeliveryNoteRow[]>([]);
+  const { confirmAction, confirmDialog } = useConfirmDialog();
   const [cart, setCart] = useState<DeliveryItem[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [selectedRep, setSelectedRep] = useState<string>("");
@@ -219,6 +235,8 @@ function DeliveryNotesPage() {
   const [deliveryId, setDeliveryId] = useState<string | null>(null);
   const [deliveryNumber, setDeliveryNumber] = useState<string>("");
   const [showCustomerDialog, setShowCustomerDialog] = useState(false);
+  const [showNewCustomerDialog, setShowNewCustomerDialog] = useState(false);
+  const [inspectedNote, setInspectedNote] = useState<DeliveryNoteRow | null>(null);
   const [filterStatus, setFilterStatus] = useState<string>("all");
 
   const loadDeliveryNotes = useCallback(async () => {
@@ -292,9 +310,22 @@ function DeliveryNotesPage() {
   const filteredNotes = useMemo(
     () =>
       deliveryNotes.filter((row) =>
-        matchesSearch([String(row.number), row.customer_name], recordsQuery),
+        matchesSearch([String(row.number), row.customer_name, row.driver_name], recordsQuery),
       ),
     [deliveryNotes, recordsQuery],
+  );
+
+  const filteredNotesSummary = useMemo(
+    () => ({
+      count: filteredNotes.length,
+      totalQty: filteredNotes.reduce((sum, note) => sum + Number(note.total_qty || 0), 0),
+    }),
+    [filteredNotes],
+  );
+
+  const productMap = useMemo(
+    () => new Map(products.map((product) => [product.id, product])),
+    [products],
   );
 
   const totals = useMemo(() => {
@@ -453,16 +484,73 @@ function DeliveryNotesPage() {
       setIsSaving(false);
     }
   }
-  const saveDraft = () => void persistDocument();
+  const saveDraft = useCallback(
+    () => void persistDocument(),
+    [
+      deliveryId,
+      selectedCustomer,
+      selectedWarehouse,
+      deliveryDate,
+      driverName,
+      vehicleNo,
+      deliveryAddress,
+      notes,
+      selectedRep,
+      selectedInvoice,
+      savedSourceInvoiceId,
+      cart,
+      totals,
+      status,
+      warehouses,
+      canAction,
+    ],
+  );
   const changeStatus = (target: typeof status) => void persistDocument(target);
 
-  function openDocument(
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+        if (
+          showCustomerDialog ||
+          showInvoiceSearch ||
+          showProductSearch ||
+          showNewCustomerDialog ||
+          inspectedNote
+        ) {
+          return;
+        }
+        event.preventDefault();
+        if (!isSaving && cart.length > 0 && canAction("sales.draft")) {
+          saveDraft();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    saveDraft,
+    isSaving,
+    cart.length,
+    canAction,
+    showCustomerDialog,
+    showInvoiceSearch,
+    showProductSearch,
+    showNewCustomerDialog,
+    inspectedNote,
+  ]);
+
+  async function openDocument(
     row: DeliveryNote & { delivery_note_items?: Tables<"delivery_note_items">[] },
   ) {
     if (mutation.current) return;
     if (
       cart.length &&
-      !window.confirm("فتح مستند آخر؟ احفظ تعديلات المستند الحالي أولًا إذا أردت الاحتفاظ بها.")
+      !(await confirmAction({
+        title: "فتح مستند آخر؟",
+        description: "احفظ تعديلات المستند الحالي أولًا إذا أردت الاحتفاظ بها.",
+        confirmLabel: "فتح المستند",
+        variant: "warning",
+      }))
     )
       return;
     try {
@@ -577,46 +665,67 @@ function DeliveryNotesPage() {
   return (
     <AppShell>
       <div className="h-full flex flex-col">
-        <header className="sticky top-0 z-10 bg-card border-b p-3 flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-3">
-            <h1 className="font-bold text-xl text-success">أذون التسليم</h1>
+        <header className="sticky top-0 z-10 flex flex-wrap items-center gap-2.5 rounded-lg border border-border bg-card px-3 py-2">
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-lg font-bold text-success">أذون التسليم</h1>
             {deliveryNumber && (
-              <>
-                {" "}
-                <Badge variant="secondary">#{deliveryNumber}</Badge>{" "}
-              </>
+              <Badge variant="secondary" className="tabular-nums">
+                #{deliveryNumber}
+              </Badge>
             )}
             <Badge className={statusConfig.color}>
-              <StatusIcon className="h-3 w-3 mr-1" />
+              <StatusIcon className="me-1 size-3" />
               {statusConfig.label}
             </Badge>
           </div>
           <div className="flex-1" />
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" onClick={saveDraft} disabled={isSaving}>
-              <Save className="h-4 w-4 mr-1" /> حفظ مسودة
-            </Button>
-            <Button variant="outline" size="sm" onClick={printDelivery} disabled={!deliveryId}>
-              <Printer className="h-4 w-4 mr-1" /> طباعة
-            </Button>
-            <Button variant="outline" size="sm" onClick={duplicateDelivery} disabled={!deliveryId}>
-              <Copy className="h-4 w-4 mr-1" /> نسخة
-            </Button>
+          <div className="flex flex-wrap items-center gap-1.5">
             <Button
-              className="bg-success text-success-foreground"
+              variant="outline"
+              size="sm"
+              className="h-8 rounded-md border-primary/40 bg-secondary px-2.5 text-xs font-semibold text-secondary-foreground hover:bg-primary/15 hover:text-primary"
               onClick={saveDraft}
               disabled={isSaving}
             >
-              <CheckCircle2 className="h-4 w-4 mr-1" /> حفظ
+              <Save className="size-3.5" /> حفظ مسودة
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 rounded-md border-primary/35 bg-primary/10 px-2.5 text-xs font-semibold text-primary hover:bg-primary/20"
+              onClick={printDelivery}
+              disabled={!deliveryId}
+            >
+              <Printer className="size-3.5" /> طباعة
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 rounded-md border-accent-foreground/25 bg-accent px-2.5 text-xs font-semibold text-accent-foreground hover:bg-accent/80"
+              onClick={duplicateDelivery}
+              disabled={!deliveryId}
+            >
+              <Copy className="size-3.5" /> نسخة
+            </Button>
+            <Button
+              size="sm"
+              className="h-8 rounded-md bg-success px-3 text-xs font-bold text-success-foreground shadow-xs hover:bg-success/90"
+              onClick={saveDraft}
+              disabled={isSaving}
+            >
+              <CheckCircle2 className="size-3.5" /> حفظ
+              <kbd className="ms-1.5 hidden rounded border border-success-foreground/30 px-1 text-[10px] font-mono sm:inline">
+                Ctrl+Enter
+              </kbd>
             </Button>
           </div>
         </header>
-        <main className="flex-1 overflow-auto p-4">
-          <div className="grid lg:grid-cols-3 gap-4">
-            <div className="lg:col-span-2 space-y-4">
+        <main className="flex-1 overflow-auto p-3">
+          <div className="grid gap-3 lg:grid-cols-3">
+            <div className="space-y-3 lg:col-span-2">
               <Card>
                 <CardHeader className="pb-2">
-                  <CardTitle className="text-lg">بيانات إذن التسليم</CardTitle>
+                  <CardTitle className="text-base">بيانات إذن التسليم</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-3">
                   <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
@@ -636,7 +745,7 @@ function DeliveryNotesPage() {
                             <SelectItem value="cash-customer">نقدي</SelectItem>
                             {customers.map((c) => (
                               <SelectItem key={c.id} value={c.id}>
-                                {c.name} - ${formatNumber(c.balance_yer || 0)}
+                                {c.name} - {formatNumber(c.balance_yer || 0)}
                               </SelectItem>
                             ))}
                           </SelectContent>
@@ -744,11 +853,11 @@ function DeliveryNotesPage() {
                       className="w-full sm:w-64"
                     />
                     <Button variant="outline" onClick={() => setShowProductSearch(true)}>
-                      <Plus className="h-4 w-4 mr-1" /> إضافة صنف
+                      <Plus className="h-4 w-4 me-1" /> إضافة صنف
                     </Button>
                     {selectedCustomer && (
                       <Button variant="outline" onClick={() => setShowInvoiceSearch(true)}>
-                        <FileText className="h-4 w-4 mr-1" /> من فاتورة
+                        <FileText className="h-4 w-4 me-1" /> من فاتورة
                       </Button>
                     )}
                   </div>
@@ -834,7 +943,7 @@ function DeliveryNotesPage() {
                       </TableBody>
                       <TableFooter>
                         <TableRow>
-                          <TableCell colSpan={3} className="font-bold text-right">
+                          <TableCell colSpan={3} className="font-bold text-start">
                             المجاميع
                           </TableCell>
                           <TableCell className="font-bold text-center">{totals.totalQty}</TableCell>
@@ -880,76 +989,89 @@ function DeliveryNotesPage() {
                 <CardContent className="space-y-2 grid grid-cols-2 gap-2">
                   <Button
                     variant="outline"
+                    size="sm"
                     onClick={saveDraft}
                     disabled={isSaving}
-                    className="col-span-2"
+                    className="col-span-2 h-8 border-primary/40 bg-secondary text-xs font-semibold text-secondary-foreground hover:bg-primary/15 hover:text-primary"
                   >
-                    <Save className="h-4 w-4 mr-1" /> حفظ مسودة
+                    <Save className="size-3.5" /> حفظ مسودة
                   </Button>
                   <Button
                     variant="outline"
+                    size="sm"
                     onClick={printDelivery}
                     disabled={!deliveryId}
-                    className="col-span-2"
+                    className="col-span-2 h-8 border-primary/35 bg-primary/10 text-xs font-semibold text-primary hover:bg-primary/20"
                   >
-                    <Printer className="h-4 w-4 mr-1" /> طباعة إذن التسليم
+                    <Printer className="size-3.5" /> طباعة إذن التسليم
                   </Button>
                   <Button
-                    variant="outline"
+                    size="sm"
                     onClick={() => changeStatus("pending")}
                     disabled={!deliveryId || status === "pending"}
-                    className="col-span-2 bg-warning text-warning-foreground"
+                    className="h-8 bg-warning text-xs font-semibold text-warning-foreground hover:bg-warning/90"
                   >
-                    <Box className="h-4 w-4 mr-1" /> قيد التجهيز
+                    <Box className="size-3.5" /> قيد التجهيز
                   </Button>
                   <Button
-                    variant="outline"
+                    size="sm"
                     onClick={() => changeStatus("out_for_delivery")}
                     disabled={!deliveryId || status === "out_for_delivery"}
-                    className="col-span-2 bg-primary text-primary-foreground"
+                    className="h-8 bg-primary text-xs font-semibold text-primary-foreground hover:bg-primary/90"
                   >
-                    <TruckIcon className="h-4 w-4 mr-1" /> خروج للتوصيل
+                    <TruckIcon className="size-3.5" /> خروج للتوصيل
                   </Button>
                   <Button
-                    variant="outline"
+                    size="sm"
                     onClick={() => changeStatus("delivered")}
                     disabled={!deliveryId || status === "delivered"}
-                    className="col-span-2 bg-success text-success-foreground"
+                    className="h-8 bg-success text-xs font-semibold text-success-foreground hover:bg-success/90"
                   >
-                    <CheckCircle2 className="h-4 w-4 mr-1" /> تم التسليم
+                    <CheckCircle2 className="size-3.5" /> تم التسليم
                   </Button>
                   <Button
-                    variant="outline"
+                    size="sm"
                     onClick={() => changeStatus("partial")}
                     disabled={!deliveryId || status === "partial"}
-                    className="col-span-2 bg-info text-primary-foreground"
+                    className="h-8 bg-info text-xs font-semibold text-primary-foreground hover:bg-info/90"
                   >
-                    <PackageCheck className="h-4 w-4 mr-1" /> تسليم جزئي
+                    <PackageCheck className="size-3.5" /> تسليم جزئي
                   </Button>
                   <Button
-                    variant="outline"
+                    size="sm"
                     onClick={() => changeStatus("returned")}
                     disabled={!deliveryId || status === "returned"}
-                    className="col-span-2 bg-destructive text-destructive-foreground"
+                    className="h-8 bg-destructive text-xs font-semibold text-destructive-foreground hover:bg-destructive/90"
                   >
-                    <RotateCcw className="h-4 w-4 mr-1" /> مرتجع
+                    <RotateCcw className="size-3.5" /> مرتجع
                   </Button>
                   <Button
                     variant="outline"
+                    size="sm"
                     onClick={() => changeStatus("cancelled")}
                     disabled={!deliveryId || status === "cancelled"}
-                    className="col-span-2 bg-muted text-muted-foreground"
+                    className="h-8 bg-muted text-xs font-semibold text-muted-foreground hover:bg-muted/80"
                   >
-                    <X className="h-4 w-4 mr-1" /> إلغاء
+                    <X className="size-3.5" /> إلغاء
                   </Button>
                   <Button
-                    variant="ghost"
-                    className="col-span-2 text-destructive"
-                    onClick={() => {
-                      if (cart.length && confirm("مسح الكل؟")) resetForm();
+                    variant="outline"
+                    size="sm"
+                    className="col-span-2 h-8 border-destructive/35 bg-danger-soft text-xs font-semibold text-destructive hover:bg-destructive hover:text-destructive-foreground"
+                    onClick={async () => {
+                      if (
+                        cart.length &&
+                        (await confirmAction({
+                          title: "مسح الإذن بالكامل؟",
+                          description: "سيتم حذف جميع الأصناف وإعادة ضبط النموذج.",
+                          confirmLabel: "مسح الإذن",
+                          variant: "destructive",
+                        }))
+                      )
+                        resetForm();
                     }}
                   >
-                    <Trash2 className="h-4 w-4 mr-1" /> مسح الإذن
+                    <Trash2 className="size-3.5" /> مسح الإذن
                   </Button>
                 </CardContent>
               </Card>
@@ -986,39 +1108,59 @@ function DeliveryNotesPage() {
                       </SelectContent>
                     </Select>
                     <Button variant="outline" size="sm" onClick={loadDeliveryNotes}>
-                      <RefreshCw className="h-4 w-4 mr-1" /> تحديث
+                      <RefreshCw className="h-4 w-4 me-1" /> تحديث
                     </Button>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-1.5 text-xs text-muted-foreground tabular-nums">
+                    <span>{filteredNotesSummary.count} إذن</span>
+                    <span>
+                      إجمالي الكميات:{" "}
+                      <strong className="text-foreground">
+                        {formatNumber(filteredNotesSummary.totalQty)}
+                      </strong>
+                    </span>
                   </div>
                   <div className="max-h-64 overflow-y-auto space-y-1">
                     {filteredNotes.length === 0 ? (
                       <p className="text-center text-muted-foreground py-4">لا توجد أذون</p>
                     ) : (
                       filteredNotes.map((dn) => (
-                        <Button
-                          key={dn.id}
-                          variant="outline"
-                          className="w-full justify-start gap-3 text-start p-2"
-                          onClick={() => openDocument(dn)}
-                        >
-                          <div className="flex-1 text-start">
-                            <div className="font-medium text-sm">
-                              #{dn.number} · {dn.customer_name}
-                            </div>
-                            <div className="text-xs text-muted-foreground">
-                              ${dn.total_qty} صنف • $
-                              {new Date(dn.created_at).toLocaleString("ar-SA")}
-                            </div>
-                          </div>
-                          <Badge
-                            className={
-                              DELIVERY_STATUSES.find((s) => s.value === dn.status)?.color ||
-                              "bg-muted text-muted-foreground"
-                            }
+                        <div key={dn.id} className="flex items-stretch gap-1">
+                          <Button
+                            variant="outline"
+                            className="flex-1 justify-start gap-3 text-start p-2 h-auto"
+                            onClick={() => openDocument(dn)}
                           >
-                            {DELIVERY_STATUSES.find((s) => s.value === dn.status)?.label ||
-                              dn.status}
-                          </Badge>
-                        </Button>
+                            <div className="flex-1 text-start min-w-0">
+                              <div className="font-medium text-sm truncate">
+                                #{dn.number} · {dn.customer_name}
+                              </div>
+                              <div className="text-xs text-muted-foreground tabular-nums">
+                                {dn.total_qty} صنف •{" "}
+                                {new Date(dn.created_at).toLocaleString("ar-SA")}
+                              </div>
+                            </div>
+                            <Badge
+                              className={
+                                DELIVERY_STATUSES.find((s) => s.value === dn.status)?.color ||
+                                "bg-muted text-muted-foreground"
+                              }
+                            >
+                              {DELIVERY_STATUSES.find((s) => s.value === dn.status)?.label ||
+                                dn.status}
+                            </Badge>
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-auto w-9 shrink-0 border border-border"
+                            aria-label={`معاينة إذن #${dn.number}`}
+                            onClick={() => setInspectedNote(dn)}
+                          >
+                            <Eye className="size-4 text-muted-foreground" />
+                          </Button>
+                        </div>
                       ))
                     )}
                   </div>
@@ -1035,11 +1177,25 @@ function DeliveryNotesPage() {
             <DialogTitle>اختر عميل</DialogTitle>
           </DialogHeader>
           <div className="space-y-3 p-4">
-            <Input
-              placeholder="بحث..."
-              onChange={(e) => setCustomerQuery(e.target.value)}
-              autoFocus
-            />
+            <div className="flex gap-2">
+              <Input
+                placeholder="بحث..."
+                value={customerQuery}
+                onChange={(e) => setCustomerQuery(e.target.value)}
+                autoFocus
+              />
+              {canAction("customers.manage") && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="shrink-0"
+                  onClick={() => setShowNewCustomerDialog(true)}
+                >
+                  <UserPlus className="size-4 me-1" /> جديد
+                </Button>
+              )}
+            </div>
             <div className="max-h-64 overflow-y-auto space-y-1">
               <Button
                 variant="outline"
@@ -1049,11 +1205,31 @@ function DeliveryNotesPage() {
                   setShowCustomerDialog(false);
                 }}
               >
-                <User className="h-4 w-4 mr-2" /> نقدي
+                <User className="h-4 w-4 me-2" /> نقدي
               </Button>
-              {customers
-                .filter((c) => c.name.toLowerCase().includes(customerQuery.toLowerCase()))
-                .map((c) => (
+              {(() => {
+                const matched = customers.filter((c) =>
+                  matchesSearch([c.name, c.phone, c.code], customerQuery),
+                );
+                if (matched.length === 0 && customerQuery.trim()) {
+                  return (
+                    <div className="space-y-2 rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                      <p>لا يوجد عميل مطابق لـ «{customerQuery.trim()}»</p>
+                      {canAction("customers.manage") && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => setShowNewCustomerDialog(true)}
+                        >
+                          <UserPlus className="size-3.5 me-1" />
+                          إضافة عميل باسم «{customerQuery.trim()}»
+                        </Button>
+                      )}
+                    </div>
+                  );
+                }
+                return matched.map((c) => (
                   <Button
                     key={c.id}
                     variant="outline"
@@ -1063,23 +1239,43 @@ function DeliveryNotesPage() {
                       setShowCustomerDialog(false);
                     }}
                   >
-                    <div className="flex-1 text-right">
+                    <div className="flex-1 text-start">
                       <div className="font-medium">{c.name}</div>
-                      <div className="text-xs text-muted-foreground">
+                      <div className="text-xs text-muted-foreground tabular-nums">
                         رصيد: {formatNumber(c.balance_yer || 0)}
                       </div>
                     </div>
                   </Button>
-                ))}
+                ));
+              })()}
             </div>
           </div>
         </DialogContent>
       </Dialog>
 
+      <NewSalesCustomerDialog
+        open={showNewCustomerDialog}
+        onOpenChange={setShowNewCustomerDialog}
+        initialName={customerQuery.trim()}
+        onCreated={(created) => {
+          const row = {
+            id: created.id,
+            name: created.name,
+            phone: created.phone,
+            code: created.code,
+            balance_yer: created.balance_yer,
+            active: true,
+          } as Customer;
+          setCustomers((prev) => [row, ...prev]);
+          setSelectedCustomer(row);
+          setShowCustomerDialog(false);
+        }}
+      />
+
       <Dialog open={showInvoiceSearch} onOpenChange={setShowInvoiceSearch}>
         <DialogContent className="max-w-3xl max-h-[80vh]">
           <DialogHeader>
-            <DialogTitle>اختر من فاتورة (${selectedCustomer?.name})</DialogTitle>
+            <DialogTitle>اختر من فاتورة ({selectedCustomer?.name ?? ""})</DialogTitle>
           </DialogHeader>
           <div className="space-y-3 p-4">
             <Input
@@ -1100,12 +1296,12 @@ function DeliveryNotesPage() {
                   }}
                 >
                   <div className="flex-1 text-start">
-                    <div className="font-medium">
-                      فاتورة #${inv.number} - ${formatNumber(inv.total_yer || 0)}
+                    <div className="font-medium tabular-nums">
+                      فاتورة #{inv.number} - {formatNumber(inv.total_yer || 0)}
                     </div>
-                    <div className="text-xs text-muted-foreground">
-                      ${new Date(inv.created_at).toLocaleString("ar-SA")} • $
-                      {inv.items?.length || 0} صنف
+                    <div className="text-xs text-muted-foreground tabular-nums">
+                      {new Date(inv.created_at).toLocaleString("ar-SA")} • {inv.items?.length || 0}{" "}
+                      صنف
                     </div>
                   </div>
                   <TruckIcon className="h-5 w-5 text-success" />
@@ -1141,8 +1337,8 @@ function DeliveryNotesPage() {
                 >
                   <div className="flex-1 text-start">
                     <div className="font-medium">{p.name}</div>
-                    <div className="text-xs text-muted-foreground">
-                      {p.code} • ${p.price.toFixed(2)}
+                    <div className="text-xs text-muted-foreground tabular-nums">
+                      {p.code} • {p.price.toFixed(2)}
                     </div>
                   </div>
                   <Badge variant="secondary">{PRICE_TIER_LABELS.price}</Badge>
@@ -1152,6 +1348,179 @@ function DeliveryNotesPage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      <Sheet open={Boolean(inspectedNote)} onOpenChange={(open) => !open && setInspectedNote(null)}>
+        <SheetContent side="left" className="w-full overflow-y-auto sm:max-w-lg" dir="rtl">
+          <SheetHeader>
+            <SheetTitle className="flex items-center gap-2">
+              <TruckIcon className="size-4 text-primary" />
+              <span>إذن تسليم #{inspectedNote?.number}</span>
+            </SheetTitle>
+            <SheetDescription>
+              {inspectedNote?.customer_name || "نقدي"} ·{" "}
+              {inspectedNote?.delivery_date ||
+                (inspectedNote?.created_at
+                  ? new Date(inspectedNote.created_at).toLocaleDateString("ar-SA")
+                  : "")}
+            </SheetDescription>
+          </SheetHeader>
+          {inspectedNote && (
+            <div className="mt-4 space-y-4 text-sm">
+              <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-border bg-muted/30 p-3 text-xs">
+                <div>
+                  <div className="text-muted-foreground">الحالة</div>
+                  <div className="mt-1">
+                    <Badge
+                      className={
+                        DELIVERY_STATUSES.find((s) => s.value === inspectedNote.status)?.color ||
+                        "bg-muted text-muted-foreground"
+                      }
+                    >
+                      {DELIVERY_STATUSES.find((s) => s.value === inspectedNote.status)?.label ||
+                        inspectedNote.status}
+                    </Badge>
+                  </div>
+                </div>
+                <div>
+                  <div className="text-muted-foreground">إجمالي الكميات</div>
+                  <div className="mt-1 text-base font-bold tabular-nums">
+                    {formatNumber(inspectedNote.total_qty || 0)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-muted-foreground">السائق والمركبة</div>
+                  <div className="mt-0.5 font-medium">
+                    {inspectedNote.driver_name || "—"}{" "}
+                    {inspectedNote.vehicle_no ? `(${inspectedNote.vehicle_no})` : ""}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-muted-foreground">المستودع</div>
+                  <div className="mt-0.5 font-medium">
+                    {warehouses.find((w) => w.id === inspectedNote.warehouse_id)?.name || "—"}
+                  </div>
+                </div>
+                {inspectedNote.delivery_address && (
+                  <div className="col-span-2">
+                    <div className="text-muted-foreground">عنوان التسليم</div>
+                    <div className="mt-0.5 font-medium">{inspectedNote.delivery_address}</div>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <h4 className="font-bold">
+                  الأصناف ({inspectedNote.delivery_note_items?.length || 0})
+                </h4>
+                <div className="overflow-hidden rounded-lg border border-border">
+                  <table className="w-full text-xs [&_th]:bg-muted/50 [&_th]:px-2.5 [&_th]:py-2 [&_th]:text-start [&_td]:px-2.5 [&_td]:py-2">
+                    <thead>
+                      <tr className="border-b border-border">
+                        <th>الصنف</th>
+                        <th className="text-center">الكمية</th>
+                        <th className="text-end">الإجمالي</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {(inspectedNote.delivery_note_items ?? []).map((item) => {
+                        const p = productMap.get(item.product_id);
+                        return (
+                          <tr key={item.id}>
+                            <td className="font-medium">
+                              {p?.name || item.product_id}
+                              {item.note && (
+                                <div className="text-[11px] text-muted-foreground">{item.note}</div>
+                              )}
+                            </td>
+                            <td className="text-center tabular-nums">
+                              {item.quantity} {item.unit_name}
+                            </td>
+                            <td className="text-end font-semibold tabular-nums">
+                              {formatMoney(Number(item.quantity) * Number(item.unit_price_yer))}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {inspectedNote.notes && (
+                <div className="rounded-lg border border-border bg-muted/20 p-2.5 text-xs text-muted-foreground">
+                  <strong className="text-foreground">ملاحظات: </strong>
+                  {inspectedNote.notes}
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2 border-t border-border pt-3">
+                <Button
+                  size="sm"
+                  className="flex-1"
+                  onClick={() => {
+                    const target = inspectedNote;
+                    setInspectedNote(null);
+                    void openDocument(target);
+                  }}
+                >
+                  <Edit className="size-3.5 me-1.5" />
+                  فتح في المحرر
+                </Button>
+                {(() => {
+                  const shareText = [
+                    `إذن تسليم #${inspectedNote.number}`,
+                    `العميل: ${inspectedNote.customer_name || "نقدي"}`,
+                    `التاريخ: ${inspectedNote.delivery_date || ""}`,
+                    inspectedNote.driver_name ? `السائق: ${inspectedNote.driver_name}` : "",
+                    `عدد الأصناف: ${inspectedNote.total_qty || 0}`,
+                    `إجمالي القيمة: ${formatMoney(inspectedNote.subtotal_yer || 0)}`,
+                  ]
+                    .filter(Boolean)
+                    .join("\n");
+                  return (
+                    <>
+                      <Button asChild size="sm" variant="outline">
+                        <a
+                          href={buildWhatsAppUrl(shareText)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <MessageSquare className="size-3.5 me-1.5 text-success" />
+                          واتساب
+                        </a>
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(shareText);
+                          toast.success("تم نسخ ملخص إذن التسليم");
+                        }}
+                      >
+                        <Copy className="size-3.5 me-1.5" />
+                        نسخ
+                      </Button>
+                    </>
+                  );
+                })()}
+                {inspectedNote.source_invoice_id && canPage("sales") && (
+                  <Button asChild size="sm" variant="outline" className="w-full">
+                    <Link
+                      to="/documents_review"
+                      search={{ tab: "sales", documentId: inspectedNote.source_invoice_id }}
+                    >
+                      عرض الفاتورة المرتبطة
+                      <ExternalLink className="size-3.5 ms-1.5" />
+                    </Link>
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+        </SheetContent>
+      </Sheet>
+      {confirmDialog}
     </AppShell>
   );
 }

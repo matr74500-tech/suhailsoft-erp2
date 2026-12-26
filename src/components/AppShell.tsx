@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useLocation } from "@tanstack/react-router";
+import type { FileRouteTypes } from "@/routeTree.gen";
 import { pageForPath } from "@/lib/permissions";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Select,
   SelectContent,
@@ -19,23 +22,39 @@ import {
   Search,
   Menu,
   X,
-  Grid,
-  List,
-  Maximize,
-  Minimize,
-  HelpCircle,
   Keyboard,
   ChevronDown,
   Building2,
+  PanelRightClose,
+  PanelRightOpen,
+  LayoutDashboard,
+  LayoutGrid,
+  ShoppingCart,
+  Truck,
+  Boxes,
+  Wallet,
+  Scale,
+  ChartNoAxesCombined,
+  Settings,
+  ArrowUpLeft,
+  Clock,
+  Maximize2,
+  Minimize2,
+  type LucideIcon,
 } from "lucide-react";
 import { APP_NAV as NAV, ADMIN_ONLY } from "@/components/app-navigation";
 import { fetchBranches, getCurrentBranchId, setCurrentBranchId, type Branch } from "@/lib/branches";
 import {
   SECTIONS,
+  SECTION_DETAILS,
+  isModuleSectionId,
   sectionForPath,
+  sectionHubPath,
   accountingSubgroup,
   accountingSubgroupOrder,
+  type SectionId,
 } from "@/lib/app-sections";
+import { useRecentPages } from "@/hooks/use-recent-pages";
 import { cn } from "@/lib/utils";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { useTranslation } from "@/lib/i18n";
@@ -50,6 +69,19 @@ import { OfflineQueue } from "@/components/OfflineQueue";
 import { NotificationBell } from "@/components/notification-bell";
 import { NotificationDrawer } from "@/components/notification-drawer";
 
+const SECTION_ICONS: Record<SectionId, LucideIcon> = {
+  home: LayoutDashboard,
+  sales: ShoppingCart,
+  purchases: Truck,
+  inventory: Boxes,
+  finance: Wallet,
+  accounting: Scale,
+  reports: ChartNoAxesCombined,
+  settings: Settings,
+};
+
+const SIDEBAR_STORAGE_KEY = "erp_sidebar_collapsed";
+
 interface AppShellProps {
   title?: string;
   requiredRoles?: Role[];
@@ -59,7 +91,7 @@ interface AppShellProps {
 }
 
 export function AppShellFn(props: AppShellProps) {
-  const { title, requiredRoles, children, searchContent } = props;
+  const { title, children, searchContent } = props;
   const { session, loading, username, roles: myRoles, canPage, can, signOut } = useAuth();
   const { dir, t } = useTranslation();
   const searchLabel = searchContent ? t("globalSearch") : t("search");
@@ -69,7 +101,20 @@ export function AppShellFn(props: AppShellProps) {
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [wipeLocal, setWipeLocal] = useState(true);
   const [navOpen, setNavOpen] = useState(false);
+  const [navQuery, setNavQuery] = useState("");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return typeof window !== "undefined" && localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [isDesktop, setIsDesktop] = useState<boolean>(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+    return window.matchMedia("(min-width: 1024px)").matches;
+  });
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [branchesLoading, setBranchesLoading] = useState(true);
@@ -77,6 +122,23 @@ export function AppShellFn(props: AppShellProps) {
   const [expandedGroups, setExpandedGroups] = useState<string[]>(() => [
     sectionForPath(location.pathname),
   ]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    setIsDesktop(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SIDEBAR_STORAGE_KEY, sidebarCollapsed ? "1" : "0");
+    } catch {
+      // ignore storage errors
+    }
+  }, [sidebarCollapsed]);
 
   useEffect(() => {
     if (!loading && !session) navigate({ to: "/login" });
@@ -91,18 +153,58 @@ export function AppShellFn(props: AppShellProps) {
     if (prevPath.current !== location.pathname) {
       prevPath.current = location.pathname;
       setNavOpen(false);
+      setSwitcherOpen(false);
       setExpandedGroups((current) => [...new Set([...current, sectionForPath(location.pathname)])]);
     }
   }, [location.pathname]);
 
   useEffect(() => {
-    if (!navOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setNavOpen(false);
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && navOpen) setNavOpen(false);
+      const target = e.target;
+      const isTyping =
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (isTyping) return;
+      if (!e.altKey && !e.ctrlKey && !e.metaKey && e.key === "?") {
+        e.preventDefault();
+        setShortcutsOpen((open) => !open);
+        return;
+      }
+      if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      const key = e.key.toLowerCase();
+      if (key === "h") {
+        e.preventDefault();
+        void navigate({ to: "/" });
+      } else if (key === "m") {
+        e.preventDefault();
+        setSwitcherOpen((open) => !open);
+      } else if (key === "b") {
+        e.preventDefault();
+        setSidebarCollapsed((c) => !c);
+      } else if (key === "1" && canPage("sales")) {
+        e.preventDefault();
+        void navigate({ to: "/sales/pos" as FileRouteTypes["to"] });
+      } else if (key === "2" && canPage("sales")) {
+        e.preventDefault();
+        void navigate({ to: "/sales/invoice" as FileRouteTypes["to"] });
+      } else if (key === "3" && canPage("documents_review")) {
+        e.preventDefault();
+        void navigate({ to: "/documents_review" });
+      } else if (key === "4" && canPage("inventory")) {
+        e.preventDefault();
+        void navigate({ to: "/inventory", search: { q: undefined } });
+      } else if (key === "5" && canPage("cash")) {
+        e.preventDefault();
+        void navigate({ to: "/cash" });
+      }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [navOpen]);
+    window.addEventListener("keydown", onGlobalKey);
+    return () => window.removeEventListener("keydown", onGlobalKey);
+  }, [navOpen, navigate, canPage]);
 
   useEffect(() => {
     let mounted = true;
@@ -125,6 +227,76 @@ export function AppShellFn(props: AppShellProps) {
     };
   }, [session]);
 
+  const normalizedNavQuery = navQuery.trim().toLowerCase();
+
+  const groups = useMemo(() => {
+    return SECTIONS.map((section) => ({
+      ...section,
+      items: NAV.filter((item) => {
+        if (sectionForPath(item.to) !== section.id) return false;
+        if (!canPage(pageForPath(item.to))) return false;
+        if (ADMIN_ONLY.includes(item.to) && !can("admin")) return false;
+        if (normalizedNavQuery) {
+          return (
+            item.label.toLowerCase().includes(normalizedNavQuery) ||
+            section.label.toLowerCase().includes(normalizedNavQuery)
+          );
+        }
+        return true;
+      }).sort((a, b) =>
+        section.id === "accounting"
+          ? accountingSubgroupOrder(a.to) - accountingSubgroupOrder(b.to)
+          : 0,
+      ),
+    })).filter((section) => section.items.length > 0);
+  }, [canPage, can, normalizedNavQuery]);
+
+  const currentSection = SECTIONS.find(
+    (section) => section.id === sectionForPath(location.pathname),
+  );
+  const sectionHubMatch = location.pathname.match(/^\/sections\/([^/]+)$/);
+  const sectionHubId = sectionHubMatch?.[1];
+  const allowed = sectionHubId
+    ? groups.some((g) => g.id === sectionHubId)
+    : canPage(pageForPath(location.pathname)) &&
+      (!ADMIN_ONLY.includes(location.pathname) || can("admin"));
+
+  const resolvedTitle =
+    title ||
+    (sectionHubId ? currentSection?.label : undefined) ||
+    NAV.find((item) => item.to === location.pathname)?.label ||
+    t("dashboard");
+
+  const { pages: recentPages, removePage: removeRecentPage } = useRecentPages(
+    !loading && session && allowed && location.pathname !== "/"
+      ? {
+          to: location.pathname,
+          label: resolvedTitle,
+          sectionId: currentSection?.id ?? "home",
+        }
+      : null,
+  );
+
+  const visibleRecentPages = useMemo(
+    () =>
+      recentPages.filter((entry) => {
+        if (entry.to === "/") return false;
+        const hub = entry.to.match(/^\/sections\/([^/]+)$/)?.[1];
+        if (hub) return groups.some((g) => g.id === hub);
+        return canPage(pageForPath(entry.to)) && (!ADMIN_ONLY.includes(entry.to) || can("admin"));
+      }),
+    [recentPages, groups, canPage, can],
+  );
+
+  const scopedSidebarGroups = useMemo(() => {
+    if (normalizedNavQuery || !currentSection || currentSection.id === "home") {
+      return groups;
+    }
+    const activeGroup = groups.find((g) => g.id === currentSection.id);
+    if (!activeGroup) return groups;
+    return [activeGroup, ...groups.filter((g) => g.id !== currentSection.id)];
+  }, [groups, currentSection, normalizedNavQuery]);
+
   if (loading || !session) {
     return (
       <div className="flex min-h-screen items-center justify-center">
@@ -133,311 +305,771 @@ export function AppShellFn(props: AppShellProps) {
     );
   }
 
-  const allowed =
-    canPage(pageForPath(location.pathname)) &&
-    (!ADMIN_ONLY.includes(location.pathname) || can("admin"));
-
-  const currentSection = SECTIONS.find(
-    (section) => section.id === sectionForPath(location.pathname),
-  );
-  const groups = SECTIONS.map((section) => ({
-    ...section,
-    items: NAV.filter(
-      (item) =>
-        sectionForPath(item.to) === section.id &&
-        canPage(pageForPath(item.to)) &&
-        (!ADMIN_ONLY.includes(item.to) || can("admin")),
-    ).sort((a, b) =>
-      section.id === "accounting"
-        ? accountingSubgroupOrder(a.to) - accountingSubgroupOrder(b.to)
-        : 0,
-    ),
-  })).filter((section) => section.items.length > 0);
+  const pageTitle = resolvedTitle;
+  const railMode = isDesktop && sidebarCollapsed;
+  const sidebarInteractive = isDesktop || navOpen;
+  const userInitial = (username?.trim()?.[0] || "م").toUpperCase();
+  const isFocusRoute =
+    location.pathname === "/sales/pos" ||
+    location.pathname === "/sales/quick" ||
+    location.pathname === "/sales/invoice";
 
   return (
-    <div dir={dir} className="min-h-screen bg-background print:block">
+    <div dir={dir} className="min-h-screen bg-background print:block lg:flex">
+      {/* Mobile Drawer Backdrop */}
       <div
-        className={`no-print fixed inset-0 z-50 bg-scrim backdrop-blur-sm transition-opacity duration-300 print:hidden ${
+        className={`no-print fixed inset-0 z-50 bg-scrim backdrop-blur-xs transition-opacity duration-200 print:hidden lg:hidden ${
           navOpen ? "opacity-100" : "pointer-events-none opacity-0"
         }`}
         onClick={() => setNavOpen(false)}
         aria-hidden
       />
 
+      {/* Persistent Desktop ERP Sidebar / Mobile Slide-over Drawer */}
       <aside
-        className={`no-print fixed inset-y-0 start-0 z-50 flex flex-col border-e border-sidebar-border bg-sidebar text-sidebar-foreground shadow-elevated transition-transform duration-300 ease-out print:hidden ${
-          navOpen ? "translate-x-0" : "ltr:-translate-x-full rtl:translate-x-full"
-        } w-80 max-w-[calc(100vw-2rem)]`}
+        className={cn(
+          "no-print fixed inset-y-0 start-0 z-50 flex flex-col border-e border-sidebar-border bg-sidebar text-sidebar-foreground transition-transform duration-200 ease-out print:hidden",
+          "w-72 max-w-[calc(100vw-2rem)] shadow-elevated",
+          navOpen ? "translate-x-0" : "ltr:-translate-x-full rtl:translate-x-full",
+          "lg:sticky lg:top-0 lg:z-40 lg:h-dvh lg:shrink-0 lg:translate-x-0 lg:shadow-none lg:transition-[width] lg:duration-200",
+          sidebarCollapsed ? "lg:w-[68px]" : "lg:w-64",
+        )}
         id="erp-navigation"
-        aria-hidden={!navOpen}
-        inert={!navOpen}
+        aria-hidden={!sidebarInteractive}
+        inert={!sidebarInteractive}
       >
         <div className="flex h-full w-full flex-col">
-          <div className="flex items-center gap-2 border-b border-sidebar-border bg-secondary/40 px-4 py-3">
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2 font-display text-xl font-bold ">
-                <span className="text-primary">مخزوني</span>
-                <span className="opacity-50">ERP</span>
-              </div>
-              <div className="text-xs text-muted-foreground font-medium">
-                نقاط البيع وإدارة المخزون
-              </div>
-            </div>
+          {/* Brand Header */}
+          <div
+            className={cn(
+              "flex h-14 shrink-0 items-center gap-2 border-b border-sidebar-border px-3",
+              railMode && "lg:justify-center lg:px-2",
+            )}
+          >
+            <Link
+              to="/"
+              className={cn("flex min-w-0 flex-1 items-center gap-2.5", railMode && "lg:flex-none")}
+              title="مخزوني ERP"
+            >
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground">
+                م
+              </span>
+              {!railMode && (
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline gap-1 font-display text-base font-bold leading-none">
+                    <span className="text-foreground">مخزوني</span>
+                    <span className="text-xs font-semibold text-primary">ERP</span>
+                  </div>
+                  <div className="mt-0.5 truncate text-[11px] font-medium text-muted-foreground">
+                    إدارة ومحاسبة
+                  </div>
+                </div>
+              )}
+            </Link>
             <Button
               variant="ghost"
               size="icon"
               onClick={() => setNavOpen(false)}
-              className="rounded-lg p-2 hover:bg-accent"
+              className="size-8 rounded-md lg:hidden"
               aria-label="إغلاق القائمة"
             >
-              <X className="size-5" />
+              <X className="size-4" />
             </Button>
           </div>
-          <nav
-            aria-label="صفحات التطبيق"
-            className="app-navigation flex-1 overflow-y-auto p-3 flex flex-col gap-1"
-          >
-            {groups.map((group) => {
-              const expanded = group.id === "home" || expandedGroups.includes(group.id);
-              return (
-                <section key={group.id} className="mb-1">
-                  {group.id !== "home" && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedGroups((current) =>
-                          current.includes(group.id)
-                            ? current.filter((id) => id !== group.id)
-                            : [...current, group.id],
-                        )
-                      }
-                      aria-expanded={expanded}
-                      className="flex w-full items-center justify-between min-h-10 rounded-lg px-3 py-2 text-start text-sm font-bold text-sidebar-foreground hover:bg-sidebar-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-                    >
-                      <span>{group.label}</span>
-                      <ChevronDown
-                        className={cn("size-4 transition-transform", expanded && "rotate-180")}
-                      />
-                    </button>
-                  )}
-                  {expanded && (
-                    <div className="space-y-0.5">
-                      {group.items.map((item, index) => (
-                        <div key={item.to}>
-                          {(() => {
-                            const subgroup =
-                              group.id === "accounting"
-                                ? accountingSubgroup(item.to)
-                                : group.id === "sales"
-                                  ? item.subgroup
-                                  : undefined;
-                            const previous = group.items[index - 1];
-                            const previousGroup =
-                              previous &&
-                              (group.id === "accounting"
-                                ? accountingSubgroup(previous.to)
-                                : group.id === "sales"
-                                  ? previous.subgroup
-                                  : undefined);
-                            return subgroup && subgroup !== previousGroup ? (
-                              <h3 className="px-3 pb-1 pt-3 text-xs font-semibold text-muted-foreground">
-                                {subgroup}
-                              </h3>
-                            ) : null;
-                          })()}
-                          <Link
-                            key={item.to}
-                            to={item.to}
-                            activeOptions={{ exact: true }}
-                            className={cn(
-                              "flex items-center min-h-10 border-s-2 border-transparent gap-3 rounded-md px-3 py-2 text-sm font-medium whitespace-normal transition-colors",
-                              location.pathname === item.to
-                                ? "border-s-sidebar-primary bg-sidebar-accent text-sidebar-accent-foreground font-bold"
-                                : "hover:bg-sidebar-accent text-sidebar-foreground",
-                            )}
-                            aria-current={location.pathname === item.to ? "page" : undefined}
-                          >
-                            <item.icon className="size-5 shrink-0" />
-                            <span>{item.label}</span>
-                          </Link>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </section>
-              );
-            })}
-          </nav>
-          <div className="flex items-center gap-2 border-t border-sidebar-border bg-secondary/40 p-3">
-            <div className="flex-1 min-w-0">
-              <div className="font-semibold text-sm truncate text-sidebar-foreground">
-                {username}
-              </div>
-              <div className="text-xs text-muted-foreground font-medium truncate">
-                {myRoles.map((r) => ROLE_LABELS[r]).join("، ")}
+
+          {/* Quick Nav Search */}
+          {!railMode && (
+            <div className="shrink-0 border-b border-sidebar-border/70 px-2.5 py-2">
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <Input
+                  type="search"
+                  value={navQuery}
+                  onChange={(e) => setNavQuery(e.target.value)}
+                  placeholder="انتقال سريع لشاشة…"
+                  aria-label="تصفية القائمة الجانبية"
+                  className="h-8 bg-background/70 ps-8 pe-7 text-xs shadow-none"
+                />
+                {navQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setNavQuery("")}
+                    aria-label="مسح البحث"
+                    className="absolute end-1.5 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="size-3" />
+                  </button>
+                )}
               </div>
             </div>
+          )}
+
+          {/* Navigation Groups — Active Module Scoped First */}
+          <nav
+            aria-label="صفحات التطبيق"
+            className={cn(
+              "app-navigation flex flex-1 flex-col gap-0.5 overflow-y-auto px-2 py-2",
+              railMode && "lg:items-center lg:gap-1",
+            )}
+          >
+            {!railMode && !normalizedNavQuery && currentSection && currentSection.id !== "home" && (
+              <Link
+                to={sectionHubPath(currentSection.id) as FileRouteTypes["to"]}
+                className={cn(
+                  "mb-1.5 flex items-center justify-between rounded-lg border px-2.5 py-2 text-xs font-bold transition-colors",
+                  sectionHubId === currentSection.id
+                    ? "border-primary/45 bg-primary/10 text-primary"
+                    : "border-border bg-background/70 text-foreground hover:border-primary/40 hover:bg-primary/5 hover:text-primary",
+                )}
+              >
+                <span className="truncate">بوابة {currentSection.label}</span>
+                <ArrowUpLeft className="size-3.5 shrink-0" aria-hidden="true" />
+              </Link>
+            )}
+
+            {scopedSidebarGroups.length === 0 ? (
+              <div className="px-2 py-6 text-center text-xs text-muted-foreground">
+                لا توجد شاشات مطابقة
+              </div>
+            ) : (
+              scopedSidebarGroups.map((group, groupIndex) => {
+                const GroupIcon = SECTION_ICONS[group.id];
+                const isHome = group.id === "home";
+                const isActiveSection = currentSection?.id === group.id;
+                const expanded =
+                  isHome || Boolean(normalizedNavQuery) || expandedGroups.includes(group.id);
+                const hasActiveChild = group.items.some((i) => i.to === location.pathname);
+                const showOtherDivider =
+                  !railMode &&
+                  !normalizedNavQuery &&
+                  currentSection &&
+                  currentSection.id !== "home" &&
+                  groupIndex === 1;
+
+                if (railMode) {
+                  const firstTarget = group.items[0]?.to ?? "/";
+                  return (
+                    <Link
+                      key={group.id}
+                      to={firstTarget as FileRouteTypes["to"]}
+                      title={group.label}
+                      aria-label={group.label}
+                      onClick={() => {
+                        setSidebarCollapsed(false);
+                        setExpandedGroups((cur) => [...new Set([...cur, group.id])]);
+                      }}
+                      className={cn(
+                        "flex size-10 items-center justify-center rounded-lg transition-colors",
+                        hasActiveChild || isActiveSection
+                          ? "bg-primary/12 text-primary"
+                          : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
+                      )}
+                    >
+                      <GroupIcon className="size-4.5" />
+                    </Link>
+                  );
+                }
+
+                return (
+                  <section key={group.id} className="mb-0.5">
+                    {showOtherDivider && (
+                      <div className="mx-1.5 my-2 flex items-center gap-2 text-[11px] font-semibold text-muted-foreground">
+                        <span className="h-px flex-1 bg-sidebar-border" />
+                        <span>أقسام أخرى</span>
+                        <span className="h-px flex-1 bg-sidebar-border" />
+                      </div>
+                    )}
+                    {!isHome && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedGroups((current) =>
+                            current.includes(group.id)
+                              ? current.filter((id) => id !== group.id)
+                              : [...current, group.id],
+                          )
+                        }
+                        aria-expanded={expanded}
+                        className={cn(
+                          "flex min-h-9 w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-start text-[13px] font-bold transition-colors focus-visible:outline-2 focus-visible:outline-primary",
+                          hasActiveChild || isActiveSection
+                            ? "text-primary hover:bg-sidebar-accent"
+                            : "text-sidebar-foreground hover:bg-sidebar-accent",
+                        )}
+                      >
+                        <GroupIcon
+                          className={cn(
+                            "size-4 shrink-0",
+                            hasActiveChild || isActiveSection
+                              ? "text-primary"
+                              : "text-muted-foreground",
+                          )}
+                          aria-hidden="true"
+                        />
+                        <span className="min-w-0 flex-1 truncate">{group.label}</span>
+                        <ChevronDown
+                          className={cn(
+                            "size-3.5 shrink-0 text-muted-foreground transition-transform duration-150",
+                            expanded && "rotate-180",
+                          )}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    )}
+                    {expanded && (
+                      <div
+                        className={cn(
+                          "space-y-0.5",
+                          !isHome && "ms-3 mt-0.5 border-s border-sidebar-border/80 ps-2",
+                        )}
+                      >
+                        {group.items.map((item, index) => {
+                          const subgroup =
+                            group.id === "accounting"
+                              ? accountingSubgroup(item.to)
+                              : group.id === "sales"
+                                ? item.subgroup
+                                : undefined;
+                          const previous = group.items[index - 1];
+                          const previousGroup =
+                            previous &&
+                            (group.id === "accounting"
+                              ? accountingSubgroup(previous.to)
+                              : group.id === "sales"
+                                ? previous.subgroup
+                                : undefined);
+                          const active = location.pathname === item.to;
+                          return (
+                            <div key={item.to}>
+                              {subgroup && subgroup !== previousGroup && !normalizedNavQuery ? (
+                                <h3 className="px-2.5 pb-0.5 pt-2 text-[11px] font-semibold text-muted-foreground">
+                                  {subgroup}
+                                </h3>
+                              ) : null}
+                              <Link
+                                to={item.to as FileRouteTypes["to"]}
+                                activeOptions={{ exact: true }}
+                                className={cn(
+                                  "flex min-h-8 items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] transition-colors",
+                                  active
+                                    ? "bg-primary/10 font-bold text-primary"
+                                    : "font-medium text-sidebar-foreground/90 hover:bg-sidebar-accent hover:text-foreground",
+                                )}
+                                aria-current={active ? "page" : undefined}
+                              >
+                                <item.icon
+                                  className={cn(
+                                    "size-4 shrink-0",
+                                    active ? "text-primary" : "text-muted-foreground",
+                                  )}
+                                  aria-hidden="true"
+                                />
+                                <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                              </Link>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                );
+              })
+            )}
+          </nav>
+
+          {/* Compact Account Footer */}
+          <div
+            className={cn(
+              "flex shrink-0 items-center gap-2 border-t border-sidebar-border bg-muted/30 px-3 py-2.5",
+              railMode && "lg:flex-col lg:gap-1.5 lg:px-1.5",
+            )}
+          >
+            <span
+              className="flex size-8 shrink-0 items-center justify-center rounded-full bg-secondary text-xs font-bold text-secondary-foreground"
+              aria-hidden="true"
+            >
+              {userInitial}
+            </span>
+            {!railMode && (
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-xs font-bold text-sidebar-foreground">{username}</div>
+                <div className="truncate text-[11px] text-muted-foreground">
+                  {myRoles.map((r) => ROLE_LABELS[r]).join("، ")}
+                </div>
+              </div>
+            )}
             <Button
               variant="ghost"
               size="icon"
               onClick={() => setLogoutOpen(true)}
-              className="rounded-lg p-2 hover:bg-accent"
+              className="size-8 shrink-0 rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
               aria-label={t("logout")}
+              title={t("logout")}
             >
-              <LogOut className="size-5" />
+              <LogOut className="size-4" />
             </Button>
           </div>
         </div>
       </aside>
 
-      <div className="no-print relative z-30 md:sticky md:top-0 print:hidden">
-        <OfflineBanner />
-        <header className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 border-b border-border bg-card px-3 py-2 shadow-control sm:flex sm:flex-wrap md:px-6">
-          <Button
-            variant="outline"
-            size="icon"
-            onClick={() => setNavOpen((open) => !open)}
-            className="shrink-0 rounded-lg"
-            aria-expanded={navOpen}
-            aria-controls="erp-navigation"
-            aria-label="فتح القائمة"
-            title="فتح القائمة"
-          >
-            <Menu className="size-5" />
-          </Button>
-          <div className="min-w-0 flex-1">
-            <div className="text-xs font-bold text-primary">{currentSection?.label}</div>
-            <h1 className="text-base font-bold leading-snug text-foreground md:text-lg">
-              {title || NAV.find((item) => item.to === location.pathname)?.label || t("dashboard")}
-            </h1>
-          </div>
-          <div className="col-span-full flex min-w-0 flex-wrap items-center gap-1.5 sm:flex-nowrap">
-            {(searchContent || canPage("inventory")) && (
+      {/* Main Content Shell */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="no-print sticky top-0 z-30 print:hidden">
+          <OfflineBanner />
+          <header className="flex min-h-14 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5 md:flex-nowrap md:px-5">
+            {/* Start Zone: Drawer/Collapse + App Switcher ⊞ + Clickable Breadcrumb */}
+            <div className="flex min-w-0 items-center gap-1.5">
               <Button
-                variant="secondary"
-                onClick={() => setSearchOpen(true)}
-                aria-label={searchLabel}
-                title={searchLabel}
-                className="shrink-0 px-2.5"
+                variant="outline"
+                size="icon"
+                onClick={() => setNavOpen((open) => !open)}
+                className="size-9 shrink-0 rounded-md lg:hidden"
+                aria-expanded={navOpen}
+                aria-controls="erp-navigation"
+                aria-label="فتح القائمة"
+                title="فتح القائمة"
               >
-                <Search />
-                <span>{searchLabel}</span>
+                <Menu className="size-4" />
               </Button>
-            )}
-            {allowed && location.pathname === "/" && canPage(pageForPath("/assistant")) && (
-              <AssistantChat key={session.user.id} launcher />
-            )}
-            <LanguageSwitcher />
-            {!branchesLoading && branches.length > 0 && (
-              <Select
-                {...(currentBranch ? { value: currentBranch.id } : {})}
-                onValueChange={(branchId) => {
-                  setCurrentBranchId(branchId);
-                  const next = branches.find((b) => b.id === branchId);
-                  if (next) {
-                    setCurrentBranch(next);
-                    window.location.reload();
-                  }
-                }}
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setSidebarCollapsed((c) => !c)}
+                className="hidden size-8 shrink-0 rounded-md text-muted-foreground hover:text-foreground lg:inline-flex"
+                aria-label={sidebarCollapsed ? "توسيع القائمة الجانبية" : "طي القائمة الجانبية"}
+                title={
+                  sidebarCollapsed
+                    ? "توسيع القائمة الجانبية (Alt+B)"
+                    : "وضع التركيز / طي القائمة (Alt+B)"
+                }
               >
-                <SelectTrigger
-                  className="min-w-0 flex-1 rounded-md sm:w-36 sm:flex-none lg:w-48"
-                  aria-label="اختيار الفرع الحالي"
-                >
-                  <Building2 className="size-4 shrink-0" />
-                  <SelectValue placeholder={t("branchSelector")} />
-                </SelectTrigger>
-                <SelectContent>
-                  {branches.map((branch) => (
-                    <SelectItem key={branch.id} value={branch.id}>
-                      {branch.name} ({branch.code})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-            <NotificationBell />
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={() => setShortcutsOpen(true)}
-              className="rounded-lg hover:bg-accent"
-              aria-label="اختصارات لوحة المفاتيح"
-              title="اختصارات لوحة المفاتيح"
-            >
-              <Keyboard className="size-5" />
-            </Button>
-          </div>
-        </header>
-      </div>
+                {sidebarCollapsed ? (
+                  <PanelRightOpen className="size-4" />
+                ) : (
+                  <PanelRightClose className="size-4" />
+                )}
+              </Button>
 
-      <main className="app-workspace mx-auto w-full max-w-[1600px] p-4 md:p-6 print:p-0 print:max-w-none min-h-[calc(100dvh-4rem)]">
-        <OfflineQueue />
-        {canPage("alerts") && <LowStockWatcher />}
-        {searchOpen &&
-          (searchContent ? (
-            <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
-              <DialogContent className="max-w-2xl" aria-describedby={undefined}>
+              {/* App Switcher Popover (Odoo / Global ERP Standard) */}
+              {allowed && groups.length > 0 && (
+                <Popover open={switcherOpen} onOpenChange={setSwitcherOpen}>
+                  <PopoverTrigger asChild>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      aria-label="مبدّل الأقسام"
+                      title="مبدّل الأقسام السريع (Alt+M)"
+                      className="h-8 shrink-0 gap-1.5 whitespace-nowrap rounded-md border-border bg-muted/35 px-2 text-xs font-semibold text-foreground shadow-none hover:bg-muted"
+                    >
+                      <LayoutGrid className="size-3.5 text-primary" aria-hidden="true" />
+                      <span className="hidden sm:inline">الأقسام</span>
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    align="start"
+                    sideOffset={6}
+                    className="w-[340px] p-3 sm:w-[430px]"
+                  >
+                    <div className="mb-2 flex items-center justify-between border-b border-border pb-2">
+                      <div>
+                        <div className="text-xs font-bold text-foreground">بوابات أقسام النظام</div>
+                        <div className="text-[11px] text-muted-foreground">
+                          انتقال فوري إلى أي وحدة أو قسم رئيسي
+                        </div>
+                      </div>
+                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                        Alt+M
+                      </kbd>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {groups.map((group) => {
+                        const GroupIcon = SECTION_ICONS[group.id];
+                        const isActive = currentSection?.id === group.id;
+                        const detail = isModuleSectionId(group.id)
+                          ? SECTION_DETAILS[group.id]
+                          : null;
+                        return (
+                          <Link
+                            key={group.id}
+                            to={sectionHubPath(group.id) as FileRouteTypes["to"]}
+                            onClick={() => setSwitcherOpen(false)}
+                            className={cn(
+                              "group flex items-center gap-2.5 rounded-lg border p-2 text-start transition-colors",
+                              isActive
+                                ? "border-primary/45 bg-primary/8"
+                                : "border-border bg-card hover:border-primary/35 hover:bg-muted/40",
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                "flex size-8 shrink-0 items-center justify-center rounded-md",
+                                detail ? detail.tone : "bg-secondary text-primary",
+                              )}
+                              aria-hidden="true"
+                            >
+                              <GroupIcon className="size-4" />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-xs font-bold text-foreground group-hover:text-primary">
+                                {group.label}
+                              </div>
+                              <div className="text-[11px] text-muted-foreground tabular-nums">
+                                {group.items.length} شاشة
+                              </div>
+                            </div>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              )}
+
+              <nav aria-label="مسار التصفح" className="flex min-w-0 items-baseline gap-1.5 ps-0.5">
+                {location.pathname !== "/" && (
+                  <>
+                    <Link
+                      to="/"
+                      className="hidden whitespace-nowrap text-xs font-medium text-muted-foreground transition-colors hover:text-primary sm:inline"
+                    >
+                      الرئيسية
+                    </Link>
+                    <span className="hidden text-xs text-muted-foreground/60 sm:inline" aria-hidden>
+                      /
+                    </span>
+                  </>
+                )}
+                {currentSection &&
+                  currentSection.id !== "home" &&
+                  currentSection.label !== pageTitle && (
+                    <>
+                      <Link
+                        to={sectionHubPath(currentSection.id) as FileRouteTypes["to"]}
+                        className="hidden whitespace-nowrap text-xs font-medium text-muted-foreground transition-colors hover:text-primary sm:inline"
+                      >
+                        {currentSection.label}
+                      </Link>
+                      <span
+                        className="hidden text-xs text-muted-foreground/60 sm:inline"
+                        aria-hidden
+                      >
+                        /
+                      </span>
+                    </>
+                  )}
+                <h1 className="truncate text-sm font-bold text-foreground sm:text-base">
+                  {pageTitle}
+                </h1>
+              </nav>
+            </div>
+
+            {/* End Zone: Context & Lookup | Utility Controls */}
+            <div className="flex min-w-0 items-center gap-1.5">
+              {(searchContent || canPage("inventory")) && (
+                <Button
+                  variant="outline"
+                  onClick={() => setSearchOpen(true)}
+                  aria-label={searchLabel}
+                  title={searchLabel}
+                  className="h-8 shrink-0 gap-2 whitespace-nowrap rounded-md border-border bg-muted/40 px-2.5 text-xs font-medium text-muted-foreground shadow-none hover:bg-muted hover:text-foreground sm:w-44 sm:justify-between md:w-52"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <Search className="size-3.5" />
+                    <span>{searchLabel}</span>
+                  </span>
+                  <kbd className="hidden rounded border border-border bg-card px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline">
+                    ⌘K
+                  </kbd>
+                </Button>
+              )}
+              {!branchesLoading && branches.length > 0 && (
+                <Select
+                  {...(currentBranch ? { value: currentBranch.id } : {})}
+                  onValueChange={(branchId) => {
+                    setCurrentBranchId(branchId);
+                    const next = branches.find((b) => b.id === branchId);
+                    if (next) {
+                      setCurrentBranch(next);
+                      window.location.reload();
+                    }
+                  }}
+                >
+                  <SelectTrigger
+                    className="h-8 w-32 rounded-md border-border bg-card text-xs font-medium text-foreground shadow-none sm:w-36 lg:w-44"
+                    aria-label="اختيار الفرع الحالي"
+                  >
+                    <Building2 className="size-3.5 shrink-0 text-muted-foreground" />
+                    <SelectValue placeholder={t("branchSelector")} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {branches.map((branch) => (
+                      <SelectItem key={branch.id} value={branch.id}>
+                        {branch.name} ({branch.code})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+
+              <span
+                className="mx-0.5 hidden h-4 w-px bg-border sm:inline-block"
+                aria-hidden="true"
+              />
+
+              {allowed && location.pathname === "/" && canPage(pageForPath("/assistant")) && (
+                <AssistantChat key={session.user.id} launcher />
+              )}
+              <NotificationBell />
+              <LanguageSwitcher />
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setShortcutsOpen(true)}
+                className="hidden size-8 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground sm:inline-flex"
+                aria-label="اختصارات لوحة المفاتيح"
+                title="اختصارات لوحة المفاتيح (?)"
+              >
+                <Keyboard className="size-4" />
+              </Button>
+            </div>
+          </header>
+
+          {/* Single Slim Workspace Context & Recent-Screens Strip */}
+          {allowed &&
+            (visibleRecentPages.length > 0 ||
+              (currentSection && currentSection.id !== "home") ||
+              isFocusRoute) && (
+              <div className="flex min-h-9 items-center justify-between gap-2 border-b border-border bg-muted/20 px-3 py-1 md:px-5">
+                <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+                  {currentSection && currentSection.id !== "home" && (
+                    <Link
+                      to={sectionHubPath(currentSection.id) as FileRouteTypes["to"]}
+                      className={cn(
+                        "inline-flex h-6.5 shrink-0 items-center gap-1 whitespace-nowrap rounded border px-2 text-[11px] font-bold transition-colors",
+                        sectionHubId === currentSection.id
+                          ? "border-primary/40 bg-primary/10 text-primary"
+                          : "border-border bg-card text-foreground hover:border-primary/40 hover:text-primary",
+                      )}
+                    >
+                      بوابة {currentSection.label}
+                    </Link>
+                  )}
+
+                  {visibleRecentPages.length > 0 && (
+                    <>
+                      {currentSection && currentSection.id !== "home" && (
+                        <span className="h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />
+                      )}
+                      <span className="hidden shrink-0 items-center gap-1 text-[11px] text-muted-foreground md:inline-flex">
+                        <Clock className="size-3" aria-hidden="true" />
+                        الأخيرة:
+                      </span>
+                      <nav aria-label="الشاشات الأخيرة" className="flex items-center gap-1">
+                        {visibleRecentPages.map((tab) => {
+                          const isCurrent = location.pathname === tab.to;
+                          return (
+                            <div
+                              key={tab.to}
+                              className={cn(
+                                "inline-flex h-6.5 shrink-0 items-center rounded border text-[11px] transition-colors",
+                                isCurrent
+                                  ? "border-primary/40 bg-card font-bold text-primary"
+                                  : "border-transparent bg-transparent font-medium text-muted-foreground hover:border-border hover:bg-card/80 hover:text-foreground",
+                              )}
+                            >
+                              <Link
+                                to={tab.to as FileRouteTypes["to"]}
+                                className="whitespace-nowrap px-2 py-0.5"
+                              >
+                                {tab.label}
+                              </Link>
+                              {!isCurrent && (
+                                <button
+                                  type="button"
+                                  onClick={() => removeRecentPage(tab.to)}
+                                  aria-label={`إزالة ${tab.label} من الشاشات الأخيرة`}
+                                  className="pe-1.5 text-muted-foreground/70 hover:text-foreground"
+                                >
+                                  <X className="size-2.5" />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </nav>
+                    </>
+                  )}
+                </div>
+
+                {isDesktop && (
+                  <button
+                    type="button"
+                    onClick={() => setSidebarCollapsed((c) => !c)}
+                    className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground lg:inline-flex"
+                    title="وضع التركيز (Alt+B)"
+                  >
+                    {sidebarCollapsed ? (
+                      <>
+                        <Minimize2 className="size-3" aria-hidden="true" />
+                        إظهار القائمة
+                      </>
+                    ) : (
+                      <>
+                        <Maximize2 className="size-3" aria-hidden="true" />
+                        وضع التركيز
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+            )}
+        </div>
+
+        <main className="app-workspace mx-auto w-full max-w-[1600px] flex-1 p-3 pb-16 sm:p-4 sm:pb-16 md:p-5 md:pb-16 lg:pb-5 print:max-w-none print:p-0">
+          <OfflineQueue />
+          {canPage("alerts") && <LowStockWatcher />}
+          {searchOpen &&
+            (searchContent ? (
+              <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
+                <DialogContent className="max-w-2xl" aria-describedby={undefined}>
+                  <DialogHeader>
+                    <DialogTitle>{searchLabel}</DialogTitle>
+                  </DialogHeader>
+                  {searchContent(() => setSearchOpen(false))}
+                </DialogContent>
+              </Dialog>
+            ) : (
+              <GlobalSearch open={searchOpen} onOpenChange={setSearchOpen} />
+            ))}
+          <CommandPalette />
+          <NotificationDrawer open={notificationsOpen} onOpenChange={setNotificationsOpen} />
+          {shortcutsOpen && (
+            <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
+              <DialogContent className="max-h-[80vh] max-w-2xl overflow-auto">
                 <DialogHeader>
-                  <DialogTitle>{searchLabel}</DialogTitle>
+                  <DialogTitle>اختصارات لوحة المفاتيح</DialogTitle>
                 </DialogHeader>
-                {searchContent(() => setSearchOpen(false))}
+                <div className="space-y-4 p-4">
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {[
+                      { key: "⌘K", desc: "فتح شريط الأوامر (Command Palette)" },
+                      { key: "?", desc: "عرض / إخفاء دليل الاختصارات" },
+                      { key: "Alt+M", desc: "فتح مبدّل الأقسام السريع" },
+                      { key: "Alt+H", desc: "الانتقال إلى الصفحة الرئيسية" },
+                      { key: "Alt+B", desc: "وضع التركيز / طي القائمة الجانبية" },
+                      { key: "Alt+1", desc: "نقطة البيع السريعة (POS)" },
+                      { key: "Alt+2", desc: "فاتورة مبيعات مفصّلة" },
+                      { key: "Alt+3", desc: "مراجعة الفواتير والسندات" },
+                      { key: "Alt+4", desc: "الأصناف والمخزون" },
+                      { key: "Alt+5", desc: "الصندوق والإقفال اليومي" },
+                      { key: "Esc", desc: "إغلاق النوافذ / مسح السلة (POS)" },
+                      { key: "F1", desc: "اختيار عميل (POS)" },
+                      { key: "F2", desc: "التركيز على بحث الصنف (POS)" },
+                      { key: "F3", desc: "فتح شاشة الدفع (POS)" },
+                      { key: "F4", desc: "تعليق الفاتورة (POS)" },
+                      { key: "F5", desc: "ترحيل وطباعة (POS/فاتورة)" },
+                      { key: "*", desc: "مضرب الكمية + مسح باركود (POS)" },
+                      { key: "Enter", desc: "تأكيد / إضافة للسلة" },
+                    ].map((s, i) => (
+                      <div
+                        key={i}
+                        className="flex items-center justify-between gap-2 rounded-lg bg-muted/50 p-2"
+                      >
+                        <kbd className="shrink-0 rounded border bg-card px-2 py-1 font-mono text-xs">
+                          {s.key}
+                        </kbd>
+                        <span className="text-end text-xs text-muted-foreground">{s.desc}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </DialogContent>
             </Dialog>
+          )}
+          {allowed ? (
+            children
           ) : (
-            <GlobalSearch open={searchOpen} onOpenChange={setSearchOpen} />
-          ))}
-        <CommandPalette />
-        <NotificationDrawer open={notificationsOpen} onOpenChange={setNotificationsOpen} />
-        {shortcutsOpen && (
-          <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
-            <DialogContent className="max-w-2xl max-h-[80vh] overflow-auto">
-              <DialogHeader>
-                <DialogTitle>اختصارات لوحة المفاتيح</DialogTitle>
-              </DialogHeader>
-              <div className="space-y-4 p-4">
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {[
-                    { key: "⌘K", desc: "فتح شريط الأوامر (Command Palette)" },
-                    { key: "⌘/", desc: "فتح شريط الأوامر (بديل)" },
-                    { key: "Esc", desc: "إغلاق النوافذ / مسح السلة (POS)" },
-                    { key: "F1", desc: "اختيار عميل (POS)" },
-                    { key: "F2", desc: "التركيز على بحث الصنف (POS)" },
-                    { key: "F3", desc: "فتح شاشة الدفع (POS)" },
-                    { key: "F4", desc: "تعليق الفاتورة (POS)" },
-                    { key: "F5", desc: "ترحيل وطباعة (POS/فاتورة)" },
-                    { key: "1-9", desc: "اختصارات الصفحة الرئيسية" },
-                    { key: "*", desc: "مضرب الكمية + مسح باركود (POS)" },
-                    { key: "Tab", desc: "التنقل بين الحقول" },
-                    { key: "Enter", desc: "تأكيد / إضافة للسلة" },
-                  ].map((s, i) => (
-                    <div
-                      key={i}
-                      className="flex items-center justify-between p-2 bg-muted/50 rounded-lg"
-                    >
-                      <kbd className="px-2 py-1 bg-card border rounded text-sm font-mono">
-                        {s.key}
-                      </kbd>
-                      <span className="text-sm text-muted-foreground">{s.desc}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </DialogContent>
-          </Dialog>
+            <div className="rounded-xl border border-border bg-card p-12 text-center shadow-card">
+              <ShieldAlert className="mx-auto mb-3 size-12 text-destructive" />
+              <h3 className="mb-1 font-semibold">ليس لديك صلاحية للوصول إلى هذه الشاشة.</h3>
+              <p className="text-sm text-muted-foreground">
+                يرجى التواصل مع المسؤول للحصول على صلاحية عرض هذه الصفحة.
+              </p>
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Mobile Thumb-Zone Bottom Quick Bar */}
+      <nav
+        aria-label="التنقل السريع للجوال"
+        className="no-print fixed inset-x-0 bottom-0 z-30 flex h-13 items-center justify-around border-t border-border bg-card/95 px-1 backdrop-blur-md lg:hidden print:hidden"
+      >
+        <Link
+          to="/"
+          className={cn(
+            "flex min-h-[44px] min-w-[56px] flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium transition-colors",
+            location.pathname === "/" ? "text-primary font-bold" : "text-muted-foreground",
+          )}
+        >
+          <LayoutDashboard className="size-4.5" aria-hidden="true" />
+          <span>الرئيسية</span>
+        </Link>
+        {canPage(pageForPath("/sales/pos")) && (
+          <Link
+            to={"/sales/pos" as FileRouteTypes["to"]}
+            className={cn(
+              "flex min-h-[44px] min-w-[56px] flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium transition-colors",
+              location.pathname === "/sales/pos"
+                ? "text-primary font-bold"
+                : "text-muted-foreground",
+            )}
+          >
+            <ShoppingCart className="size-4.5" aria-hidden="true" />
+            <span>نقطة البيع</span>
+          </Link>
         )}
-        {allowed ? (
-          children
-        ) : (
-          <div className="rounded-xl bg-card shadow-card p-12 text-center">
-            <ShieldAlert className="mx-auto size-12 text-destructive mb-3" />
-            <h3 className="font-semibold mb-1">ليس لديك صلاحية للوصول إلى هذه الشاشة.</h3>
-            <p className="text-sm text-muted-foreground">
-              يرجى التواصل مع المسؤول للحصول على صلاحية عرض هذه الصفحة.
-            </p>
-          </div>
+        {canPage(pageForPath("/inventory")) && (
+          <Link
+            to={"/inventory" as FileRouteTypes["to"]}
+            className={cn(
+              "flex min-h-[44px] min-w-[56px] flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium transition-colors",
+              location.pathname === "/inventory"
+                ? "text-primary font-bold"
+                : "text-muted-foreground",
+            )}
+          >
+            <Boxes className="size-4.5" aria-hidden="true" />
+            <span>المخزون</span>
+          </Link>
         )}
-      </main>
+        {canPage(pageForPath("/documents_review")) && (
+          <Link
+            to="/documents_review"
+            className={cn(
+              "flex min-h-[44px] min-w-[56px] flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium transition-colors",
+              location.pathname === "/documents_review"
+                ? "text-primary font-bold"
+                : "text-muted-foreground",
+            )}
+          >
+            <Wallet className="size-4.5" aria-hidden="true" />
+            <span>المستندات</span>
+          </Link>
+        )}
+        <button
+          type="button"
+          onClick={() => setNavOpen(true)}
+          aria-label="تبديل قائمة الأقسام"
+          className="flex min-h-[44px] min-w-[56px] flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <LayoutGrid className="size-4.5" aria-hidden="true" />
+          <span>الأقسام</span>
+        </button>
+      </nav>
 
       <Dialog open={logoutOpen} onOpenChange={setLogoutOpen}>
         <DialogContent dir={dir} className="max-w-md">
@@ -450,7 +1082,7 @@ export function AppShellFn(props: AppShellProps) {
               checked={wipeLocal}
               onCheckedChange={(v) => setWipeLocal(v === true)}
             />
-            <label htmlFor="wipe-local-data" className="text-sm cursor-pointer">
+            <label htmlFor="wipe-local-data" className="cursor-pointer text-sm">
               مسح البيانات المحلية المخزنة على هذا الجهاز
             </label>
           </div>

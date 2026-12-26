@@ -1,3 +1,4 @@
+import { useConfirmDialog } from "@/components/ConfirmDialog";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -146,6 +147,7 @@ function SalesReturnsPage() {
   const [reps, setReps] = useState<SalesRep[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [invoices, setInvoices] = useState<SalesInvoice[]>([]);
+  const { confirmAction, confirmDialog } = useConfirmDialog();
   const [cart, setCart] = useState<ReturnItem[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [selectedRep, setSelectedRep] = useState<string>("");
@@ -414,7 +416,15 @@ function SalesReturnsPage() {
       return;
     }
     if (!selectedCustomer) {
-      if (!confirm("لا يوجد عميل. المتابعة؟")) return;
+      if (
+        !(await confirmAction({
+          title: "المتابعة بدون عميل محدد؟",
+          description: "سيتم تسجيل المرتجع كاسترجاع نقدي بدون ربطه بحساب عميل.",
+          confirmLabel: "متابعة",
+          variant: "warning",
+        }))
+      )
+        return;
     }
     if (!canAction("returns.manage")) {
       toast.error("غير مصرح بالترحيل");
@@ -534,12 +544,12 @@ function SalesReturnsPage() {
   return (
     <AppShell title="مرتجعات المبيعات">
       <div className="h-full flex flex-col">
-        <header className="sticky top-0 z-10 bg-card border-b p-3 flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-3">
-            <h1 className="font-bold text-xl text-destructive">مرتجعات المبيعات</h1>
+        <header className="sticky top-0 z-10 flex flex-wrap items-center gap-2.5 rounded-lg border border-border bg-card px-3 py-2">
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-lg font-bold text-destructive">مرتجعات المبيعات</h1>
             {returnNumber && (
-              <Badge variant="secondary" className="bg-danger-soft text-destructive">
-                #${returnNumber}
+              <Badge variant="secondary" className="bg-danger-soft text-destructive tabular-nums">
+                #{returnNumber}
               </Badge>
             )}
             {status === "posted" ? (
@@ -549,35 +559,43 @@ function SalesReturnsPage() {
             )}
           </div>
           <div className="flex-1" />
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" onClick={saveDraft} disabled={isSaving}>
-              <Save className="h-4 w-4 mr-1" /> حفظ مسودة
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 rounded-md border-primary/40 bg-secondary px-2.5 text-xs font-semibold text-secondary-foreground hover:bg-primary/15 hover:text-primary"
+              onClick={saveDraft}
+              disabled={isSaving}
+            >
+              <Save className="size-3.5" /> حفظ مسودة
             </Button>
             <Button
               variant="outline"
               size="sm"
+              className="h-8 rounded-md border-primary/35 bg-primary/10 px-2.5 text-xs font-semibold text-primary hover:bg-primary/20"
               onClick={() => {
                 if (returnId && returnNumber !== null) printReturn(returnId, returnNumber);
               }}
               disabled={!returnId}
             >
-              <Printer className="h-4 w-4 mr-1" /> طباعة
+              <Printer className="size-3.5" /> طباعة
             </Button>
             <Button
-              className="bg-destructive text-destructive-foreground"
+              size="sm"
+              className="h-8 rounded-md bg-destructive px-3 text-xs font-bold text-destructive-foreground shadow-xs hover:bg-destructive/90"
               onClick={postAndPrint}
               disabled={isPosting || cart.length === 0}
             >
-              <CheckCircle2 className="h-4 w-4 mr-1" /> ترحيل وطباعة
+              <CheckCircle2 className="size-3.5" /> ترحيل وطباعة
             </Button>
           </div>
         </header>
-        <main className="flex-1 overflow-auto p-4">
-          <div className="grid lg:grid-cols-3 gap-4">
-            <div className="lg:col-span-2 space-y-4">
+        <main className="flex-1 overflow-auto p-3">
+          <div className="grid gap-3 lg:grid-cols-3">
+            <div className="space-y-3 lg:col-span-2">
               <Card>
                 <CardHeader className="pb-2">
-                  <CardTitle className="text-lg">بيانات المرتجع</CardTitle>
+                  <CardTitle className="text-base">بيانات المرتجع</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-3">
                   <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
@@ -711,11 +729,11 @@ function SalesReturnsPage() {
                       className="w-full sm:w-64"
                     />
                     <Button variant="outline" onClick={() => setShowProductSearch(true)}>
-                      <Plus className="h-4 w-4 mr-1" /> إضافة صنف حر
+                      <Plus className="h-4 w-4 me-1" /> إضافة صنف حر
                     </Button>
                     {selectedCustomer && (
                       <Button variant="outline" onClick={() => setShowInvoiceSearch(true)}>
-                        <Barcode className="h-4 w-4 mr-1" /> من فاتورة
+                        <Barcode className="h-4 w-4 me-1" /> من فاتورة
                       </Button>
                     )}
                   </div>
@@ -825,7 +843,7 @@ function SalesReturnsPage() {
                       </TableBody>
                       <TableFooter>
                         <TableRow>
-                          <TableCell colSpan={4} className="font-bold text-right">
+                          <TableCell colSpan={4} className="font-bold text-start">
                             المجاميع
                           </TableCell>
                           <TableCell className="font-bold">{totals.subtotal.toFixed(2)}</TableCell>
@@ -881,36 +899,50 @@ function SalesReturnsPage() {
                 <CardContent className="space-y-2 grid grid-cols-2 gap-2">
                   <Button
                     variant="outline"
+                    size="sm"
                     onClick={saveDraft}
                     disabled={isSaving}
-                    className="col-span-2"
+                    className="col-span-2 h-8 border-primary/40 bg-secondary text-xs font-semibold text-secondary-foreground hover:bg-primary/15 hover:text-primary"
                   >
-                    <Save className="h-4 w-4 mr-1" /> حفظ مسودة
+                    <Save className="size-3.5" /> حفظ مسودة
                   </Button>
                   <Button
+                    size="sm"
                     onClick={postAndPrint}
                     disabled={isPosting || cart.length === 0}
-                    className="col-span-2 bg-destructive text-destructive-foreground"
+                    className="col-span-2 h-9 bg-destructive text-xs font-bold text-destructive-foreground shadow-xs hover:bg-destructive/90"
                   >
-                    <CheckCircle2 className="h-4 w-4 mr-1" /> ترحيل وطباعة
+                    <CheckCircle2 className="size-3.5" /> ترحيل وطباعة
                   </Button>
                   <Button
                     variant="outline"
+                    size="sm"
+                    className="h-8 border-primary/35 bg-primary/10 text-xs font-semibold text-primary hover:bg-primary/20"
                     onClick={() => {
                       if (returnId && returnNumber !== null) printReturn(returnId, returnNumber);
                     }}
                     disabled={!returnId}
                   >
-                    <Printer className="h-4 w-4 mr-1" /> طباعة
+                    <Printer className="size-3.5" /> طباعة
                   </Button>
                   <Button
-                    variant="ghost"
-                    className="col-span-2 text-destructive"
-                    onClick={() => {
-                      if (cart.length && confirm("مسح الكل؟")) resetForm();
+                    variant="outline"
+                    size="sm"
+                    className="h-8 border-destructive/35 bg-danger-soft text-xs font-semibold text-destructive hover:bg-destructive hover:text-destructive-foreground"
+                    onClick={async () => {
+                      if (
+                        cart.length &&
+                        (await confirmAction({
+                          title: "مسح المرتجع بالكامل؟",
+                          description: "سيتم حذف جميع الأصناف وإعادة ضبط النموذج.",
+                          confirmLabel: "مسح المرتجع",
+                          variant: "destructive",
+                        }))
+                      )
+                        resetForm();
                     }}
                   >
-                    <Trash2 className="h-4 w-4 mr-1" /> مسح المرتجع
+                    <Trash2 className="size-3.5" /> مسح المرتجع
                   </Button>
                 </CardContent>
               </Card>
@@ -939,7 +971,7 @@ function SalesReturnsPage() {
                   setShowCustomerDialog(false);
                 }}
               >
-                <User className="h-4 w-4 mr-2" /> نقدي
+                <User className="h-4 w-4 me-2" /> نقدي
               </Button>
               {customers
                 .filter((c) => c.name.toLowerCase().includes(searchQuery.toLowerCase()))
@@ -953,7 +985,7 @@ function SalesReturnsPage() {
                       setShowCustomerDialog(false);
                     }}
                   >
-                    <div className="flex-1 text-right">
+                    <div className="flex-1 text-start">
                       <div className="font-medium">{c.name}</div>
                       <div className="text-xs text-muted-foreground">
                         رصيد: {formatNumber(c.balance_yer || 0)}
@@ -1044,6 +1076,7 @@ function SalesReturnsPage() {
           </div>
         </DialogContent>
       </Dialog>
+      {confirmDialog}
     </AppShell>
   );
 }

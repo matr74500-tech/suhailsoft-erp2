@@ -162,22 +162,45 @@ export function searchProducts<
   return results.slice(0, options?.limit ?? 50);
 }
 
-function highlightMatch(text: string, query: string): string {
-  const normQuery = normalizeArabic(query);
-  if (!normQuery) return text;
+function escapeHtml(input: string): string {
+  return input
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
 
-  // Find the match position in original text (preserving Arabic)
+/** Splits text into safe segments so callers can highlight matches without raw HTML injection. */
+export function highlightMatchParts(
+  text: string,
+  query: string,
+): Array<{ text: string; match: boolean }> {
+  const normQuery = normalizeArabic(query);
+  if (!normQuery) return [{ text, match: false }];
+
   const normText = normalizeArabic(text);
   const idx = normText.indexOf(normQuery);
-  if (idx === -1) return text;
+  if (idx === -1) return [{ text, match: false }];
 
-  // Map back to original text (approximate)
-  // For simplicity, we'll just wrap the matching part
   const before = text.slice(0, idx);
   const match = text.slice(idx, idx + query.length);
   const after = text.slice(idx + query.length);
+  const parts: Array<{ text: string; match: boolean }> = [];
+  if (before) parts.push({ text: before, match: false });
+  if (match) parts.push({ text: match, match: true });
+  if (after) parts.push({ text: after, match: false });
+  return parts;
+}
 
-  return `${before}<mark class="bg-yellow-200 px-0.5 rounded">${match}</mark>${after}`;
+function highlightMatch(text: string, query: string): string {
+  return highlightMatchParts(text, query)
+    .map((part) =>
+      part.match
+        ? `<mark class="bg-yellow-200 px-0.5 rounded">${escapeHtml(part.text)}</mark>`
+        : escapeHtml(part.text),
+    )
+    .join("");
 }
 
 export const usernameToEmail = (u: string) =>

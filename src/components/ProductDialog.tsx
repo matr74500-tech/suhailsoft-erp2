@@ -719,7 +719,12 @@ function ProductForm({
         {canField("image_url") && (
           <label className="relative size-24 shrink-0 rounded-lg border-2 border-dashed grid place-items-center cursor-pointer overflow-hidden bg-muted">
             {image ? (
-              <img src={image} alt="" className="size-full object-cover" />
+              <img
+                src={image}
+                alt=""
+                referrerPolicy="no-referrer"
+                className="size-full object-cover"
+              />
             ) : (
               <ImagePlus className="size-7 text-muted-foreground" />
             )}
@@ -1219,7 +1224,7 @@ function ProductForm({
           )}
         </div>
       ))}
-      <div className="col-span-2 flex justify-end gap-2 pt-4 border-t border-slate-200">
+      <div className="col-span-2 flex justify-end gap-2 pt-4 border-t border-border">
         <Button
           type="button"
           variant="outline"

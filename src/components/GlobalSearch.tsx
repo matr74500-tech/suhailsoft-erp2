@@ -65,7 +65,12 @@ export function GlobalSearch({
               }}
             >
               {p.image_url ? (
-                <img src={p.image_url} alt="" className="size-10 rounded object-cover" />
+                <img
+                  src={p.image_url}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  className="size-10 rounded object-cover"
+                />
               ) : (
                 <Package className="size-10 p-2 text-muted-foreground" />
               )}

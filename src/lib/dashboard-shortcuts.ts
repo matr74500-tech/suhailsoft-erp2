@@ -6,7 +6,7 @@ import { pageForPath } from "@/lib/permissions";
 export type DashboardShortcut = {
   id: string;
   label: string;
-  to: FileRouteTypes["fullPaths"];
+  to: FileRouteTypes["to"];
   icon: string;
   group: Exclude<SectionId, "home">;
   search?: { voucher?: "receipt" | "payment"; view?: "pos" | "invoice" };
@@ -237,7 +237,7 @@ export const DASHBOARD_SHORTCUTS: DashboardShortcut[] = [
   ).map((item) => ({
     id: `page:${item.to}`,
     label: item.label,
-    to: item.to as FileRouteTypes["fullPaths"],
+    to: item.to as FileRouteTypes["to"],
     icon: item.icon.displayName ?? "FileText",
     group: sectionForPath(item.to) as Exclude<SectionId, "home">,
   })),

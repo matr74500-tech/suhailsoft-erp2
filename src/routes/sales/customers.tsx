@@ -1,3 +1,4 @@
+import { useConfirmDialog } from "@/components/ConfirmDialog";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -97,6 +98,7 @@ const CUSTOMER_TYPES = [
 function SalesCustomersPage() {
   const { canAction, session } = useAuth();
   const user = session?.user;
+  const { confirmAction, confirmDialog } = useConfirmDialog();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [reps, setReps] = useState<SalesRep[]>([]);
   const [invoices, setInvoices] = useState<SalesInvoice[]>([]);
@@ -231,7 +233,15 @@ function SalesCustomersPage() {
   }
 
   async function deleteCustomer(id: string) {
-    if (!confirm("حذف العميل؟ لا يمكن التراجع.")) return;
+    if (
+      !(await confirmAction({
+        title: "تعطيل العميل؟",
+        description: "سيتم أرشفة العميل وإخفاؤه من القائمة النشطة.",
+        confirmLabel: "تأكيد التعطيل",
+        variant: "destructive",
+      }))
+    )
+      return;
     try {
       const { error } = await supabase.rpc("archive_customer", { _id: id });
       if (error) throw new Error(error.message);
@@ -243,8 +253,8 @@ function SalesCustomersPage() {
   }
 
   function getBalanceColor(balance: number, limit: number) {
-    if (balance > limit && limit > 0) return "text-red-600";
-    if (balance > 0) return "text-green-600";
+    if (balance > limit && limit > 0) return "text-destructive";
+    if (balance > 0) return "text-success";
     return "text-muted-foreground";
   }
 
@@ -254,13 +264,13 @@ function SalesCustomersPage() {
     <AppShell>
       <div className="h-full flex flex-col">
         <header className="sticky top-0 z-10 bg-card border-b p-4 flex flex-wrap items-center gap-4">
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-3">
             <h1 className="font-bold text-2xl">إدارة العملاء</h1>
             <Badge variant="secondary">الكل: {stats.total}</Badge>
-            <Badge className="bg-green-100 text-green-700">نشط: {stats.active}</Badge>
-            <Badge className="bg-blue-100 text-blue-700">بمديونية: {stats.withBalance}</Badge>
+            <Badge className="bg-success-soft text-success">نشط: {stats.active}</Badge>
+            <Badge className="bg-info-soft text-info">بمديونية: {stats.withBalance}</Badge>
             {stats.overLimit > 0 && (
-              <Badge className="bg-red-100 text-red-700">فوق الحد: {stats.overLimit}</Badge>
+              <Badge className="bg-danger-soft text-destructive">فوق الحد: {stats.overLimit}</Badge>
             )}
           </div>
           <div className="flex-1" />
@@ -271,7 +281,7 @@ function SalesCustomersPage() {
               <CreditCard className="h-4 w-4" /> حد ائتماني: {formatNumber(stats.totalCredit)}
             </div>
             <Button onClick={openCreate} className="bg-primary text-primary-foreground">
-              <UserPlus className="h-4 w-4 mr-1" /> عميل جديد
+              <UserPlus className="h-4 w-4 me-1" /> عميل جديد
             </Button>
           </div>
         </header>
@@ -295,9 +305,9 @@ function SalesCustomersPage() {
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="text-sm text-muted-foreground">العملاء النشطون</p>
-                    <p className="text-2xl font-bold text-green-600">{stats.active}</p>
+                    <p className="text-2xl font-bold text-success tabular-nums">{stats.active}</p>
                   </div>
-                  <Activity className="h-8 w-8 text-green-600" />
+                  <Activity className="h-8 w-8 text-success" />
                 </div>
               </CardContent>
             </Card>
@@ -306,11 +316,11 @@ function SalesCustomersPage() {
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="text-sm text-muted-foreground">إجمالي المديونية</p>
-                    <p className="text-2xl font-bold text-blue-600">
+                    <p className="text-2xl font-bold text-primary tabular-nums">
                       {formatNumber(stats.totalBalance)}
                     </p>
                   </div>
-                  <DollarSign className="h-8 w-8 text-blue-600" />
+                  <DollarSign className="h-8 w-8 text-primary" />
                 </div>
               </CardContent>
             </Card>
@@ -319,11 +329,11 @@ function SalesCustomersPage() {
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="text-sm text-muted-foreground">إجمالي الحد الائتماني</p>
-                    <p className="text-2xl font-bold text-purple-600">
+                    <p className="text-2xl font-bold text-info tabular-nums">
                       {formatNumber(stats.totalCredit)}
                     </p>
                   </div>
-                  <CreditCard className="h-8 w-8 text-purple-600" />
+                  <CreditCard className="h-8 w-8 text-info" />
                 </div>
               </CardContent>
             </Card>
@@ -339,7 +349,7 @@ function SalesCustomersPage() {
                     placeholder="بحث بالاسم، الهاتف، الإيميل..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="pl-10"
+                    className="pe-10"
                   />
                 </div>
                 <Select value={filterType} onValueChange={setFilterType}>
@@ -382,7 +392,7 @@ function SalesCustomersPage() {
                       /* export */
                     }}
                   >
-                    <Download className="h-4 w-4 mr-1" /> تصدير
+                    <Download className="h-4 w-4 me-1" /> تصدير
                   </Button>
                 </div>
               </CardTitle>
@@ -455,8 +465,8 @@ function SalesCustomersPage() {
                             <Badge
                               className={
                                 c.active
-                                  ? "bg-green-100 text-green-700"
-                                  : "bg-gray-100 text-gray-700"
+                                  ? "bg-success-soft text-success"
+                                  : "bg-muted text-muted-foreground"
                               }
                             >
                               {c.active ? "نشط" : "غير نشط"}
@@ -497,7 +507,7 @@ function SalesCustomersPage() {
                                   }
                                   title="تفعيل"
                                 >
-                                  <Check className="h-4 w-4 text-green-600" />
+                                  <Check className="h-4 w-4 text-success" />
                                 </Button>
                               )}
                               <Button
@@ -505,7 +515,7 @@ function SalesCustomersPage() {
                                 size="icon"
                                 onClick={() => deleteCustomer(c.id)}
                                 title="حذف/تعطيل"
-                                className="text-red-600"
+                                className="text-destructive"
                               >
                                 <Trash2 className="h-4 w-4" />
                               </Button>
@@ -687,7 +697,7 @@ function SalesCustomersPage() {
               إلغاء
             </Button>
             <Button onClick={saveCustomer} disabled={isSaving}>
-              {isSaving ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : "حفظ"}
+              {isSaving ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : "حفظ"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -745,7 +755,7 @@ function SalesCustomersPage() {
                   <div key={inv.id} className="flex items-center justify-between p-2 border-b">
                     <div>
                       <span className="font-medium">#${inv.number}</span>{" "}
-                      <span className="text-sm text-muted-foreground ml-2">
+                      <span className="text-sm text-muted-foreground me-2">
                         ${formatNumber(inv.total_yer || 0)}
                       </span>
                     </div>
@@ -764,6 +774,7 @@ function SalesCustomersPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {confirmDialog}
     </AppShell>
   );
 }

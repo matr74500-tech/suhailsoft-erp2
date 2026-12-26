@@ -391,6 +391,13 @@ export const APP_NAV: {
     group: "المحاسبة",
     subgroup: "الإعدادات",
   },
+  {
+    to: "/accounting/reconciliation",
+    label: "لوحة المطابقة",
+    icon: ClipboardCheck,
+    group: "المحاسبة",
+    subgroup: "الإعدادات",
+  },
 
   {
     to: "/sales_reps",

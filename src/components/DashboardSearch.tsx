@@ -309,6 +309,7 @@ export function DashboardSearch({
                             <img
                               src={product.image_url}
                               alt=""
+                              referrerPolicy="no-referrer"
                               className="size-10 shrink-0 rounded object-cover"
                             />
                           ) : (
