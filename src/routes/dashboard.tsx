@@ -25,6 +25,7 @@ import {
   RotateCcw,
   CreditCard,
   WalletCards,
+  Star,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { addDaysISO, todayISO, useSystemTimezone } from "@/lib/dates";
@@ -186,17 +187,24 @@ function DashboardPage() {
         {/* Compact Executive Header + Period Filter */}
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
           <div className="min-w-0">
-            <h1 className="text-xl font-bold tracking-tight text-foreground">
+            <h1 className="text-2xl font-extrabold tracking-tight text-foreground">
               المؤشرات المالية والإدارية
             </h1>
-            <p className="text-xs text-muted-foreground tabular-nums">
-              الفترة: <span dir="ltr">{from}</span> إلى <span dir="ltr">{to}</span> · النواقص
-              والاستحقاقات تعرض الوضع الحالي
+            <p className="text-sm text-muted-foreground tabular-nums mt-1">
+              الفترة:{" "}
+              <span dir="ltr" className="font-medium">
+                {from}
+              </span>{" "}
+              إلى{" "}
+              <span dir="ltr" className="font-medium">
+                {to}
+              </span>{" "}
+              · النواقص والاستحقاقات تعرض الوضع الحالي
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <div
-              className="inline-flex items-center gap-0.5 rounded-md border border-border bg-muted/50 p-0.5"
+              className="inline-flex items-center gap-1 rounded-lg border border-border bg-muted/50 p-1"
               role="group"
               aria-label="الفترة"
             >
@@ -207,10 +215,10 @@ function DashboardPage() {
                   aria-pressed={period === key}
                   onClick={() => setPeriod(key)}
                   className={cn(
-                    "h-7 rounded px-2.5 text-xs font-semibold transition-colors",
+                    "h-8 rounded-md px-4 text-sm font-bold transition-all duration-200",
                     period === key
-                      ? "bg-card text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground",
+                      ? "bg-primary text-primary-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted",
                   )}
                 >
                   {{ today: "اليوم", week: "الأسبوع", month: "الشهر" }[key]}
@@ -449,7 +457,7 @@ function DashboardPage() {
         {kpis.recentActivity.length > 0 && (
           <section
             aria-label="الحركات الأخيرة"
-            className="rounded-lg border border-border bg-card p-4"
+            className="rounded-xl border border-border bg-card p-4 shadow-sm"
           >
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-sm font-bold text-foreground">آخر الحركات</h2>
@@ -481,15 +489,15 @@ function DashboardPage() {
                   >
                     <span
                       className={cn(
-                        "flex size-8 shrink-0 items-center justify-center rounded-md",
+                        "flex size-10 shrink-0 items-center justify-center rounded-xl",
                         toneMap[activity.type] ?? "bg-secondary text-primary",
                       )}
                       aria-hidden="true"
                     >
-                      <Icon className="size-4" />
+                      <Icon className="size-5" />
                     </span>
                     <div className="min-w-0 flex-1">
-                      <div className="truncate font-medium text-foreground">{activity.label}</div>
+                      <div className="truncate font-semibold text-foreground">{activity.label}</div>
                       {activity.customerName && (
                         <div className="truncate text-[11px] text-muted-foreground">
                           {activity.customerName}
@@ -528,8 +536,8 @@ function DashboardPage() {
                   to={shortcut.to}
                   search={shortcut.search ?? {}}
                   title={shortcut.label}
-                  icon={DollarSign}
-                  tone="bg-secondary text-primary"
+                  icon={Star}
+                  tone="bg-warning-soft text-warning-foreground"
                 />
               ))}
             </div>
@@ -608,17 +616,17 @@ function QuickActionLink({
     <Link
       to={to}
       search={search}
-      className="group flex items-center gap-2.5 rounded-lg border border-border bg-card px-3 py-2.5 transition-colors hover:border-primary/40 hover:bg-secondary/25 focus-visible:outline-2 focus-visible:outline-primary"
+      className="group flex items-center gap-3 rounded-xl border border-border bg-card px-4 py-3.5 shadow-sm transition-all duration-200 hover:border-primary/50 hover:bg-secondary/30 hover:shadow-md focus-visible:outline-2 focus-visible:outline-primary"
     >
       <span
-        className={cn("flex size-8 shrink-0 items-center justify-center rounded-md", tone)}
+        className={cn("flex size-10 shrink-0 items-center justify-center rounded-lg", tone)}
         aria-hidden="true"
       >
-        <Icon className="size-4" />
+        <Icon className="size-5" />
       </span>
-      <span className="min-w-0 flex-1 truncate text-xs font-bold text-foreground">{title}</span>
+      <span className="min-w-0 flex-1 truncate text-sm font-bold text-foreground">{title}</span>
       <ArrowUpLeft
-        className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-hover:-translate-x-0.5 group-hover:text-primary"
+        className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-hover:-translate-x-1 group-hover:text-primary"
         aria-hidden="true"
       />
     </Link>
@@ -643,17 +651,17 @@ function SummaryLink({
   return (
     <Link
       to={to}
-      className="group flex items-center gap-3 rounded-lg border border-border bg-card px-3.5 py-3 transition-colors hover:border-primary/40 hover:bg-secondary/25 focus-visible:outline-2 focus-visible:outline-primary"
+      className="group flex items-center gap-4 rounded-xl border border-border bg-card px-4 py-4 shadow-sm transition-all duration-200 hover:border-primary/50 hover:bg-secondary/30 hover:shadow-md focus-visible:outline-2 focus-visible:outline-primary"
     >
       <span
-        className={cn("flex size-9 shrink-0 items-center justify-center rounded-md", tone)}
+        className={cn("flex size-11 shrink-0 items-center justify-center rounded-xl", tone)}
         aria-hidden="true"
       >
-        <Icon className="size-4" />
+        <Icon className="size-5" />
       </span>
       <div className="min-w-0 flex-1">
-        <span className="block truncate text-xs font-medium text-muted-foreground">{title}</span>
-        <strong dir="ltr" className="block text-start text-lg font-bold tabular-nums">
+        <span className="block truncate text-xs font-semibold text-muted-foreground">{title}</span>
+        <strong dir="ltr" className="block text-start text-xl font-extrabold tabular-nums">
           {value}
         </strong>
         {subtitle && (
@@ -661,7 +669,7 @@ function SummaryLink({
         )}
       </div>
       <ArrowUpLeft
-        className="size-3.5 shrink-0 text-muted-foreground/60 transition-transform duration-150 group-hover:-translate-x-0.5 group-hover:text-primary"
+        className="size-4 shrink-0 text-muted-foreground/60 transition-transform duration-150 group-hover:-translate-x-1 group-hover:text-primary"
         aria-hidden="true"
       />
     </Link>
