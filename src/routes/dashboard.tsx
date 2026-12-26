@@ -74,6 +74,14 @@ function DashboardPage() {
   const [collections, setCollections] = useState<number | null>(null);
   const [receiptError, setReceiptError] = useState(false);
   const [userShortcuts, setUserShortcuts] = useState<DashboardShortcut[]>([]);
+  const [salesTarget, setSalesTarget] = useState<number>(() => {
+    try {
+      return Number(localStorage.getItem("dashboard_sales_target") ?? "0") || 0;
+    } catch {
+      return 0;
+    }
+  });
+  const [targetInput, setTargetInput] = useState("");
   const tz = useSystemTimezone();
   const to = todayISO(tz);
   const from =
@@ -238,9 +246,18 @@ function DashboardPage() {
                 rows.push(`صافي المبيعات,${kpis.netSales.toLocaleString("en-US")}`);
                 rows.push(`المقبوضات,${(collections ?? 0).toLocaleString("en-US")}`);
                 rows.push(`النواقص,${kpis.lowStock}`);
-                const blob = new Blob(["\\uFEFF" + rows.join("\\n")], {
-                  type: "text/csv;charset=utf-8;",
-                });
+                const blob = new Blob(
+                  [
+                    "\\uFEFF" +
+                      rows.join(
+                        "\
+",
+                      ),
+                  ],
+                  {
+                    type: "text/csv;charset=utf-8;",
+                  },
+                );
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement("a");
                 a.href = url;
@@ -581,6 +598,80 @@ function DashboardPage() {
             </Link>
           </section>
         )}
+
+        {/* Sales vs Target */}
+        <section
+          aria-label="الهدف مقابل الإيراد"
+          className="rounded-xl border border-border bg-card p-4 shadow-sm"
+        >
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-sm font-bold text-foreground">الهدف مقابل الإيراد</h2>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {salesTarget > 0
+                ? `${Math.min(100, Math.round((kpis.sales / salesTarget) * 100))}%`
+                : "غير محدد"}
+            </span>
+          </div>
+          {salesTarget > 0 ? (
+            <div className="space-y-2">
+              <div className="h-3 w-full overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full bg-primary transition-all duration-500"
+                  style={{
+                    width: `${Math.min(100, (kpis.sales / salesTarget) * 100)}%`,
+                  }}
+                />
+              </div>
+              <div className="flex justify-between text-xs text-muted-foreground tabular-nums">
+                <span>الفعلي: {kpis.sales.toLocaleString("en-US")}</span>
+                <span>الهدف: {salesTarget.toLocaleString("en-US")}</span>
+              </div>
+            </div>
+          ) : (
+            <div className="flex gap-2">
+              <input
+                type="number"
+                placeholder="أدخل الهدف"
+                value={targetInput}
+                onChange={(e) => setTargetInput(e.target.value)}
+                className="flex-1 rounded-md border border-border bg-background px-3 py-1.5 text-sm"
+              />
+              <Button
+                size="sm"
+                onClick={() => {
+                  const v = Number(targetInput);
+                  if (v > 0) {
+                    setSalesTarget(v);
+                    try {
+                      localStorage.setItem("dashboard_sales_target", String(v));
+                    } catch {
+                      /* ignore */
+                    }
+                    setTargetInput("");
+                  }
+                }}
+              >
+                حفظ
+              </Button>
+            </div>
+          )}
+          {salesTarget > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setSalesTarget(0);
+                try {
+                  localStorage.removeItem("dashboard_sales_target");
+                } catch {
+                  /* ignore */
+                }
+              }}
+              className="mt-2 text-xs text-muted-foreground hover:text-destructive"
+            >
+              إلغاء الهدف
+            </button>
+          )}
+        </section>
 
         {/* Compact Quick Actions */}
         <section aria-label="إجراءات سريعة" className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
