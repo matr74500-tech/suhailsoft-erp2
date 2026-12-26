@@ -54,6 +54,7 @@ import { Route as TransfersRouteImport } from './routes/transfers'
 import { Route as Ui_themeRouteImport } from './routes/ui_theme'
 import { Route as UsersRouteImport } from './routes/users'
 import { Route as WalletsRouteImport } from './routes/wallets'
+import { Route as AccountingIndexRouteImport } from './routes/accounting/index'
 import { Route as AccountingAccountsRouteImport } from './routes/accounting/accounts'
 import { Route as AccountingAgingRouteImport } from './routes/accounting/aging'
 import { Route as AccountingAuditLogRouteImport } from './routes/accounting/audit-log'
@@ -73,6 +74,7 @@ import { Route as AccountingIncomeStatementRouteImport } from './routes/accounti
 import { Route as AccountingJournalEntryRouteImport } from './routes/accounting/journal-entry'
 import { Route as AccountingPeriodLocksRouteImport } from './routes/accounting/period-locks'
 import { Route as AccountingProjectsRouteImport } from './routes/accounting/projects'
+import { Route as AccountingReconciliationRouteImport } from './routes/accounting/reconciliation'
 import { Route as AccountingRecurringJournalsRouteImport } from './routes/accounting/recurring-journals'
 import { Route as AccountingTaxCodesRouteImport } from './routes/accounting/tax-codes'
 import { Route as AccountingTrialBalanceRouteImport } from './routes/accounting/trial-balance'
@@ -89,6 +91,7 @@ import { Route as SalesQuotationsRouteImport } from './routes/sales/quotations'
 import { Route as SalesReportsRouteImport } from './routes/sales/reports'
 import { Route as SalesReturnsRouteImport } from './routes/sales/returns'
 import { Route as SalesServicesRouteImport } from './routes/sales/services'
+import { Route as SectionsSectionIdRouteImport } from './routes/sections/$sectionId'
 import { Route as SettingsEmailSmsNotificationsRouteImport } from './routes/settings/email-sms-notifications'
 import { Route as SettingsWhatsappNotificationsRouteImport } from './routes/settings/whatsapp-notifications'
 
@@ -317,6 +320,11 @@ const WalletsRoute = WalletsRouteImport.update({
   path: '/wallets',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AccountingIndexRoute = AccountingIndexRouteImport.update({
+  id: '/accounting/',
+  path: '/accounting/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AccountingAccountsRoute = AccountingAccountsRouteImport.update({
   id: '/accounting/accounts',
   path: '/accounting/accounts',
@@ -416,6 +424,12 @@ const AccountingProjectsRoute = AccountingProjectsRouteImport.update({
   path: '/accounting/projects',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AccountingReconciliationRoute =
+  AccountingReconciliationRouteImport.update({
+    id: '/accounting/reconciliation',
+    path: '/accounting/reconciliation',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const AccountingRecurringJournalsRoute =
   AccountingRecurringJournalsRouteImport.update({
     id: '/accounting/recurring-journals',
@@ -497,6 +511,11 @@ const SalesServicesRoute = SalesServicesRouteImport.update({
   path: '/services',
   getParentRoute: () => SalesRoute,
 } as any)
+const SectionsSectionIdRoute = SectionsSectionIdRouteImport.update({
+  id: '/sections/$sectionId',
+  path: '/sections/$sectionId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsEmailSmsNotificationsRoute =
   SettingsEmailSmsNotificationsRouteImport.update({
     id: '/email-sms-notifications',
@@ -575,6 +594,7 @@ export interface FileRoutesByFullPath {
   '/accounting/journal-entry': typeof AccountingJournalEntryRoute
   '/accounting/period-locks': typeof AccountingPeriodLocksRoute
   '/accounting/projects': typeof AccountingProjectsRoute
+  '/accounting/reconciliation': typeof AccountingReconciliationRoute
   '/accounting/recurring-journals': typeof AccountingRecurringJournalsRoute
   '/accounting/tax-codes': typeof AccountingTaxCodesRoute
   '/accounting/trial-balance': typeof AccountingTrialBalanceRoute
@@ -591,8 +611,10 @@ export interface FileRoutesByFullPath {
   '/sales/reports': typeof SalesReportsRoute
   '/sales/returns': typeof SalesReturnsRoute
   '/sales/services': typeof SalesServicesRoute
+  '/sections/$sectionId': typeof SectionsSectionIdRoute
   '/settings/email-sms-notifications': typeof SettingsEmailSmsNotificationsRoute
   '/settings/whatsapp-notifications': typeof SettingsWhatsappNotificationsRoute
+  '/accounting/': typeof AccountingIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -659,6 +681,7 @@ export interface FileRoutesByTo {
   '/accounting/journal-entry': typeof AccountingJournalEntryRoute
   '/accounting/period-locks': typeof AccountingPeriodLocksRoute
   '/accounting/projects': typeof AccountingProjectsRoute
+  '/accounting/reconciliation': typeof AccountingReconciliationRoute
   '/accounting/recurring-journals': typeof AccountingRecurringJournalsRoute
   '/accounting/tax-codes': typeof AccountingTaxCodesRoute
   '/accounting/trial-balance': typeof AccountingTrialBalanceRoute
@@ -675,8 +698,10 @@ export interface FileRoutesByTo {
   '/sales/reports': typeof SalesReportsRoute
   '/sales/returns': typeof SalesReturnsRoute
   '/sales/services': typeof SalesServicesRoute
+  '/sections/$sectionId': typeof SectionsSectionIdRoute
   '/settings/email-sms-notifications': typeof SettingsEmailSmsNotificationsRoute
   '/settings/whatsapp-notifications': typeof SettingsWhatsappNotificationsRoute
+  '/accounting': typeof AccountingIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -744,6 +769,7 @@ export interface FileRoutesById {
   '/accounting/journal-entry': typeof AccountingJournalEntryRoute
   '/accounting/period-locks': typeof AccountingPeriodLocksRoute
   '/accounting/projects': typeof AccountingProjectsRoute
+  '/accounting/reconciliation': typeof AccountingReconciliationRoute
   '/accounting/recurring-journals': typeof AccountingRecurringJournalsRoute
   '/accounting/tax-codes': typeof AccountingTaxCodesRoute
   '/accounting/trial-balance': typeof AccountingTrialBalanceRoute
@@ -760,8 +786,10 @@ export interface FileRoutesById {
   '/sales/reports': typeof SalesReportsRoute
   '/sales/returns': typeof SalesReturnsRoute
   '/sales/services': typeof SalesServicesRoute
+  '/sections/$sectionId': typeof SectionsSectionIdRoute
   '/settings/email-sms-notifications': typeof SettingsEmailSmsNotificationsRoute
   '/settings/whatsapp-notifications': typeof SettingsWhatsappNotificationsRoute
+  '/accounting/': typeof AccountingIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -830,6 +858,7 @@ export interface FileRouteTypes {
     | '/accounting/journal-entry'
     | '/accounting/period-locks'
     | '/accounting/projects'
+    | '/accounting/reconciliation'
     | '/accounting/recurring-journals'
     | '/accounting/tax-codes'
     | '/accounting/trial-balance'
@@ -846,8 +875,10 @@ export interface FileRouteTypes {
     | '/sales/reports'
     | '/sales/returns'
     | '/sales/services'
+    | '/sections/$sectionId'
     | '/settings/email-sms-notifications'
     | '/settings/whatsapp-notifications'
+    | '/accounting/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -914,6 +945,7 @@ export interface FileRouteTypes {
     | '/accounting/journal-entry'
     | '/accounting/period-locks'
     | '/accounting/projects'
+    | '/accounting/reconciliation'
     | '/accounting/recurring-journals'
     | '/accounting/tax-codes'
     | '/accounting/trial-balance'
@@ -930,8 +962,10 @@ export interface FileRouteTypes {
     | '/sales/reports'
     | '/sales/returns'
     | '/sales/services'
+    | '/sections/$sectionId'
     | '/settings/email-sms-notifications'
     | '/settings/whatsapp-notifications'
+    | '/accounting'
   id:
     | '__root__'
     | '/'
@@ -998,6 +1032,7 @@ export interface FileRouteTypes {
     | '/accounting/journal-entry'
     | '/accounting/period-locks'
     | '/accounting/projects'
+    | '/accounting/reconciliation'
     | '/accounting/recurring-journals'
     | '/accounting/tax-codes'
     | '/accounting/trial-balance'
@@ -1014,8 +1049,10 @@ export interface FileRouteTypes {
     | '/sales/reports'
     | '/sales/returns'
     | '/sales/services'
+    | '/sections/$sectionId'
     | '/settings/email-sms-notifications'
     | '/settings/whatsapp-notifications'
+    | '/accounting/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1083,12 +1120,15 @@ export interface RootRouteChildren {
   AccountingJournalEntryRoute: typeof AccountingJournalEntryRoute
   AccountingPeriodLocksRoute: typeof AccountingPeriodLocksRoute
   AccountingProjectsRoute: typeof AccountingProjectsRoute
+  AccountingReconciliationRoute: typeof AccountingReconciliationRoute
   AccountingRecurringJournalsRoute: typeof AccountingRecurringJournalsRoute
   AccountingTaxCodesRoute: typeof AccountingTaxCodesRoute
   AccountingTrialBalanceRoute: typeof AccountingTrialBalanceRoute
   AccountingVatReportRoute: typeof AccountingVatReportRoute
   AccountingVatReturnRoute: typeof AccountingVatReturnRoute
   AdminInventoryRoute: typeof AdminInventoryRoute
+  SectionsSectionIdRoute: typeof SectionsSectionIdRoute
+  AccountingIndexRoute: typeof AccountingIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -1408,6 +1448,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WalletsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/accounting/': {
+      id: '/accounting/'
+      path: '/accounting'
+      fullPath: '/accounting/'
+      preLoaderRoute: typeof AccountingIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/accounting/accounts': {
       id: '/accounting/accounts'
       path: '/accounting/accounts'
@@ -1541,6 +1588,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AccountingProjectsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/accounting/reconciliation': {
+      id: '/accounting/reconciliation'
+      path: '/accounting/reconciliation'
+      fullPath: '/accounting/reconciliation'
+      preLoaderRoute: typeof AccountingReconciliationRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/accounting/recurring-journals': {
       id: '/accounting/recurring-journals'
       path: '/accounting/recurring-journals'
@@ -1652,6 +1706,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/sales/services'
       preLoaderRoute: typeof SalesServicesRouteImport
       parentRoute: typeof SalesRoute
+    }
+    '/sections/$sectionId': {
+      id: '/sections/$sectionId'
+      path: '/sections/$sectionId'
+      fullPath: '/sections/$sectionId'
+      preLoaderRoute: typeof SectionsSectionIdRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/settings/email-sms-notifications': {
       id: '/settings/email-sms-notifications'
@@ -1777,12 +1838,15 @@ const rootRouteChildren: RootRouteChildren = {
   AccountingJournalEntryRoute: AccountingJournalEntryRoute,
   AccountingPeriodLocksRoute: AccountingPeriodLocksRoute,
   AccountingProjectsRoute: AccountingProjectsRoute,
+  AccountingReconciliationRoute: AccountingReconciliationRoute,
   AccountingRecurringJournalsRoute: AccountingRecurringJournalsRoute,
   AccountingTaxCodesRoute: AccountingTaxCodesRoute,
   AccountingTrialBalanceRoute: AccountingTrialBalanceRoute,
   AccountingVatReportRoute: AccountingVatReportRoute,
   AccountingVatReturnRoute: AccountingVatReturnRoute,
   AdminInventoryRoute: AdminInventoryRoute,
+  SectionsSectionIdRoute: SectionsSectionIdRoute,
+  AccountingIndexRoute: AccountingIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

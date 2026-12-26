@@ -1,477 +1,146 @@
-"use client";
-import { useState, useEffect, useRef, useMemo } from "react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useEffect, useState, useMemo } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import type { FileRouteTypes } from "@/routeTree.gen";
 import {
   Command,
+  CommandDialog,
   CommandEmpty,
   CommandGroup,
   CommandInput,
   CommandItem,
   CommandList,
+  CommandSeparator,
 } from "@/components/ui/command";
-import { cn } from "@/lib/utils";
-import {
-  Search,
-  Keyboard,
-  Zap,
-  FileText,
-  ShoppingCart,
-  ShoppingBag,
-  Users,
-  Wallet,
-  CreditCard,
-  Boxes,
-  Truck,
-  ClipboardCheck,
-  ArrowLeftRight,
-  Receipt,
-  RotateCcw,
-  Settings,
-  LayoutDashboard,
-  BarChart,
-  BookOpen,
-  Calculator,
-  Package,
-  Tag,
-  Bell,
-  MoreHorizontal,
-  TrendingUp,
-  Calendar,
-  ClipboardList,
-  Scale,
-  ChartNoAxesCombined,
-} from "lucide-react";
-import { useNavigate } from "@tanstack/react-router";
+import { ShoppingCart, Truck, Wallet, Plus, Sparkles } from "lucide-react";
+import { APP_NAV as NAV } from "@/components/app-navigation";
 import { useAuth } from "@/lib/use-auth";
 import { pageForPath } from "@/lib/permissions";
-import { ADMIN_ONLY, APP_NAV } from "@/components/app-navigation";
-import {
-  SECTIONS,
-  SECTION_DETAILS,
-  isModuleSectionId,
-  sectionForPath,
-  sectionHubPath,
-} from "@/lib/app-sections";
-
-interface CommandItemData {
-  label: string;
-  description: string;
-  to: string;
-  search?: Record<string, unknown>;
-  icon: React.ReactNode;
-  keywords: string[];
-  shortcut?: string;
-}
-
-const COMMANDS: CommandItemData[] = [
-  // Dashboard
-  {
-    label: "لوحة التحكم",
-    description: "نظرة عامة ومقاييس",
-    to: "/",
-    icon: <LayoutDashboard className="h-4 w-4" />,
-    keywords: ["dashboard", "الرئيسية", "مؤشرات"],
-    shortcut: "G D",
-  },
-  {
-    label: "لوحة المحاسبة",
-    description: "مؤشرات مالية",
-    to: "/accounting/dashboard",
-    icon: <Calculator className="h-4 w-4" />,
-    keywords: ["accounting", "مالي", "KPI"],
-    shortcut: "G A",
-  },
-
-  // Sales
-  {
-    label: "نقطة البيع (POS)",
-    description: "شاشة كاشير باللمس",
-    to: "/sales/pos",
-    icon: <ShoppingCart className="h-4 w-4" />,
-    keywords: ["pos", "كاشير", "بيع", "لمس"],
-    shortcut: "S P",
-  },
-  {
-    label: "بيع سريع",
-    description: "شاشة واحدة للبيع",
-    to: "/sales/quick",
-    icon: <Zap className="h-4 w-4" />,
-    keywords: ["quick", "سريع", "فوري"],
-    shortcut: "S Q",
-  },
-  {
-    label: "فاتورة مبيعات مفصلة",
-    description: "فاتورة احترافية",
-    to: "/sales/invoice",
-    icon: <FileText className="h-4 w-4" />,
-    keywords: ["invoice", "فاتورة", "مفصلة"],
-    shortcut: "S I",
-  },
-  {
-    label: "وحدة المبيعات والمسودات",
-    description: "إنشاء فواتير البيع واستعادة المسودات",
-    to: "/sales",
-    icon: <ShoppingBag className="h-4 w-4" />,
-    keywords: ["sales", "مبيعات", "قائمة"],
-    shortcut: "S S",
-  },
-
-  // Customers
-  {
-    label: "العملاء",
-    description: "إدارة العملاء",
-    to: "/customers",
-    icon: <Users className="h-4 w-4" />,
-    keywords: ["customers", "عملاء", "زبائن"],
-    shortcut: "C C",
-  },
-  {
-    label: "سند قبض",
-    description: "تحصيل من عميل",
-    to: "/customers?voucher=receipt",
-    icon: <Receipt className="h-4 w-4" />,
-    keywords: ["receipt", "قبض", "تحصيل"],
-    shortcut: "C R",
-  },
-  {
-    label: "سند صرف",
-    description: "دفع لجهة",
-    to: "/customers?voucher=payment",
-    icon: <CreditCard className="h-4 w-4" />,
-    keywords: ["payment", "صرف", "دفع"],
-    shortcut: "C P",
-  },
-  {
-    label: "كشف حساب عميل",
-    description: "بيان حركات عميل",
-    to: "/accounting/customer-statement",
-    icon: <FileText className="h-4 w-4" />,
-    keywords: ["statement", "كشف", "حساب"],
-    shortcut: "C S",
-  },
-
-  // Inventory
-  {
-    label: "الأصناف والمخزون",
-    description: "إدارة المنتجات",
-    to: "/inventory",
-    icon: <Boxes className="h-4 w-4" />,
-    keywords: ["inventory", "مخزون", "أصناف"],
-    shortcut: "I I",
-  },
-  {
-    label: "الجرد",
-    description: "إدخال وتحديث كميات",
-    to: "/stocktake",
-    icon: <ClipboardCheck className="h-4 w-4" />,
-    keywords: ["stocktake", "جرد", "عد"],
-    shortcut: "I S",
-  },
-  {
-    label: "طلبات التوريد",
-    description: "إعادة توريد الأصناف",
-    to: "/reorders",
-    icon: <Truck className="h-4 w-4" />,
-    keywords: ["reorder", "توريد", "طلب"],
-    shortcut: "I R",
-  },
-  {
-    label: "التحويلات",
-    description: "بين المستودعات",
-    to: "/transfers",
-    icon: <ArrowLeftRight className="h-4 w-4" />,
-    keywords: ["transfer", "تحويل", "نقل"],
-    shortcut: "I T",
-  },
-  {
-    label: "الأسعار",
-    description: "إدارة شرائح الأسعار",
-    to: "/prices",
-    icon: <Tag className="h-4 w-4" />,
-    keywords: ["prices", "أسعار", "شرائح"],
-    shortcut: "I P",
-  },
-
-  // Purchases
-  {
-    label: "فاتورة مشتريات",
-    description: "شراء من مورد",
-    to: "/purchases",
-    icon: <ShoppingCart className="h-4 w-4" />,
-    keywords: ["purchase", "مشتريات", "شراء"],
-    shortcut: "P P",
-  },
-  {
-    label: "أوامر الشراء",
-    description: "إدارة أوامر الشراء",
-    to: "/purchase_orders",
-    icon: <ClipboardList className="h-4 w-4" />,
-    keywords: ["po", "أمر", "شراء"],
-    shortcut: "P O",
-  },
-  {
-    label: "الموردين",
-    description: "إدارة الموردين",
-    to: "/suppliers",
-    icon: <Truck className="h-4 w-4" />,
-    keywords: ["suppliers", "موردين", "مورد"],
-    shortcut: "P S",
-  },
-
-  // Accounting
-  {
-    label: "دليل الحسابات",
-    description: "شجرة الحسابات",
-    to: "/accounting/accounts",
-    icon: <BookOpen className="h-4 w-4" />,
-    keywords: ["chart of accounts", "دليل", "حسابات"],
-    shortcut: "A A",
-  },
-  {
-    label: "قيد يومية يدوي",
-    description: "إنشاء قيد محاسبي",
-    to: "/accounting/journal-entry",
-    icon: <FileText className="h-4 w-4" />,
-    keywords: ["journal entry", "قيد", "يومية"],
-    shortcut: "A J",
-  },
-  {
-    label: "ميزان المراجعة",
-    description: "أرصدة الحسابات",
-    to: "/accounting/trial-balance",
-    icon: <Calculator className="h-4 w-4" />,
-    keywords: ["trial balance", "ميزان", "مراجعة"],
-    shortcut: "A T",
-  },
-  {
-    label: "دفتر الأستاذ",
-    description: "حركات حساب",
-    to: "/accounting/general-ledger",
-    icon: <BookOpen className="h-4 w-4" />,
-    keywords: ["ledger", "أستاذ", "دفتر"],
-    shortcut: "A G",
-  },
-  {
-    label: "قائمة المركز المالي",
-    description: "الميزانية",
-    to: "/accounting/balance-sheet",
-    icon: <BarChart className="h-4 w-4" />,
-    keywords: ["balance sheet", "ميزانية", "مركز مالي"],
-    shortcut: "A B",
-  },
-  {
-    label: "قائمة الدخل",
-    description: "الأرباح والخسائر",
-    to: "/accounting/income-statement",
-    icon: <TrendingUp className="h-4 w-4" />,
-    keywords: ["income", "دخل", "أرباح"],
-    shortcut: "A I",
-  },
-  {
-    label: "التدفقات النقدية",
-    description: "كاش فلو",
-    to: "/accounting/cash-flow",
-    icon: <ArrowLeftRight className="h-4 w-4" />,
-    keywords: ["cash flow", "تدفقات", "نقدية"],
-    shortcut: "A C",
-  },
-  {
-    label: "أعمار الديون",
-    description: "تقادم الذمم",
-    to: "/accounting/aging",
-    icon: <Calendar className="h-4 w-4" />,
-    keywords: ["aging", "أعمار", "ديون"],
-    shortcut: "A A",
-  },
-  {
-    label: "إقرار ضريبة القيمة المضافة",
-    description: "VAT Return",
-    to: "/accounting/vat-return",
-    icon: <Calculator className="h-4 w-4" />,
-    keywords: ["vat", "ضريبة", "إقرار"],
-    shortcut: "A V",
-  },
-  {
-    label: "أكواد الضرائب",
-    description: "إدارة الضرائب",
-    to: "/accounting/tax-codes",
-    icon: <Tag className="h-4 w-4" />,
-    keywords: ["tax codes", "أكواد", "ضرائب"],
-    shortcut: "A X",
-  },
-
-  // Settings
-  {
-    label: "الإعدادات",
-    description: "إعدادات النظام",
-    to: "/settings",
-    icon: <Settings className="h-4 w-4" />,
-    keywords: ["settings", "إعدادات", "تكوين"],
-    shortcut: "G S",
-  },
-  {
-    label: "المستخدمين",
-    description: "إدارة المستخدمين",
-    to: "/users",
-    icon: <Users className="h-4 w-4" />,
-    keywords: ["users", "مستخدمين", "صلاحيات"],
-    shortcut: "G U",
-  },
-];
 
 export function CommandPalette() {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
-  const { canPage, can } = useAuth();
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  const filteredSections = useMemo(
-    () =>
-      SECTIONS.filter((section) => {
-        if (section.id === "home" || !isModuleSectionId(section.id)) return false;
-        return APP_NAV.some(
-          (item) =>
-            sectionForPath(item.to) === section.id &&
-            canPage(pageForPath(item.to)) &&
-            (!ADMIN_ONLY.includes(item.to) || can("admin")),
-        );
-      }),
-    [canPage, can],
-  );
-
-  const filteredCommands = useMemo(
-    () => COMMANDS.filter((cmd) => canPage(pageForPath(cmd.to))),
-    [canPage],
-  );
+  const { canPage, canAction } = useAuth();
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey) {
-        if (e.key === "k" || e.key === "K") {
-          e.preventDefault();
-          setOpen(true);
-        }
-        if (e.key === "/") {
-          if (!isTypingTarget(e.target)) {
-            e.preventDefault();
-            setOpen(true);
-          }
-        }
-      }
-      if (e.key === "Escape") {
-        setOpen(false);
+    const down = (e: KeyboardEvent) => {
+      if (e.key === "k" && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        setOpen((open) => !open);
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", down);
+    return () => document.removeEventListener("keydown", down);
   }, []);
 
-  useEffect(() => {
-    if (open) {
-      setTimeout(() => inputRef.current?.focus(), 20);
-    }
-  }, [open]);
+  const runCommand = (command: () => void) => {
+    setOpen(false);
+    command();
+  };
 
-  if (!open) return null;
+  const allowedNav = useMemo(() => {
+    return NAV.filter((item) => canPage(pageForPath(item.to)));
+  }, [canPage]);
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>التنقل السريع</DialogTitle>
-        </DialogHeader>
-        <Command className="w-full max-w-2xl">
-          <CommandInput
-            ref={inputRef}
-            placeholder="ابحث عن قسم أو صفحة أو إجراء…"
-            className="text-lg"
-          />
-          <CommandList>
-            <CommandEmpty>لا توجد نتائج</CommandEmpty>
-            {filteredSections.length > 0 && (
-              <CommandGroup heading="بوابات الأقسام">
-                {filteredSections.map((section) => {
-                  const detail = isModuleSectionId(section.id) ? SECTION_DETAILS[section.id] : null;
-                  const SectionIcon =
-                    section.id === "sales" ? (
-                      <ShoppingCart className="h-4 w-4" />
-                    ) : section.id === "purchases" ? (
-                      <Truck className="h-4 w-4" />
-                    ) : section.id === "inventory" ? (
-                      <Boxes className="h-4 w-4" />
-                    ) : section.id === "finance" ? (
-                      <Wallet className="h-4 w-4" />
-                    ) : section.id === "accounting" ? (
-                      <Scale className="h-4 w-4" />
-                    ) : section.id === "reports" ? (
-                      <ChartNoAxesCombined className="h-4 w-4" />
-                    ) : (
-                      <Settings className="h-4 w-4" />
-                    );
-                  return (
-                    <CommandItem
-                      key={section.id}
-                      value={`بوابة ${section.label} ${detail?.description ?? ""}`}
-                      onSelect={() => {
-                        navigate({ to: sectionHubPath(section.id) as never });
-                        setOpen(false);
-                      }}
-                      className="py-2.5"
-                    >
-                      <div className="flex items-center gap-3">
-                        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-muted">
-                          {SectionIcon}
-                        </div>
-                        <div className="flex-1 text-right">
-                          <div className="font-semibold">بوابة {section.label}</div>
-                          {detail && (
-                            <div className="line-clamp-1 text-xs text-muted-foreground">
-                              {detail.description}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </CommandItem>
-                  );
-                })}
-              </CommandGroup>
-            )}
-            <CommandGroup heading="الشاشات والإجراءات">
-              {filteredCommands.map((cmd) => (
-                <CommandItem
-                  key={cmd.to}
-                  onSelect={() => {
-                    navigate({ to: cmd.to as never, search: (cmd.search || {}) as never });
-                    setOpen(false);
-                  }}
-                  className="py-3"
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-lg bg-muted flex items-center justify-center">
-                      {cmd.icon}
-                    </div>
-                    <div className="flex-1 text-right">
-                      <div className="font-medium">{cmd.label}</div>
-                      <div className="text-xs text-muted-foreground">{cmd.description}</div>
-                    </div>
-                    {cmd.shortcut && (
-                      <kbd className="px-2 py-1 text-xs bg-muted rounded font-mono">
-                        {cmd.shortcut}
-                      </kbd>
-                    )}
-                  </div>
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          </CommandList>
-        </Command>
-      </DialogContent>
-    </Dialog>
-  );
-}
+    <CommandDialog open={open} onOpenChange={setOpen}>
+      <Command className="rounded-xl border shadow-2xl" dir="rtl">
+        <CommandInput placeholder="ابحث عن شاشة، إجراء، أو أمر سريع (اكتب أو اختر)…" />
+        <CommandList className="max-h-[360px]">
+          <CommandEmpty>لم يتم العثور على نتائج مطابقة.</CommandEmpty>
 
-function isTypingTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+          <CommandGroup heading="إجراءات سريعة">
+            {canAction("sales.create") && (
+              <CommandItem
+                onSelect={() =>
+                  runCommand(
+                    () =>
+                      void navigate({
+                        to: "/sales/pos" as unknown as FileRouteTypes["to"],
+                      }),
+                  )
+                }
+                className="gap-2 text-xs font-medium cursor-pointer"
+              >
+                <ShoppingCart className="size-4 text-primary" />
+                <span>فتح نقطة البيع السريعة (POS)</span>
+              </CommandItem>
+            )}
+            {canAction("sales.create") && (
+              <CommandItem
+                onSelect={() =>
+                  runCommand(
+                    () =>
+                      void navigate({
+                        to: "/sales/invoice" as unknown as FileRouteTypes["to"],
+                      }),
+                  )
+                }
+                className="gap-2 text-xs font-medium cursor-pointer"
+              >
+                <Plus className="size-4 text-success" />
+                <span>إنشاء فاتورة مبيعات جديدة</span>
+              </CommandItem>
+            )}
+            {canAction("purchases.post") && (
+              <CommandItem
+                onSelect={() =>
+                  runCommand(
+                    () =>
+                      void navigate({
+                        to: "/purchases" as unknown as FileRouteTypes["to"],
+                      }),
+                  )
+                }
+                className="gap-2 text-xs font-medium cursor-pointer"
+              >
+                <Truck className="size-4 text-info" />
+                <span>إدخال فاتورة مشتريات جديدة</span>
+              </CommandItem>
+            )}
+            {canAction("cash.manage") && (
+              <CommandItem
+                onSelect={() =>
+                  runCommand(
+                    () =>
+                      void navigate({
+                        to: "/cash" as unknown as FileRouteTypes["to"],
+                      }),
+                  )
+                }
+                className="gap-2 text-xs font-medium cursor-pointer"
+              >
+                <Wallet className="size-4 text-warning" />
+                <span>إدارة الصندوق والإقفال اليومي</span>
+              </CommandItem>
+            )}
+          </CommandGroup>
+
+          <CommandSeparator />
+
+          <CommandGroup heading="شاشات وأقسام النظام">
+            {allowedNav.map((item) => {
+              const ItemIcon = item.icon || Sparkles;
+              return (
+                <CommandItem
+                  key={item.to}
+                  onSelect={() =>
+                    runCommand(
+                      () =>
+                        void navigate({
+                          to: item.to as unknown as FileRouteTypes["to"],
+                        }),
+                    )
+                  }
+                  className="gap-2.5 text-xs font-medium cursor-pointer"
+                >
+                  <ItemIcon className="size-4 text-muted-foreground" />
+                  <span>{item.label}</span>
+                </CommandItem>
+              );
+            })}
+          </CommandGroup>
+        </CommandList>
+      </Command>
+    </CommandDialog>
+  );
 }

@@ -484,27 +484,7 @@ function DeliveryNotesPage() {
       setIsSaving(false);
     }
   }
-  const saveDraft = useCallback(
-    () => void persistDocument(),
-    [
-      deliveryId,
-      selectedCustomer,
-      selectedWarehouse,
-      deliveryDate,
-      driverName,
-      vehicleNo,
-      deliveryAddress,
-      notes,
-      selectedRep,
-      selectedInvoice,
-      savedSourceInvoiceId,
-      cart,
-      totals,
-      status,
-      warehouses,
-      canAction,
-    ],
-  );
+  const saveDraft = () => void persistDocument();
   const changeStatus = (target: typeof status) => void persistDocument(target);
 
   useEffect(() => {
@@ -527,17 +507,7 @@ function DeliveryNotesPage() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    saveDraft,
-    isSaving,
-    cart.length,
-    canAction,
-    showCustomerDialog,
-    showInvoiceSearch,
-    showProductSearch,
-    showNewCustomerDialog,
-    inspectedNote,
-  ]);
+  });
 
   async function openDocument(
     row: DeliveryNote & { delivery_note_items?: Tables<"delivery_note_items">[] },

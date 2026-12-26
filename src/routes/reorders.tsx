@@ -13,6 +13,7 @@ import { useInventory } from "@/hooks/use-inventory";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { ReorderAiPanel } from "@/components/ReorderAiPanel";
+import { SmartReorderAssistant } from "@/components/SmartReorderAssistant";
 import {
   Sheet,
   SheetContent,
@@ -107,6 +108,7 @@ function ReordersPage() {
   return (
     <AppShell title="طلبات التوريد" roles={["storekeeper"]}>
       <ReorderAiPanel />
+      <SmartReorderAssistant products={products} warehouses={warehouses} qty={qty} />
       <p className="text-sm text-muted-foreground mb-4">
         تُنشأ الطلبات تلقائياً عندما تنخفض كمية صنف إلى حد الطلب في أي مستودع.
       </p>

@@ -20,10 +20,14 @@ import {
   BookOpen,
   ArrowUpLeft,
   Copy,
+  ClipboardPaste,
+  Printer,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { BarcodeScanner } from "@/components/BarcodeScanner";
+import { BatchLinesImporterDialog } from "@/components/purchases/BatchLinesImporterDialog";
+import { BarcodeLabelModal, type BarcodePrintableItem } from "@/components/BarcodeLabelModal";
 import { useInventory, type Product } from "@/hooks/use-inventory";
 import { matchesSearch } from "@/lib/arabic";
 import { findByCode, num, readSheet, str, toBaseQty } from "@/lib/inventory-utils";
@@ -156,12 +160,48 @@ function PurchasesPage() {
     }>;
   } | null>(null);
   const [inspectorLoading, setInspectorLoading] = useState(false);
+  const [showImporter, setShowImporter] = useState(false);
+  const [showBarcodeLabels, setShowBarcodeLabels] = useState(false);
+  const [labelsToPrint, setLabelsToPrint] = useState<BarcodePrintableItem[]>([]);
   const postingRef = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const prefilledProductRef = useRef<string | null>(null);
   const prefilledSupplierRef = useRef<string | null>(supplierName ?? null);
   const prefilledPoRef = useRef<string | null>(null);
   const warehouse = warehouses.some((item) => item.id === wh) ? wh : (warehouses[0]?.id ?? "");
+
+  const handleBatchImport = useCallback(
+    (
+      importedItems: Array<{
+        product: Product;
+        qty: number;
+        unit: "base";
+        cost: number;
+        price: string;
+        wholesale: string;
+      }>,
+    ) => {
+      setLines((prev) => {
+        const next = [...prev];
+        for (const item of importedItems) {
+          const idx = next.findIndex((l) => l.product.id === item.product.id);
+          if (idx >= 0) {
+            next[idx] = {
+              ...next[idx]!,
+              qty: next[idx]!.qty + item.qty,
+              cost: item.cost || next[idx]!.cost,
+              price: item.price || next[idx]!.price,
+              wholesale: item.wholesale || next[idx]!.wholesale,
+            };
+          } else {
+            next.push(item);
+          }
+        }
+        return next;
+      });
+    },
+    [],
+  );
 
   const loadHistory = useCallback(
     async (signal?: AbortSignal, offset = 0) => {
@@ -566,9 +606,17 @@ ${priceChanges.join("\n")}`);
               variant="outline"
               size="sm"
               className="flex items-center gap-2"
+              onClick={() => setShowImporter(true)}
+            >
+              <ClipboardPaste className="size-4" /> استيراد بنود (لصق / Excel)
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="flex items-center gap-2"
               onClick={() => fileRef.current?.click()}
             >
-              <Upload className="size-4" /> استيراد Excel
+              <Upload className="size-4" /> استيراد سريع
             </Button>
             {canAction("inventory.create") && (
               <Button onClick={() => setDialogOpen(true)}>
@@ -686,10 +734,35 @@ ${priceChanges.join("\n")}`);
         {/* Lines table */}
         <Card className="shadow-sm border overflow-hidden">
           <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-3">
-            <CardTitle className="text-sm font-medium">أصناف الفاتورة</CardTitle>
-            <CardDescription className="text-xs text-muted-foreground">
-              {lines.length} صنف · الإجمالي {formatMoney(total)}
-            </CardDescription>
+            <div>
+              <CardTitle className="text-sm font-medium">أصناف الفاتورة</CardTitle>
+              <CardDescription className="text-xs text-muted-foreground">
+                {lines.length} صنف · الإجمالي {formatMoney(total)}
+              </CardDescription>
+            </div>
+            {lines.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 gap-1.5 text-xs"
+                onClick={() => {
+                  setLabelsToPrint(
+                    lines.map((l) => ({
+                      id: l.product.id,
+                      name: l.product.name,
+                      barcode: l.product.barcode || l.product.code,
+                      code: l.product.code,
+                      price: l.price ? Number(l.price) : Number(l.product.price),
+                      qty: l.qty,
+                    })),
+                  );
+                  setShowBarcodeLabels(true);
+                }}
+              >
+                <Printer className="size-3.5" />
+                طباعة ملصقات الباركود
+              </Button>
+            )}
           </CardHeader>
           <CardContent className="p-0 overflow-auto max-h-[60vh]">
             <table className="w-full text-sm">
@@ -1126,6 +1199,27 @@ ${priceChanges.join("\n")}`);
                   <Copy className="size-3.5 me-1.5" />
                   نسخ الأصناف لفاتورة جديدة
                 </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!inspectedItems.length}
+                  onClick={() => {
+                    setLabelsToPrint(
+                      inspectedItems.map((item) => ({
+                        id: item.id,
+                        name: item.productName,
+                        barcode: item.product?.barcode || item.product?.code,
+                        code: item.product?.code,
+                        price: item.product?.price ? Number(item.product.price) : undefined,
+                        qty: item.quantity,
+                      })),
+                    );
+                    setShowBarcodeLabels(true);
+                  }}
+                >
+                  <Printer className="size-3.5 me-1.5" />
+                  طباعة الملصقات
+                </Button>
                 {canManageSupplierReturn && (
                   <Button asChild size="sm" variant="outline">
                     <Link to="/supplier-returns" search={{ invoiceId: inspectedPurchase.id }}>
@@ -1168,6 +1262,23 @@ ${priceChanges.join("\n")}`);
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Batch Lines Importer Dialog (Paste / Excel) */}
+      <BatchLinesImporterDialog
+        open={showImporter}
+        onOpenChange={setShowImporter}
+        products={products}
+        canEditCost={canField("cost")}
+        canEditPrice={canField("price") && canAction("prices.update")}
+        onImportLines={handleBatchImport}
+      />
+
+      {/* Barcode Thermal Label Printing Modal */}
+      <BarcodeLabelModal
+        open={showBarcodeLabels}
+        onOpenChange={setShowBarcodeLabels}
+        items={labelsToPrint}
+      />
     </AppShell>
   );
 }

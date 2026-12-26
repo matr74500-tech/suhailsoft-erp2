@@ -57,6 +57,7 @@ import {
 import { useRecentPages } from "@/hooks/use-recent-pages";
 import { cn } from "@/lib/utils";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { ThemeDensityCustomizer } from "@/components/ThemeDensityCustomizer";
 import { useTranslation } from "@/lib/i18n";
 import { GlobalSearch } from "@/components/GlobalSearch";
 import { AssistantChat } from "@/components/AssistantChat";
@@ -824,6 +825,7 @@ export function AppShellFn(props: AppShellProps) {
               )}
               <NotificationBell />
               <LanguageSwitcher />
+              <ThemeDensityCustomizer />
               <Button
                 variant="ghost"
                 size="icon"

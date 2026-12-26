@@ -28,6 +28,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
+import { SavedFilterViews } from "@/components/SavedFilterViews";
+import { CustomerCollectionLog } from "@/components/customers/CustomerCollectionLog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -952,6 +954,18 @@ function CustomerDirectory({
                 </Button>
               )}
             </div>
+
+            <SavedFilterViews
+              storageKey="customers"
+              userId={session?.user?.id}
+              currentFilters={{ q, balanceFilter, sortBy, inactiveOnly }}
+              onApply={(f) => {
+                if (f.q !== undefined) setQ(f.q as string);
+                if (f.balanceFilter) setBalanceFilter(f.balanceFilter as string);
+                if (f.sortBy) updateGridPrefs((prev) => ({ ...prev, sortBy: f.sortBy as string }));
+                if (f.inactiveOnly !== undefined) setInactiveOnly(Boolean(f.inactiveOnly));
+              }}
+            />
 
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground tabular-nums">
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -1908,6 +1922,14 @@ function CustomerDirectory({
                   </div>
                 )}
               </div>
+
+              {/* Collection Follow-up Notes & Reminders */}
+              <CustomerCollectionLog
+                customerId={inspectedCustomer.id}
+                customerName={inspectedCustomer.name}
+                customerPhone={inspectedCustomer.phone}
+                customerBalance={inspectedCustomer.balance}
+              />
 
               <div className="flex flex-wrap gap-2 border-t border-border pt-3">
                 <Button

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { DateRangePresets } from "@/components/DateRangePresets";
+import { SavedFilterViews } from "@/components/SavedFilterViews";
 import { supabase } from "@/integrations/supabase/client";
 import { useInventory } from "@/hooks/use-inventory";
 import { useGridPreferences, type GridPreferences } from "@/hooks/use-grid-preferences";
@@ -344,6 +345,19 @@ function MovementsPage() {
               </SelectContent>
             </Select>
           </div>
+          <SavedFilterViews
+            storageKey="movements"
+            userId={session?.user?.id}
+            currentFilters={{ q, kindFilter, warehouseFilter, dateFrom, dateTo, sortBy }}
+            onApply={(f) => {
+              if (f.q !== undefined) setQ(f.q as string);
+              if (f.kindFilter) setKindFilter(f.kindFilter as string);
+              if (f.warehouseFilter) setWarehouseFilter(f.warehouseFilter as string);
+              if (f.dateFrom !== undefined) setDateFrom(f.dateFrom as string);
+              if (f.dateTo !== undefined) setDateTo(f.dateTo as string);
+              if (f.sortBy) updateGridPrefs((prev) => ({ ...prev, sortBy: f.sortBy as string }));
+            }}
+          />
           <DateRangePresets
             from={dateFrom}
             to={dateTo}

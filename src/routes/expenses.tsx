@@ -7,6 +7,7 @@ import { Plus, RotateCcw, Filter, CreditCard, Calendar, Loader2, Trash2 } from "
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { DateRangePresets } from "@/components/DateRangePresets";
+import { SavedFilterViews } from "@/components/SavedFilterViews";
 import { useAuth } from "@/lib/use-auth";
 import { useInventory } from "@/hooks/use-inventory";
 import { useGridPreferences, type GridPreferences } from "@/hooks/use-grid-preferences";
@@ -389,6 +390,17 @@ function ExpensesPage() {
               </SelectContent>
             </Select>
           </div>
+          <SavedFilterViews
+            storageKey="expenses"
+            userId={session?.user?.id}
+            currentFilters={{ filterType, filterDateFrom, filterDateTo, sortBy }}
+            onApply={(f) => {
+              if (f.filterType) setFilterType(f.filterType as string);
+              if (f.filterDateFrom !== undefined) setFilterDateFrom(f.filterDateFrom as string);
+              if (f.filterDateTo !== undefined) setFilterDateTo(f.filterDateTo as string);
+              if (f.sortBy) updateGridPrefs((prev) => ({ ...prev, sortBy: f.sortBy as string }));
+            }}
+          />
           <DateRangePresets
             from={filterDateFrom}
             to={filterDateTo}

@@ -4,7 +4,7 @@ import { FinancePageHeader } from "@/components/FinanceWorkspace";
 import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { format, addDays } from "date-fns";
-import { ExternalLink, Eye } from "lucide-react";
+import { ExternalLink, Eye, Share2, Copy, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { PointDatePresets } from "@/components/DateRangePresets";
@@ -120,6 +120,56 @@ export const Route = createFileRoute("/cash")({
 type CashTransaction = Tables<"cash_transactions">;
 type CashClosing = Tables<"daily_cash_closings">;
 type CashShift = Tables<"cash_shifts">;
+
+function generateHandoverReportText(shift: CashShift): string {
+  const openTime = new Date(shift.opened_at).toLocaleString("ar");
+  const closeTime = shift.closed_at
+    ? new Date(shift.closed_at).toLocaleString("ar")
+    : "قيد التشغيل";
+
+  const opening = (shift.opening ?? {}) as Record<string, number>;
+  const expected = (shift.expected ?? {}) as Record<string, number>;
+  const counts = (shift.counted ?? {}) as Record<string, number>;
+  const diff = (shift.difference ?? {}) as Record<string, number>;
+  const codes = [
+    ...new Set([
+      ...Object.keys(opening),
+      ...Object.keys(expected),
+      ...Object.keys(counts),
+      ...Object.keys(diff),
+    ]),
+  ];
+
+  const lines = [
+    `📋 *تقرير تسليم الوردية - سهيل سوفت*`,
+    `⏰ *وقت الفتح:* ${openTime}`,
+    `🏁 *وقت الإغلاق:* ${closeTime}`,
+    `--------------------------------`,
+    `💰 *تفاصيل مطابقة رصيد الدرج:*`,
+  ];
+
+  for (const code of codes) {
+    const o = Number(opening[code] ?? 0);
+    const exp = Number(expected[code] ?? 0);
+    const c = Number(counts[code] ?? 0);
+    const d = Number(diff[code] ?? 0);
+    const diffStatus =
+      d === 0 ? "متطابق ✅" : d > 0 ? `زيادة (+${d.toFixed(2)}) ⚠️` : `عجز (${d.toFixed(2)}) ❌`;
+
+    lines.push(
+      `🔹 *${code}*:\n   - رصيد الافتتاح: ${o.toFixed(2)}\n   - المتوقع بالدرج: ${exp.toFixed(2)}\n   - الفعلي المسلّم: ${c.toFixed(2)}\n   - الفرق: ${diffStatus}`,
+    );
+  }
+
+  if (shift.notes?.trim()) {
+    lines.push(`--------------------------------`);
+    lines.push(`📝 *ملاحظات الإقفال:* ${shift.notes.trim()}`);
+  }
+
+  lines.push(`--------------------------------`);
+  lines.push(`تم التوليد آلياً من نظام سهيل سوفت.`);
+  return lines.join("\n");
+}
 
 function CashPage() {
   const { canAction, canPage } = useAuth();
@@ -1154,6 +1204,68 @@ function CashPage() {
                   {inspectedShift.notes}
                 </div>
               )}
+
+              {/* Shift Handover Card & Export Actions */}
+              <div className="rounded-xl border border-primary/20 bg-primary/5 p-3.5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Share2 className="size-4 text-primary" />
+                    <span className="font-bold text-xs text-primary">
+                      بطاقة تسليم الوردية (Handover)
+                    </span>
+                  </div>
+                  <span className="text-[10px] text-muted-foreground">جاهزة للمشاركة والطباعة</span>
+                </div>
+
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  يمكنك مشاركة تقرير تسليم الوردية وإرساله مباشرة عبر واتساب للمدير أو الكاشير
+                  التالي، أو نسخه للحافظة.
+                </p>
+
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {(() => {
+                    const reportText = generateHandoverReportText(inspectedShift);
+                    const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(reportText)}`;
+                    return (
+                      <>
+                        <Button
+                          asChild
+                          size="sm"
+                          className="bg-[#25D366] hover:bg-[#20ba59] text-white text-xs gap-1.5 h-8 flex-1"
+                        >
+                          <a href={whatsappUrl} target="_blank" rel="noopener noreferrer">
+                            <Share2 className="size-3.5" />
+                            مشاركة عبر واتساب
+                          </a>
+                        </Button>
+
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="text-xs gap-1.5 h-8"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(reportText);
+                            toast.success("تم نسخ تقرير تسليم الوردية بنجاح");
+                          }}
+                        >
+                          <Copy className="size-3.5" />
+                          نسخ التقرير
+                        </Button>
+
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="text-xs gap-1.5 h-8"
+                          onClick={() => window.print()}
+                        >
+                          <Printer className="size-3.5" />
+                          طباعة
+                        </Button>
+                      </>
+                    );
+                  })()}
+                </div>
+              </div>
             </div>
           )}
         </SheetContent>

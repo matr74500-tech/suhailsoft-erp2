@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowUpLeft, RefreshCw } from "lucide-react";
+import { ArrowUpLeft, RefreshCw, TrendingUp, TrendingDown, Minus } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { ErrorState, LoadingState, PageHeader } from "@/components/PageState";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,39 @@ import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatMoney } from "@/lib/money";
 import { useTranslation } from "@/lib/i18n";
+
+interface PeriodDelta {
+  pct: number;
+  isUp: boolean;
+  isZero: boolean;
+}
+
+function PeriodDeltaBadge({
+  delta,
+  invertColor = false,
+}: {
+  delta: PeriodDelta;
+  invertColor?: boolean;
+}) {
+  if (delta.isZero) {
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] font-normal text-muted-foreground mt-1">
+        <Minus className="size-3" /> بدون تغير (30 يوم)
+      </span>
+    );
+  }
+  const isPositiveEffect = invertColor ? !delta.isUp : delta.isUp;
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold mt-1.5 w-fit ${
+        isPositiveEffect ? "bg-success/15 text-success" : "bg-destructive/15 text-destructive"
+      }`}
+    >
+      {delta.isUp ? <TrendingUp className="size-3" /> : <TrendingDown className="size-3" />}
+      {delta.isUp ? `+${delta.pct}%` : `-${delta.pct}%`} (مقارنة بـ 30 يوم)
+    </span>
+  );
+}
 
 export const Route = createFileRoute("/accounting/dashboard")({
   head: () => ({
@@ -41,21 +74,35 @@ function AccountingDashboardPage() {
     arAging: { b0: 0, b1: 0, b2: 0, b3: 0 },
     apAging: { b0: 0, b1: 0, b2: 0, b3: 0 },
   });
+  const [deltas, setDeltas] = useState<{
+    revenue: PeriodDelta;
+    expenses: PeriodDelta;
+    net: PeriodDelta;
+  }>({
+    revenue: { pct: 0, isUp: false, isZero: true },
+    expenses: { pct: 0, isUp: false, isZero: true },
+    net: { pct: 0, isUp: false, isZero: true },
+  });
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
     try {
-      const [tb, inv] = await Promise.all([
+      const now = Date.now();
+      const thirtyDaysMs = 30 * 86400000;
+      const t30 = now - thirtyDaysMs;
+      const t60 = now - 2 * thirtyDaysMs;
+
+      const [tb, inv, exp] = await Promise.all([
         supabase.from("v_trial_balance").select("*"),
         supabase
           .from("sales_invoices")
           .select("total_yer, posted_at, customer_id, customers(name)")
           .eq("status", "posted"),
         supabase
-          .from("vouchers")
-          .select("amount, kind, posted_at, customer_id")
-          .eq("status", "posted"),
+          .from("general_expenses")
+          .select("amount, created_at")
+          .gte("created_at", new Date(t60).toISOString()),
       ]);
       if (tb.error) throw tb.error;
       if (inv.error) throw inv.error;
@@ -72,18 +119,48 @@ function AccountingDashboardPage() {
         .filter((r) => r.account_type === "expense")
         .reduce((s, r) => s + (r.net_balance ?? 0), 0);
 
-      const now = Date.now();
       let ar0 = 0,
         ar1 = 0,
         ar2 = 0,
         ar3 = 0;
+      let salesCurr = 0;
+      let salesPrev = 0;
+
       (inv.data ?? []).forEach((i) => {
-        const days = Math.floor((now - new Date(i.posted_at ?? 0).getTime()) / 86400000);
+        const t = new Date(i.posted_at ?? 0).getTime();
         const amt = i.total_yer || 0;
+        const days = Math.floor((now - t) / 86400000);
         if (days <= 0) ar0 += amt;
         else if (days <= 30) ar1 += amt;
         else if (days <= 60) ar2 += amt;
         else ar3 += amt;
+
+        if (t >= t30) salesCurr += amt;
+        else if (t >= t60 && t < t30) salesPrev += amt;
+      });
+
+      let expCurr = 0;
+      let expPrev = 0;
+      (exp.data ?? []).forEach((e) => {
+        const t = new Date(e.created_at).getTime();
+        const amt = Number(e.amount || 0);
+        if (t >= t30) expCurr += amt;
+        else if (t >= t60 && t < t30) expPrev += amt;
+      });
+
+      const calcPct = (curr: number, prev: number): PeriodDelta => {
+        if (prev === 0) {
+          return { pct: curr > 0 ? 100 : 0, isUp: curr > 0, isZero: curr === 0 };
+        }
+        const diff = curr - prev;
+        const pct = Math.round((Math.abs(diff) / prev) * 1000) / 10;
+        return { pct, isUp: diff > 0, isZero: diff === 0 };
+      };
+
+      setDeltas({
+        revenue: calcPct(salesCurr, salesPrev),
+        expenses: calcPct(expCurr, expPrev),
+        net: calcPct(salesCurr - expCurr, salesPrev - expPrev),
       });
 
       setKpis({
@@ -206,8 +283,9 @@ function AccountingDashboardPage() {
                     <CardTitle className="text-sm font-semibold">{t("revenue")}</CardTitle>
                     <ArrowUpLeft className="size-3.5 opacity-50 transition-opacity group-hover:opacity-100" />
                   </CardHeader>
-                  <CardContent className="text-2xl font-bold text-success tabular-nums">
-                    {formatMoney(kpis.revenue)}
+                  <CardContent className="flex flex-col text-2xl font-bold text-success tabular-nums">
+                    <span>{formatMoney(kpis.revenue)}</span>
+                    <PeriodDeltaBadge delta={deltas.revenue} />
                   </CardContent>
                 </Card>
               </Link>
@@ -221,8 +299,9 @@ function AccountingDashboardPage() {
                     <CardTitle className="text-sm font-semibold">{t("expenses")}</CardTitle>
                     <ArrowUpLeft className="size-3.5 opacity-50 transition-opacity group-hover:opacity-100" />
                   </CardHeader>
-                  <CardContent className="text-2xl font-bold text-destructive tabular-nums">
-                    {formatMoney(kpis.expenses)}
+                  <CardContent className="flex flex-col text-2xl font-bold text-destructive tabular-nums">
+                    <span>{formatMoney(kpis.expenses)}</span>
+                    <PeriodDeltaBadge delta={deltas.expenses} invertColor />
                   </CardContent>
                 </Card>
               </Link>
@@ -232,8 +311,9 @@ function AccountingDashboardPage() {
                     <CardTitle className="text-sm font-semibold">{t("netProfit")}</CardTitle>
                     <ArrowUpLeft className="size-3.5 opacity-50 transition-opacity group-hover:opacity-100" />
                   </CardHeader>
-                  <CardContent className="text-2xl font-bold text-info tabular-nums">
-                    {formatMoney(kpis.net)}
+                  <CardContent className="flex flex-col text-2xl font-bold text-info tabular-nums">
+                    <span>{formatMoney(kpis.net)}</span>
+                    <PeriodDeltaBadge delta={deltas.net} />
                   </CardContent>
                 </Card>
               </Link>
