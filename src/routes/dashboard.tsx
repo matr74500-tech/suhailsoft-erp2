@@ -37,6 +37,7 @@ import { Button } from "@/components/ui/button";
 import { fetchDashboardKPIs, type DashboardKPIs } from "@/lib/dashboard-analytics";
 import { DashboardStats } from "@/components/dashboard-stats";
 import { DashboardSalesChart } from "@/components/dashboard-chart";
+import { resolveSavedShortcuts, type DashboardShortcut } from "@/lib/dashboard-shortcuts";
 
 export const Route = createFileRoute("/dashboard")({
   head: () => ({
@@ -62,7 +63,7 @@ export const Route = createFileRoute("/dashboard")({
 });
 
 function DashboardPage() {
-  const { canPage, canField } = useAuth();
+  const { canPage, canField, session, can, canAction } = useAuth();
   const [kpis, setKpis] = useState<DashboardKPIs | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -70,6 +71,7 @@ function DashboardPage() {
   const [period, setPeriod] = useState<"today" | "week" | "month">("today");
   const [collections, setCollections] = useState<number | null>(null);
   const [receiptError, setReceiptError] = useState(false);
+  const [userShortcuts, setUserShortcuts] = useState<DashboardShortcut[]>([]);
   const tz = useSystemTimezone();
   const to = todayISO(tz);
   const from =
@@ -100,6 +102,27 @@ function DashboardPage() {
   useEffect(() => {
     void loadCollections();
   }, [loadCollections]);
+
+  const loadUserShortcuts = useCallback(async () => {
+    const userId = session?.user.id;
+    if (!userId) return;
+    const { data, error } = await supabase
+      .from("home_shortcuts")
+      .select("*")
+      .eq("user_id", userId)
+      .order("sort_order");
+    if (error) return;
+    const resolved = resolveSavedShortcuts(
+      (data ?? []) as { id: string; label: string; page_path: string; icon: string }[],
+      canPage,
+      can("admin"),
+    );
+    setUserShortcuts(resolved);
+  }, [session?.user.id, canPage, can]);
+
+  useEffect(() => {
+    void loadUserShortcuts();
+  }, [loadUserShortcuts]);
 
   const canViewSales = canPage("sales");
   const canViewInventory = canPage("inventory");
@@ -489,6 +512,41 @@ function DashboardPage() {
           </section>
         )}
 
+        {/* Custom Quick Actions from user shortcuts */}
+        {userShortcuts.length > 0 && (
+          <section aria-label="اختصاراتي السريعة" className="space-y-2">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-foreground">اختصاراتي السريعة</h2>
+              <Link to="/home_shortcuts" className="text-xs text-primary hover:underline">
+                إدارة الاختصارات
+              </Link>
+            </div>
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              {userShortcuts.map((shortcut) => (
+                <QuickActionLink
+                  key={shortcut.id}
+                  to={shortcut.to}
+                  search={shortcut.search ?? {}}
+                  title={shortcut.label}
+                  icon={DollarSign}
+                  tone="bg-secondary text-primary"
+                />
+              ))}
+            </div>
+          </section>
+        )}
+        {userShortcuts.length === 0 && canAction("settings.manage") && (
+          <section
+            aria-label="اختصاراتي السريعة"
+            className="rounded-lg border border-dashed border-border bg-muted/20 p-3 text-center"
+          >
+            <p className="text-xs text-muted-foreground mb-2">لا توجد اختصارات مخصصة بعد</p>
+            <Link to="/home_shortcuts" className="text-xs text-primary hover:underline">
+              إضافة اختصار
+            </Link>
+          </section>
+        )}
+
         {/* Compact Quick Actions */}
         <section aria-label="إجراءات سريعة" className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
           {canViewSales && (
@@ -540,7 +598,7 @@ function QuickActionLink({
   icon: Icon,
   tone,
 }: {
-  to: "/sales/pos" | "/inventory" | "/customers" | "/reports";
+  to: string;
   search: Record<string, string | undefined>;
   title: string;
   icon: React.ComponentType<{ className?: string }>;
