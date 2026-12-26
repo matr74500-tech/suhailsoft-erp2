@@ -35,30 +35,45 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ),
 }));
 import { Route } from "@/routes/index";
-it("renders main module portals linking to dedicated section pages, direct shortcuts, and instant search", () => {
+it("renders top icon buttons, section tabs, direct shortcuts, and instant search without bottom section cards", () => {
   const Dashboard = Route.options.component!;
   render(<Dashboard />);
-  const modulesSection = screen.getByRole("region", { name: "الأقسام الرئيسية" });
-  expect(modulesSection.querySelector("details")).toBeNull();
-  expect(
-    within(modulesSection).getByText("فتح قسم المبيعات والعملاء").closest("a"),
-  ).toHaveAttribute("href", "/sections/sales");
-  expect(within(modulesSection).getByText("فتح قسم الصندوق والمالية").closest("a")).toHaveAttribute(
-    "href",
-    "/sections/finance",
-  );
-  expect(within(modulesSection).getByText("نقطة البيع").closest("a")).toHaveAttribute(
+  expect(screen.queryByRole("region", { name: "الأقسام الرئيسية" })).not.toBeInTheDocument();
+
+  const quickBar = screen.getByRole("region", { name: "الاختصارات والتبويبات" });
+  const iconNav = within(quickBar).getByRole("navigation", { name: "اختصارات سريعة" });
+  expect(within(iconNav).getByRole("link", { name: "فاتورة بيع" })).toHaveAttribute(
     "href",
     "/sales/pos",
   );
-  expect(within(modulesSection).getByText("الصندوق والإقفال").closest("a")).toHaveAttribute(
+  expect(within(iconNav).getByRole("link", { name: "سند قبض" })).toHaveAttribute(
+    "href",
+    "/customers",
+  );
+
+  fireEvent.click(within(quickBar).getByRole("tab", { name: "المبيعات والعملاء" }));
+  expect(within(quickBar).getByText("فتح قسم المبيعات والعملاء").closest("a")).toHaveAttribute(
+    "href",
+    "/sections/sales",
+  );
+  expect(within(quickBar).getByText("نقطة البيع").closest("a")).toHaveAttribute(
+    "href",
+    "/sales/pos",
+  );
+
+  fireEvent.click(within(quickBar).getByRole("tab", { name: "الصندوق والمالية" }));
+  expect(within(quickBar).getByText("فتح قسم الصندوق والمالية").closest("a")).toHaveAttribute(
+    "href",
+    "/sections/finance",
+  );
+  expect(within(quickBar).getByText("الصندوق والإقفال").closest("a")).toHaveAttribute(
     "href",
     "/cash",
   );
 
-  const searchInput = within(modulesSection).getByLabelText("تصفية الشاشات والعمليات");
+  const searchInput = within(quickBar).getByLabelText("تصفية الشاشات والعمليات");
   fireEvent.change(searchInput, { target: { value: "قائمة الدخل" } });
-  expect(within(modulesSection).getByText("قائمة الدخل").closest("a")).toHaveAttribute(
+  expect(within(quickBar).getByText("قائمة الدخل").closest("a")).toHaveAttribute(
     "href",
     "/accounting/income-statement",
   );

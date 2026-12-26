@@ -224,7 +224,7 @@ describe("POS warehouse selection and tax", () => {
 
   it("focuses the amount after a scan and accepts another prefixed scan", async () => {
     render(<POSPage />);
-    const barcode = screen.getByPlaceholderText("مسح باركود...");
+    const barcode = screen.getByPlaceholderText(/ابحث بالاسم/);
     fireEvent.change(barcode, { target: { value: "111" } });
     fireEvent.keyDown(barcode, { key: "Enter" });
     const received = screen.getByLabelText("المبلغ المستلم");

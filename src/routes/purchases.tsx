@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
-import { BarcodeScanner } from "@/components/BarcodeScanner";
+import { UnifiedSearchInput } from "@/components/UnifiedSearchInput";
 import { BatchLinesImporterDialog } from "@/components/purchases/BatchLinesImporterDialog";
 import { BarcodeLabelModal, type BarcodePrintableItem } from "@/components/BarcodeLabelModal";
 import { useInventory, type Product } from "@/hooks/use-inventory";
@@ -687,48 +687,26 @@ ${priceChanges.join("\n")}`);
           </Card>
         </div>
 
-        {/* Search + scanner */}
-        <div className="relative mb-4 flex gap-2">
-          <div className="relative flex-1">
-            <Search className="absolute start-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-            <Input
-              className="ps-10 h-11 bg-card text-base"
-              placeholder="امسح الباركود أو اكتب اسم الصنف ثم Enter…"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              onKeyDown={onEnter}
-            />
-            {q.trim() && suggestions.length > 0 && (
-              <div className="absolute z-20 mt-1 w-full rounded-lg border bg-popover shadow-lg divide-y">
-                {suggestions.map((p) => (
-                  <button
-                    key={p.id}
-                    className="w-full text-start p-2.5 hover:bg-accent text-sm flex justify-between"
-                    onClick={() => addProduct(p)}
-                  >
-                    <span className="line-clamp-1">{p.name}</span>
-                    <span className="text-xs text-muted-foreground" dir="ltr">
-                      {p.code}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-            {q.trim() && suggestions.length === 0 && (
-              <div className="absolute z-20 mt-1 flex w-full items-center justify-between gap-2 rounded-lg border bg-popover p-2.5 text-xs shadow-lg">
-                <span className="text-muted-foreground">لم يُعثر على صنف باسم «{q.trim()}»</span>
-                {canAction("inventory.create") && (
-                  <Button asChild size="sm" variant="outline" className="h-7">
-                    <Link to="/inventory" search={{ q: q.trim() }}>
-                      <Plus className="size-3.5 me-1" />
-                      إضافة من شاشة الأصناف
-                    </Link>
-                  </Button>
-                )}
-              </div>
-            )}
-          </div>
-          <BarcodeScanner onDetected={onCode} />
+        {/* Unified Search & Barcode Engine */}
+        <div className="mb-4">
+          <UnifiedSearchInput
+            value={q}
+            onChange={setQ}
+            onScanDetected={onCode}
+            onEnterOrSelect={(product, codeVal) => {
+              if (product) {
+                addProduct(product);
+              } else if (codeVal) {
+                onCode(codeVal);
+              }
+            }}
+            products={products}
+            onSelectProduct={(product) => {
+              addProduct(product);
+              setQ("");
+            }}
+            placeholder="امسح الباركود، الكود، أو اكتب اسم الصنف…"
+          />
         </div>
 
         {/* Lines table */}

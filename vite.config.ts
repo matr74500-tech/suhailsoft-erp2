@@ -62,9 +62,12 @@ export default defineConfig({
         },
         manifest: {
           id: "/",
+          lang: "ar",
+          dir: "rtl",
           name: "Smart Inventory ERP",
           short_name: "Smart Inv",
           description: "نظام إدارة المخزون ونقاط البيع",
+          categories: ["business", "finance", "productivity"],
           start_url: "/",
           scope: "/",
           display: "standalone",

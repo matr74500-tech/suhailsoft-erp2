@@ -39,7 +39,6 @@ import {
   Search,
   X,
   BarChart3,
-  Plus,
   type LucideIcon,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
@@ -61,7 +60,7 @@ import {
 } from "@/components/ui/sheet";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
-import { SECTION_DETAILS, sectionHubPath, type ModuleSectionId } from "@/lib/app-sections";
+import { sectionHubPath, type ModuleSectionId } from "@/lib/app-sections";
 import {
   availableDashboardShortcuts,
   resolveSavedShortcuts,
@@ -123,33 +122,56 @@ const ICONS: Record<string, LucideIcon> = {
 const GROUPS: readonly {
   id: ModuleSectionId;
   label: string;
+  shortLabel: string;
   icon: LucideIcon;
   tone: string;
 }[] = [
   {
     id: "sales",
     label: "المبيعات والعملاء",
+    shortLabel: "المبيعات",
     icon: ShoppingCart,
     tone: "bg-secondary text-primary",
   },
   {
     id: "purchases",
     label: "المشتريات والموردون",
+    shortLabel: "المشتريات",
     icon: Truck,
     tone: "bg-warning-soft text-warning-foreground",
   },
-  { id: "inventory", label: "المخزون والمستودعات", icon: Boxes, tone: "bg-info-soft text-info" },
-  { id: "finance", label: "الصندوق والمالية", icon: Wallet, tone: "bg-success-soft text-success" },
-  { id: "accounting", label: "المحاسبة", icon: Scale, tone: "bg-success-soft text-success" },
+  {
+    id: "inventory",
+    label: "المخزون والمستودعات",
+    shortLabel: "المخزون",
+    icon: Boxes,
+    tone: "bg-info-soft text-info",
+  },
+  {
+    id: "finance",
+    label: "الصندوق والمالية",
+    shortLabel: "المالية",
+    icon: Wallet,
+    tone: "bg-success-soft text-success",
+  },
+  {
+    id: "accounting",
+    label: "المحاسبة",
+    shortLabel: "المحاسبة",
+    icon: Scale,
+    tone: "bg-success-soft text-success",
+  },
   {
     id: "reports",
     label: "التقارير",
+    shortLabel: "التقارير",
     icon: ChartNoAxesCombined,
     tone: "bg-secondary text-primary",
   },
   {
     id: "settings",
     label: "الإعدادات والإدارة",
+    shortLabel: "الإعدادات",
     icon: Settings,
     tone: "bg-secondary text-primary",
   },
@@ -202,31 +224,10 @@ function CompactShortcutChip({ item }: { item: DashboardShortcut }) {
     <Link
       to={item.to}
       search={{ view: "pos", voucher: undefined, q: undefined, ...item.search }}
-      className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-secondary/40 focus-visible:outline-2 focus-visible:outline-primary"
+      className="inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-border bg-card px-3 text-xs font-semibold text-foreground transition-colors hover:border-primary/45 hover:bg-secondary/50 hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
     >
-      <Icon className={cn("size-3.5", iconTone)} aria-hidden="true" />
-      {item.label}
-    </Link>
-  );
-}
-
-function Shortcut({ item }: { item: DashboardShortcut }) {
-  const Icon = ICONS[item.icon] ?? FileText;
-  return (
-    <Link
-      to={item.to}
-      search={{ view: "pos", voucher: undefined, q: undefined, ...item.search }}
-      className="group flex h-8 items-center gap-2 rounded-md px-2 text-xs font-medium text-foreground transition-colors hover:bg-secondary/60 hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
-    >
-      <Icon
-        className="size-3.5 shrink-0 text-muted-foreground group-hover:text-primary"
-        aria-hidden="true"
-      />
-      <span className="min-w-0 flex-1 truncate">{item.label}</span>
-      <ArrowUpLeft
-        className="size-3 shrink-0 text-muted-foreground/50 transition-transform duration-150 group-hover:-translate-x-0.5 group-hover:text-primary"
-        aria-hidden="true"
-      />
+      <Icon className={cn("size-4 shrink-0", iconTone)} aria-hidden="true" />
+      <span>{item.label}</span>
     </Link>
   );
 }
@@ -240,8 +241,9 @@ function Dashboard() {
     loading: inventoryLoading,
     reload: reloadInventory,
   } = useInventory();
-  const { canPage, canField, can, session, username } = useAuth();
+  const { canPage, canField, can, session } = useAuth();
   const { shortcuts: savedShortcuts, reload: reloadShortcuts } = useHomeShortcuts();
+  const [activeSectionTab, setActiveSectionTab] = useState<"daily" | ModuleSectionId>("daily");
   const [shortcutQuery, setShortcutQuery] = useState("");
   const [ledgerTab, setLedgerTab] = useState<"invoices" | "low">("invoices");
   const requestId = useRef(0);
@@ -344,6 +346,27 @@ function Dashboard() {
       groupLabel.toLowerCase().includes(normalizedQuery)
     );
   });
+  const activeGroup =
+    activeSectionTab === "daily"
+      ? undefined
+      : availableGroups.find((group) => group.id === activeSectionTab);
+  const effectiveSectionTab: "daily" | ModuleSectionId = activeGroup ? activeGroup.id : "daily";
+  const dailyShortcuts = useMemo(() => {
+    const seen = new Set<string>();
+    const combined: DashboardShortcut[] = [];
+    for (const item of [...primary, ...favorites]) {
+      const key = `${item.to}|${item.search?.view ?? ""}|${item.search?.voucher ?? ""}|${item.label}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      combined.push(item);
+    }
+    return combined;
+  }, [primary, favorites]);
+  const tabShortcuts = normalizedQuery
+    ? filtered
+    : activeGroup
+      ? shortcuts.filter((item) => item.group === activeGroup.id)
+      : dailyShortcuts;
 
   async function refresh() {
     setRefreshing(true);
@@ -411,13 +434,6 @@ function Dashboard() {
       : []),
   ];
 
-  const todayFormatted = new Date().toLocaleDateString("ar-SA", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  });
-
   return (
     <AppShell
       title="الرئيسية"
@@ -437,70 +453,243 @@ function Dashboard() {
       )}
     >
       <div className="space-y-4" dir="rtl">
-        {/* Compact ERP Action Header */}
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
-          <div className="min-w-0">
-            <h1 className="text-xl font-bold tracking-tight text-foreground">لوحة العمل اليومية</h1>
-            <p className="text-xs text-muted-foreground">
-              مرحبًا {username || "بك"}
-              <span className="mx-1.5" aria-hidden="true">
-                ·
-              </span>
-              {todayFormatted}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {salesAllowed && (
-              <Button
-                asChild
-                size="sm"
-                className="h-8 shrink-0 whitespace-nowrap rounded-md px-3 text-xs font-bold shadow-none"
-              >
-                <Link to="/sales/pos" search={{ view: "pos" }}>
-                  <Plus className="size-3.5" />
-                  فاتورة بيع
-                </Link>
-              </Button>
+        {/* Unified Top Action Bar, Section Tabs & Shortcuts */}
+        <section
+          aria-label="الاختصارات والتبويبات"
+          className="overflow-hidden rounded-xl border border-border bg-card"
+        >
+          <header
+            aria-label="إجراءات سريعة"
+            className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/25 px-3 py-2.5"
+          >
+            <nav aria-label="اختصارات سريعة" className="flex flex-wrap items-center gap-2">
+              {salesAllowed && (
+                <Button
+                  asChild
+                  size="icon"
+                  className="size-11 rounded-xl shadow-xs transition-transform active:scale-95 md:size-11 [&_svg]:size-5"
+                >
+                  <Link
+                    to="/sales/pos"
+                    search={{ view: "pos" }}
+                    aria-label="فاتورة بيع"
+                    title="فاتورة بيع"
+                  >
+                    <ShoppingCart className="size-5" aria-hidden="true" />
+                  </Link>
+                </Button>
+              )}
+              {customersAllowed && (
+                <Button
+                  asChild
+                  variant="outline"
+                  size="icon"
+                  className="size-11 rounded-xl border-success/40 bg-success-soft text-success shadow-none transition-transform hover:border-success/65 hover:bg-success-soft/85 hover:text-success active:scale-95 md:size-11 [&_svg]:size-5"
+                >
+                  <Link
+                    to="/customers"
+                    search={{ voucher: "receipt" }}
+                    aria-label="سند قبض"
+                    title="سند قبض"
+                  >
+                    <Receipt className="size-5" aria-hidden="true" />
+                  </Link>
+                </Button>
+              )}
+              {purchasesAllowed && (
+                <Button
+                  asChild
+                  variant="outline"
+                  size="icon"
+                  className="size-11 rounded-xl border-warning/45 bg-warning-soft text-warning-foreground shadow-none transition-transform hover:border-warning/70 hover:bg-warning-soft/85 hover:text-warning-foreground active:scale-95 md:size-11 [&_svg]:size-5"
+                >
+                  <Link to="/purchases" aria-label="مشتريات" title="مشتريات">
+                    <ShoppingBag className="size-5" aria-hidden="true" />
+                  </Link>
+                </Button>
+              )}
+              {inventoryAllowed && (
+                <Button
+                  asChild
+                  variant="outline"
+                  size="icon"
+                  className="size-11 rounded-xl border-info/40 bg-info-soft text-info shadow-none transition-transform hover:border-info/65 hover:bg-info-soft/85 hover:text-info active:scale-95 md:size-11 [&_svg]:size-5"
+                >
+                  <Link
+                    to="/inventory"
+                    search={{ q: undefined }}
+                    aria-label="المخزون"
+                    title="المخزون"
+                  >
+                    <Boxes className="size-5" aria-hidden="true" />
+                  </Link>
+                </Button>
+              )}
+              {dashboardAllowed && (
+                <Button
+                  asChild
+                  variant="outline"
+                  size="icon"
+                  className="size-11 rounded-xl border-border bg-secondary text-primary shadow-none transition-transform hover:border-primary/45 hover:bg-secondary/80 hover:text-primary active:scale-95 md:size-11 [&_svg]:size-5"
+                >
+                  <Link to="/dashboard" aria-label="المؤشرات والرسوم" title="المؤشرات والرسوم">
+                    <BarChart3 className="size-5" aria-hidden="true" />
+                  </Link>
+                </Button>
+              )}
+            </nav>
+
+            {(availableGroups.length > 0 || dailyShortcuts.length > 0) && (
+              <>
+                <span
+                  className="mx-0.5 hidden h-7 w-px bg-border sm:inline-block"
+                  aria-hidden="true"
+                />
+                <div
+                  role="tablist"
+                  aria-label="أقسام النظام"
+                  className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveSectionTab === "daily" && !normalizedQuery}
+                    onClick={() => {
+                      setActiveSectionTab("daily");
+                      setShortcutQuery("");
+                    }}
+                    className={cn(
+                      "inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-primary",
+                      effectiveSectionTab === "daily" && !normalizedQuery
+                        ? "border-primary/40 bg-primary/10 text-primary"
+                        : "border-transparent bg-card/80 text-muted-foreground hover:border-border hover:bg-card hover:text-foreground",
+                    )}
+                  >
+                    <Zap className="size-4 shrink-0" aria-hidden="true" />
+                    اليومية
+                  </button>
+                  {availableGroups.map((group) => {
+                    const isSelected = effectiveSectionTab === group.id && !normalizedQuery;
+                    return (
+                      <button
+                        key={group.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isSelected}
+                        aria-label={group.label}
+                        title={group.label}
+                        onClick={() => {
+                          setActiveSectionTab(group.id);
+                          setShortcutQuery("");
+                        }}
+                        className={cn(
+                          "inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-primary",
+                          isSelected
+                            ? "border-primary/40 bg-primary/10 text-primary"
+                            : "border-transparent bg-card/80 text-muted-foreground hover:border-border hover:bg-card hover:text-foreground",
+                        )}
+                      >
+                        <group.icon
+                          className={cn(
+                            "size-4 shrink-0",
+                            isSelected ? "text-primary" : GROUP_ICON_COLOR[group.id],
+                          )}
+                          aria-hidden="true"
+                        />
+                        {group.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
             )}
-            {customersAllowed && (
-              <Button
-                asChild
-                variant="outline"
-                size="sm"
-                className="h-8 shrink-0 whitespace-nowrap rounded-md border-success/30 bg-success-soft px-3 text-xs font-semibold text-success shadow-none hover:border-success/50 hover:bg-success-soft/80 hover:text-success"
-              >
-                <Link to="/customers" search={{ voucher: "receipt" }}>
-                  <Receipt className="size-3.5" />
-                  سند قبض
-                </Link>
-              </Button>
-            )}
-            {purchasesAllowed && (
-              <Button
-                asChild
-                variant="outline"
-                size="sm"
-                className="h-8 shrink-0 whitespace-nowrap rounded-md border-warning/40 bg-warning-soft px-3 text-xs font-semibold text-warning-foreground shadow-none hover:border-warning/60 hover:bg-warning-soft/80 hover:text-warning-foreground"
-              >
-                <Link to="/purchases">
-                  <ShoppingBag className="size-3.5" />
-                  مشتريات
-                </Link>
-              </Button>
-            )}
-            <span className="mx-0.5 hidden h-4 w-px bg-border sm:inline-block" aria-hidden="true" />
+
             <Button
-              variant="ghost"
-              size="sm"
+              type="button"
+              variant="outline"
+              size="icon"
               onClick={() => void refresh()}
               disabled={refreshing}
-              className="h-8 shrink-0 whitespace-nowrap rounded-md px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+              aria-label={refreshing ? "جارٍ تحديث البيانات" : "تحديث البيانات"}
+              title={refreshing ? "جارٍ التحديث…" : "تحديث البيانات"}
+              className="ms-auto size-11 shrink-0 rounded-xl border-border bg-card text-muted-foreground shadow-none transition-transform hover:border-primary/40 hover:bg-muted hover:text-foreground active:scale-95 md:size-11 [&_svg]:size-5"
             >
-              <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
-              {refreshing ? "جارٍ التحديث…" : "تحديث"}
+              <RefreshCw
+                className={cn("size-5", refreshing && "animate-spin")}
+                aria-hidden="true"
+              />
             </Button>
+          </header>
+
+          <div
+            role="tabpanel"
+            aria-label={
+              normalizedQuery
+                ? "نتائج البحث عن الشاشات"
+                : activeGroup
+                  ? activeGroup.label
+                  : "العمليات اليومية"
+            }
+            className="flex flex-wrap items-center justify-between gap-2.5 px-3 py-2.5"
+          >
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+              {tabShortcuts.length === 0 ? (
+                <span className="text-xs text-muted-foreground">
+                  {normalizedQuery
+                    ? `لا توجد عمليات مطابقة لـ «${shortcutQuery.trim()}»`
+                    : "لا توجد اختصارات متاحة في هذا التبويب"}
+                </span>
+              ) : (
+                tabShortcuts.map((item) => <CompactShortcutChip key={item.id} item={item} />)
+              )}
+              {!normalizedQuery && activeGroup && (
+                <Link
+                  to={sectionHubPath(activeGroup.id) as FileRouteTypes["to"]}
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-primary/30 bg-primary/10 px-3 text-xs font-bold text-primary transition-colors hover:border-primary/50 hover:bg-primary/15 focus-visible:outline-2 focus-visible:outline-primary"
+                >
+                  <span>فتح قسم {activeGroup.label}</span>
+                  <ArrowUpLeft className="size-3.5 shrink-0" aria-hidden="true" />
+                </Link>
+              )}
+              {normalizedQuery && tabShortcuts.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShortcutQuery("")}
+                  className="text-xs font-semibold text-primary hover:underline"
+                >
+                  مسح التصفية
+                </button>
+              )}
+            </div>
+
+            {shortcuts.length > 0 && (
+              <div className="relative w-full shrink-0 sm:w-56">
+                <Search
+                  className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <Input
+                  type="search"
+                  value={shortcutQuery}
+                  onChange={(e) => setShortcutQuery(e.target.value)}
+                  placeholder="بحث سريع عن شاشة…"
+                  aria-label="تصفية الشاشات والعمليات"
+                  className="h-9 bg-muted/25 ps-8 pe-7 text-xs shadow-none"
+                />
+                {shortcutQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setShortcutQuery("")}
+                    aria-label="مسح البحث"
+                    className="absolute end-1.5 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
           </div>
-        </header>
+        </section>
 
         {/* Compact KPI Strip */}
         {metrics.length > 0 && (
@@ -559,27 +748,6 @@ function Dashboard() {
               );
             })}
           </section>
-        )}
-
-        {/* Slim Inline Quick-Links Strip */}
-        {(primary.length > 0 || favorites.length > 0 || dashboardAllowed) && (
-          <nav aria-label="العمليات اليومية" className="flex flex-wrap items-center gap-1.5">
-            {primary.map((item) => (
-              <CompactShortcutChip key={item.id} item={item} />
-            ))}
-            {favorites.map((item) => (
-              <CompactShortcutChip key={item.id} item={item} />
-            ))}
-            {dashboardAllowed && (
-              <Link
-                to="/dashboard"
-                className="ms-auto inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs font-semibold text-primary hover:bg-primary/10"
-              >
-                <BarChart3 className="size-3.5" aria-hidden="true" />
-                المؤشرات والرسوم
-              </Link>
-            )}
-          </nav>
         )}
 
         {/* Full-Width Unified Tabbed Ledger (Recent Invoices / Low Stock) */}
@@ -1040,152 +1208,6 @@ function Dashboard() {
             )}
           </SheetContent>
         </Sheet>
-
-        {/* Main ERP Module Portals Grid (Dedicated Section Pages) */}
-        <section aria-label="الأقسام الرئيسية" className="space-y-3 border-t border-border pt-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-bold text-foreground">
-                الأقسام الرئيسية للنظام
-                <span className="ms-2 text-xs font-medium text-muted-foreground tabular-nums">
-                  {availableGroups.length} أقسام · {shortcuts.length} شاشة
-                </span>
-              </h2>
-              <p className="text-xs text-muted-foreground">
-                انتقل مباشرة إلى بوابة أي قسم أو افتح أحد مساراته اليومية بضغطة واحدة
-              </p>
-            </div>
-            <div className="relative w-56 sm:w-64">
-              <Search
-                className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
-                aria-hidden="true"
-              />
-              <Input
-                type="search"
-                value={shortcutQuery}
-                onChange={(e) => setShortcutQuery(e.target.value)}
-                placeholder="بحث سريع عن شاشة أو قسم…"
-                aria-label="تصفية الشاشات والعمليات"
-                className="h-8 bg-card ps-8 pe-7 text-xs shadow-none"
-              />
-              {shortcutQuery && (
-                <button
-                  type="button"
-                  onClick={() => setShortcutQuery("")}
-                  aria-label="مسح البحث"
-                  className="absolute end-1.5 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
-                >
-                  <X className="size-3" />
-                </button>
-              )}
-            </div>
-          </div>
-
-          {normalizedQuery ? (
-            filtered.length === 0 ? (
-              <div className="rounded-lg border border-border bg-card py-6 text-center text-xs text-muted-foreground">
-                {`لا توجد عمليات مطابقة لـ «${shortcutQuery.trim()}»`}
-                <button
-                  type="button"
-                  className="ms-2 font-semibold text-primary hover:underline"
-                  onClick={() => setShortcutQuery("")}
-                >
-                  عرض الأقسام الرئيسية
-                </button>
-              </div>
-            ) : (
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                {filtered.map((item) => (
-                  <div
-                    key={item.id}
-                    className="rounded-lg border border-border bg-card p-1 transition-colors hover:border-primary/40"
-                  >
-                    <Shortcut item={item} />
-                  </div>
-                ))}
-              </div>
-            )
-          ) : availableGroups.length === 0 ? (
-            <div className="rounded-lg border border-border bg-card py-6 text-center text-xs text-muted-foreground">
-              لا توجد أقسام متاحة لهذا الحساب
-            </div>
-          ) : (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {availableGroups.map((group) => {
-                const groupItems = shortcuts.filter((item) => item.group === group.id);
-                const detail = SECTION_DETAILS[group.id];
-                const hubPath = sectionHubPath(group.id) as FileRouteTypes["to"];
-                const topItems = groupItems.slice(0, 3);
-                return (
-                  <article
-                    key={group.id}
-                    className={cn(
-                      "flex flex-col justify-between gap-3 rounded-xl border border-border bg-card p-3.5 transition-colors duration-100",
-                      detail.borderTone,
-                    )}
-                  >
-                    <div className="space-y-2">
-                      <div className="flex items-start justify-between gap-2">
-                        <Link
-                          to={hubPath}
-                          className="group flex min-w-0 flex-1 items-center gap-2.5 focus-visible:outline-2 focus-visible:outline-primary"
-                        >
-                          <span
-                            className={cn(
-                              "flex size-9 shrink-0 items-center justify-center rounded-lg",
-                              detail.tone,
-                            )}
-                            aria-hidden="true"
-                          >
-                            <group.icon className="size-4.5" />
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <h3 className="truncate text-sm font-bold text-foreground group-hover:text-primary">
-                              {group.label}
-                            </h3>
-                            <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
-                              {groupItems.length} شاشة
-                            </span>
-                          </div>
-                        </Link>
-                      </div>
-                      <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-                        {detail.description}
-                      </p>
-                      {topItems.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5 pt-0.5">
-                          {topItems.map((item) => (
-                            <Link
-                              key={item.id}
-                              to={item.to}
-                              search={{
-                                view: "pos",
-                                voucher: undefined,
-                                q: undefined,
-                                ...item.search,
-                              }}
-                              className="inline-flex h-6 max-w-full items-center rounded border border-border/80 bg-muted/35 px-2 text-[11px] font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-secondary/50 hover:text-primary"
-                            >
-                              <span className="truncate">{item.label}</span>
-                            </Link>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    <Link
-                      to={hubPath}
-                      className="inline-flex h-8 w-full items-center justify-between rounded-md border border-border/80 bg-muted/30 px-2.5 text-xs font-bold text-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
-                    >
-                      <span>فتح قسم {group.label}</span>
-                      <ArrowUpLeft className="size-3.5 shrink-0" aria-hidden="true" />
-                    </Link>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </section>
       </div>
     </AppShell>
   );

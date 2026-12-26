@@ -138,7 +138,7 @@ import { saleTotalYer, SalePostingOutcomeUnknownError } from "@/lib/sales-docume
 async function openPage() {
   render(<QuickSalePage />);
   await waitFor(() => expect(screen.getByText("الرئيسي")).toBeInTheDocument());
-  return screen.getByLabelText("البحث عن صنف") as HTMLInputElement;
+  return screen.getByPlaceholderText(/ابحث بالاسم/i) as HTMLInputElement;
 }
 
 describe("quick sale product search", () => {
@@ -179,7 +179,7 @@ describe("quick sale product search", () => {
 
   it("focuses the received amount after scans and accepts a prefixed second scan without changing the amount", async () => {
     await openPage();
-    const barcode = screen.getByLabelText("الباركود") as HTMLInputElement;
+    const barcode = screen.getByPlaceholderText(/ابحث بالاسم/i) as HTMLInputElement;
     fireEvent.change(barcode, { target: { value: "111" } });
     fireEvent.keyDown(barcode, { key: "Enter" });
     const received = screen.getByLabelText("المبلغ المستلم / ر.ي") as HTMLInputElement;
@@ -255,7 +255,7 @@ describe("quick sale product search", () => {
     fireEvent.keyDown(search, { key: "Enter" });
     expect(fixtures.errors).toHaveBeenCalledWith("غير متوفر في المخزن المحدد: سكر");
     expect(search.value).toBe("سكر");
-    const barcode = screen.getByLabelText("الباركود") as HTMLInputElement;
+    const barcode = screen.getByPlaceholderText(/ابحث بالاسم/i) as HTMLInputElement;
     fireEvent.change(barcode, { target: { value: "444" } });
     fireEvent.keyDown(barcode, { key: "Enter" });
     expect(barcode.value).toBe("");
@@ -274,8 +274,8 @@ describe("quick sale product search", () => {
       const results = within(screen.getByLabelText("نتائج بحث الأصناف"));
       const names = results.getAllByRole("button").map((button) => button.textContent);
       expect(names.at(-1)).toContain("سكر");
-      fireEvent.change(screen.getByLabelText("الباركود"), { target: { value: "444" } });
-      fireEvent.keyDown(screen.getByLabelText("الباركود"), { key: "Enter" });
+      fireEvent.change(screen.getByPlaceholderText(/ابحث بالاسم/i), { target: { value: "444" } });
+      fireEvent.keyDown(screen.getByPlaceholderText(/ابحث بالاسم/i), { key: "Enter" });
       expect(fixtures.errors).toHaveBeenCalledWith("غير متوفر في المخزن المحدد: سكر");
       expect(
         within(screen.getByLabelText("أصناف البيع")).queryByText("سكر"),

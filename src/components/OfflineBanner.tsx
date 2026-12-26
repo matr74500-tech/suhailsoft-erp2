@@ -107,7 +107,7 @@ function ConflictCard({
             })
           }
         >
-          تعديد يدويًا
+          تعديل يدويًا
         </Button>
       </div>
     </div>
@@ -133,18 +133,16 @@ export function OfflineBanner() {
   const hasManuals = visibleManuals.length > 0;
   if (online && !hasConflicts && !hasManuals && pendingCount === 0 && !syncError && !storageError)
     return null;
+  const isWarning = online && !syncError && !storageError;
   return (
     <div
-      style={{
-        background: online && !syncError && !storageError ? "#f59e0b" : "#b91c1c",
-        color: "white",
-        textAlign: "center",
-        padding: "6px",
-        fontSize: "13px",
-        position: "sticky",
-        top: 0,
-        zIndex: 50,
-      }}
+      role="status"
+      aria-live="polite"
+      className={
+        isWarning
+          ? "sticky top-0 z-50 border-b border-warning/45 bg-warning-soft px-3 py-1.5 text-center text-[13px] font-medium text-warning-foreground"
+          : "sticky top-0 z-50 bg-destructive px-3 py-1.5 text-center text-[13px] font-medium text-destructive-foreground"
+      }
     >
       {storageError
         ? storageError

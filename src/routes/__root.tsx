@@ -22,7 +22,7 @@ import { SystemTimezoneBootstrap } from "@/lib/dates";
 
 function NotFoundComponent() {
   return (
-    <div dir="rtl" className="flex min-h-screen items-center justify-center bg-background px-4">
+    <div dir="rtl" className="flex min-h-dvh items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
         <h1 className="text-7xl font-bold text-foreground">404</h1>
         <h2 className="mt-4 text-xl font-semibold text-foreground">الصفحة غير موجودة</h2>
@@ -47,7 +47,7 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
   }, [error]);
 
   return (
-    <div dir="rtl" className="flex min-h-screen items-center justify-center bg-background px-4">
+    <div dir="rtl" className="flex min-h-dvh items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
         <h1 className="text-xl font-semibold text-foreground">تعذر تحميل الصفحة</h1>
         {error instanceof Error && error.message ? (
@@ -78,15 +78,17 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   head: () => ({
     meta: [
       { charSet: "utf-8" },
-      { name: "viewport", content: "width=device-width, initial-scale=1" },
+      { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
       { title: "نظام المخزون الذكي | نقاط البيع وإدارة المخزون" },
       { name: "description", content: "نظام نقاط البيع وإدارة المخزون والجرد والتوريد." },
       { name: "author", content: "نظام المخزون الذكي" },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
       { name: "theme-color", content: "#0f172a" },
+      { name: "format-detection", content: "telephone=no" },
       { name: "mobile-web-app-capable", content: "yes" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
+      { name: "apple-mobile-web-app-status-bar-style", content: "default" },
       { name: "apple-mobile-web-app-title", content: "Smart Inv" },
     ],
     links: [

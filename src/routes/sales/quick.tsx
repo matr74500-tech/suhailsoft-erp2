@@ -23,6 +23,7 @@ import { catalogMatcher } from "@/lib/catalog-search";
 import { useHeldCarts } from "@/hooks/use-held-carts";
 import { availableProductsFirst } from "@/lib/sales-product-order";
 import { useSalesCustomers, type SalesCustomer as Customer } from "@/hooks/use-sales-customers";
+import { UnifiedSearchInput } from "@/components/UnifiedSearchInput";
 import { useState, useEffect, useRef, useCallback, useMemo, useEffectEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -356,7 +357,7 @@ function QuickSaleScreen() {
       }
       if (e.key === "F2") {
         e.preventDefault();
-        searchInputRef.current?.focus();
+        barcodeInputRef.current?.focus();
       }
       if (e.key === "F3") {
         e.preventDefault();
@@ -1125,89 +1126,66 @@ function QuickSaleScreen() {
           }
         />
 
-        <main className="grid items-start gap-3 pb-24 lg:grid-cols-[20rem_minmax(0,1fr)] xl:grid-cols-[22rem_minmax(0,1fr)] lg:pb-0">
+        <main className="grid items-start gap-3 pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:grid-cols-[20rem_minmax(0,1fr)] xl:grid-cols-[22rem_minmax(0,1fr)] lg:pb-0">
           {/* Side A (Start/Right in RTL): Dedicated Sticky Product Search & Results Pane */}
           <aside
-            className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-primary/25 bg-card shadow-xs lg:sticky lg:top-16 lg:max-h-[calc(100vh-10rem)]"
+            className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-primary/25 bg-card shadow-xs lg:sticky lg:top-16 lg:max-h-[calc(100dvh-10rem)]"
             aria-label="قائمة الأصناف"
           >
             <div className="space-y-2.5 border-b border-border bg-primary/5 p-3">
-              <div className="space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <Label
-                    htmlFor="quick-search"
-                    className="flex items-center gap-1.5 text-xs font-semibold text-foreground"
-                  >
-                    <Search className="size-3.5 text-primary" />
-                    البحث عن صنف
-                  </Label>
-                  {searchQuery && (
-                    <Badge
-                      variant="secondary"
-                      className="rounded bg-secondary px-1.5 py-0 text-[10px] font-semibold text-secondary-foreground tabular-nums"
-                    >
-                      {matchingProducts.length} نتيجة
-                    </Badge>
-                  )}
-                </div>
-                <div className="relative">
-                  <Search className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-primary" />
-                  <Input
-                    id="quick-search"
-                    ref={searchInputRef}
-                    placeholder="اسم الصنف أو الكود أو الباركود"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className={cn(
-                      "h-9 border-primary/35 bg-card ps-9 text-xs shadow-2xs transition-colors focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20",
-                      searchQuery && "pe-8",
-                    )}
-                    onKeyDown={(e) => handleProductSearch(e)}
-                  />
-                  {searchQuery && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="absolute end-1 top-1/2 size-7 -translate-y-1/2 rounded-md text-muted-foreground hover:bg-danger-soft hover:text-destructive"
-                      aria-label="مسح البحث"
-                      title="مسح البحث"
-                      onClick={() => {
+              <UnifiedSearchInput
+                id="quick-barcode"
+                inputRef={barcodeInputRef}
+                ariaLabel="البحث عن صنف"
+                value={searchQuery}
+                onChange={setSearchQuery}
+                onScanDetected={addScannedProduct}
+                focusAfterScan={() => receivedInputRef.current?.focus()}
+                showSuggestions={false}
+                resultCount={matchingProducts.length}
+                onEnterOrSelect={(product, q) => {
+                  if (product) {
+                    const ok = addToCart(product);
+                    if (ok) {
+                      setSearchQuery("");
+                      if (paymentMethod !== "credit") {
+                        requestAnimationFrame(() => receivedInputRef.current?.focus());
+                      }
+                    }
+                  } else if (q) {
+                    const matched = findByCode(products, q);
+                    const matching = matchingProducts;
+                    if (matched) {
+                      const ok = addToCart(matched);
+                      if (ok) {
                         setSearchQuery("");
-                        searchInputRef.current?.focus();
-                      }}
-                    >
-                      <X className="size-3.5" />
-                    </Button>
-                  )}
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <Label
-                  htmlFor="quick-barcode"
-                  className="flex items-center gap-1.5 text-xs font-semibold text-foreground"
-                >
-                  <Barcode className="size-3.5 text-info" />
-                  الباركود
-                </Label>
-                <div className="flex items-center gap-1.5">
-                  <div className="relative min-w-0 flex-1">
-                    <Barcode className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-info" />
-                    <Input
-                      id="quick-barcode"
-                      ref={barcodeInputRef}
-                      placeholder="رقم الباركود"
-                      onKeyDown={(e) => handleProductSearch(e, true)}
-                      className="h-9 border-info/40 bg-card ps-9 text-xs shadow-2xs transition-colors focus-visible:border-info focus-visible:ring-2 focus-visible:ring-info/20"
-                    />
-                  </div>
-                  <BarcodeScanner
-                    onDetected={addScannedProduct}
-                    focusAfterScan={() => receivedInputRef.current?.focus()}
-                  />
-                </div>
-              </div>
+                        if (paymentMethod !== "credit") {
+                          requestAnimationFrame(() => receivedInputRef.current?.focus());
+                        }
+                      }
+                    } else if (matching.length > 1) {
+                      toast.error("اختر صنفاً من النتائج");
+                    } else {
+                      addScannedProduct(q);
+                    }
+                  }
+                }}
+                products={products}
+                onSelectProduct={(product) => {
+                  const ok = addToCart(product);
+                  if (ok) {
+                    setSearchQuery("");
+                    if (paymentMethod !== "credit") {
+                      requestAnimationFrame(() => receivedInputRef.current?.focus());
+                    }
+                  }
+                  return ok;
+                }}
+                placeholder="ابحث بالاسم، الكود، أو امسح الباركود..."
+              />
+              <p className="text-[11px] text-muted-foreground">
+                للمسح أثناء إدخال المبلغ اضبط الماسح لإرسال F8 قبل الرمز و Enter بعده.
+              </p>
 
               <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-muted-foreground">
                 <span>

@@ -44,9 +44,22 @@ vi.mock("@/components/SalesWorkspace", () => ({
   SalesDocumentHeader: ({ actions }: { actions: ReactNode }) => <>{actions}</>,
   SalesTotals: () => null,
 }));
-vi.mock("@/components/ProductSearch", () => ({
-  ProductSearch: ({ onSelect }: { onSelect: (product: { id: string }) => void }) => (
-    <button onClick={() => onSelect({ id: "p1" })}>أضف صنف</button>
+vi.mock("@/components/UnifiedSearchInput", () => ({
+  UnifiedSearchInput: ({
+    products,
+    onSelectProduct,
+  }: {
+    products: { id: string }[];
+    onSelectProduct: (product: { id: string }) => void;
+  }) => (
+    <button
+      onClick={() => {
+        const first = products[0];
+        if (first) onSelectProduct(first);
+      }}
+    >
+      أضف صنف
+    </button>
   ),
 }));
 vi.mock("@/components/SaleLineWarehouse", () => ({

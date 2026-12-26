@@ -300,7 +300,7 @@ export function AppShellFn(props: AppShellProps) {
 
   if (loading || !session) {
     return (
-      <div className="flex min-h-screen items-center justify-center">
+      <div className="flex min-h-dvh items-center justify-center">
         <Loader2 className="size-8 animate-spin text-primary" />
       </div>
     );
@@ -316,7 +316,7 @@ export function AppShellFn(props: AppShellProps) {
     location.pathname === "/sales/invoice";
 
   return (
-    <div dir={dir} className="min-h-screen bg-background print:block lg:flex">
+    <div dir={dir} className="min-h-dvh bg-background print:block lg:flex">
       {/* Mobile Drawer Backdrop */}
       <div
         className={`no-print fixed inset-0 z-50 bg-scrim backdrop-blur-xs transition-opacity duration-200 print:hidden lg:hidden ${
@@ -930,7 +930,7 @@ export function AppShellFn(props: AppShellProps) {
             )}
         </div>
 
-        <main className="app-workspace mx-auto w-full max-w-[1600px] flex-1 p-3 pb-16 sm:p-4 sm:pb-16 md:p-5 md:pb-16 lg:pb-5 print:max-w-none print:p-0">
+        <main className="app-workspace mx-auto w-full max-w-[1600px] flex-1 p-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:p-4 sm:pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:p-5 md:pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-5 print:max-w-none print:p-0">
           <OfflineQueue />
           {canPage("alerts") && <LowStockWatcher />}
           {searchOpen &&
@@ -1008,10 +1008,11 @@ export function AppShellFn(props: AppShellProps) {
       {/* Mobile Thumb-Zone Bottom Quick Bar */}
       <nav
         aria-label="التنقل السريع للجوال"
-        className="no-print fixed inset-x-0 bottom-0 z-30 flex h-13 items-center justify-around border-t border-border bg-card/95 px-1 backdrop-blur-md lg:hidden print:hidden"
+        className="no-print fixed inset-x-0 bottom-0 z-30 flex min-h-14 items-center justify-around border-t border-border bg-card/95 px-1 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] backdrop-blur-md lg:hidden print:hidden"
       >
         <Link
           to="/"
+          aria-current={location.pathname === "/" ? "page" : undefined}
           className={cn(
             "flex min-h-[44px] min-w-[56px] flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium transition-colors",
             location.pathname === "/" ? "text-primary font-bold" : "text-muted-foreground",
@@ -1023,6 +1024,7 @@ export function AppShellFn(props: AppShellProps) {
         {canPage(pageForPath("/sales/pos")) && (
           <Link
             to={"/sales/pos" as FileRouteTypes["to"]}
+            aria-current={location.pathname === "/sales/pos" ? "page" : undefined}
             className={cn(
               "flex min-h-[44px] min-w-[56px] flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium transition-colors",
               location.pathname === "/sales/pos"
@@ -1037,6 +1039,7 @@ export function AppShellFn(props: AppShellProps) {
         {canPage(pageForPath("/inventory")) && (
           <Link
             to={"/inventory" as FileRouteTypes["to"]}
+            aria-current={location.pathname === "/inventory" ? "page" : undefined}
             className={cn(
               "flex min-h-[44px] min-w-[56px] flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium transition-colors",
               location.pathname === "/inventory"
@@ -1051,6 +1054,7 @@ export function AppShellFn(props: AppShellProps) {
         {canPage(pageForPath("/documents_review")) && (
           <Link
             to="/documents_review"
+            aria-current={location.pathname === "/documents_review" ? "page" : undefined}
             className={cn(
               "flex min-h-[44px] min-w-[56px] flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px] font-medium transition-colors",
               location.pathname === "/documents_review"

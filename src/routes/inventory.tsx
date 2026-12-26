@@ -28,7 +28,7 @@ import {
 import { toast } from "sonner";
 import { ExpiryBadge } from "@/components/ExpiryBadge";
 import { AppShell } from "@/components/AppShell";
-import { BarcodeScanner } from "@/components/BarcodeScanner";
+import { UnifiedSearchInput } from "@/components/UnifiedSearchInput";
 import { ProductDialog } from "@/components/ProductDialog";
 import { useInventory, type Product } from "@/hooks/use-inventory";
 import { useGridPreferences, type GridPreferences } from "@/hooks/use-grid-preferences";
@@ -558,20 +558,34 @@ function InventoryPage() {
 
         {/* Header with search and actions */}
         <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
-          <div className="flex flex-col lg:flex-row gap-3 w-full lg:w-auto">
-            <div className="relative min-w-0 flex-1">
-              <Search className="absolute start-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-              <Input
-                className="ps-10 h-11 bg-card"
-                placeholder="ابحث بالاسم أو الكود أو الباركود…"
-                value={q}
-                onChange={(e) => {
-                  setQ(e.target.value);
-                  setPage(1);
-                }}
-              />
-            </div>
-            <BarcodeScanner onDetected={onScan} />
+          <div className="w-full lg:w-96">
+            <UnifiedSearchInput
+              value={q}
+              onChange={(val) => {
+                setQ(val);
+                setPage(1);
+              }}
+              onScanDetected={(codeVal) => {
+                onScan(codeVal);
+                setPage(1);
+              }}
+              onEnterOrSelect={(product, codeVal) => {
+                if (product) {
+                  setDialog({ open: true, product });
+                  setQ("");
+                } else if (codeVal) {
+                  onScan(codeVal);
+                }
+                setPage(1);
+              }}
+              products={products}
+              onSelectProduct={(product) => {
+                setDialog({ open: true, product });
+                setQ("");
+                setPage(1);
+              }}
+              placeholder="ابحث بالاسم، الكود، الباركود، أو امسح…"
+            />
           </div>
           <div className="flex flex-wrap gap-2 w-full lg:w-auto lg:justify-end">
             {canAction("inventory.create") && (

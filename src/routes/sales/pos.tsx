@@ -24,6 +24,7 @@ import { useHeldCarts } from "@/hooks/use-held-carts";
 import { availableProductsFirst } from "@/lib/sales-product-order";
 import { todayISO, useSystemTimezone } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
+import { UnifiedSearchInput } from "@/components/UnifiedSearchInput";
 
 import { useSalesCustomers, type SalesCustomer as Customer } from "@/hooks/use-sales-customers";
 import {
@@ -77,7 +78,6 @@ import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { SalesDocumentHeader } from "@/components/SalesWorkspace";
 import { QuickServiceButton } from "@/components/services/ServiceOrderForm";
-import { BarcodeScanner } from "@/components/BarcodeScanner";
 import { useInventory, type Product } from "@/hooks/use-inventory";
 import { useAuth } from "@/lib/use-auth";
 import { useUiTheme } from "@/hooks/use-ui-theme";
@@ -953,7 +953,7 @@ function POSScreen() {
         break;
       case "F2":
         e.preventDefault();
-        searchInputRef.current?.focus();
+        barcodeInputRef.current?.focus();
         break;
       case "F3":
         e.preventDefault();
@@ -1126,72 +1126,51 @@ function POSScreen() {
           }
         />
 
-        {/* Main Content */}
-        <main className="grid grid-cols-1 items-start gap-3 pb-24 lg:grid-cols-[minmax(0,1fr)_22.5rem] xl:grid-cols-[minmax(0,1fr)_24.5rem] lg:pb-0">
-          {/* Catalog Panel */}
-          <aside className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-card">
-            {/* Search + Barcode toolbar */}
+        {/* Main Content: 50/50 Vertical Split (Catalog | Cart) */}
+        <main className="grid grid-cols-1 items-stretch gap-3 pb-[calc(5.5rem+env(safe-area-inset-bottom))] lg:min-h-[calc(100dvh-11rem)] lg:grid-cols-2 lg:pb-0">
+          {/* Catalog Half */}
+          <aside className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-card lg:sticky lg:top-16 lg:h-[calc(100dvh-11rem)] lg:min-h-[34rem]">
+            {/* Unified Search & Barcode Engine */}
             <div className="border-b border-border bg-primary/5 p-2.5">
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
-                <div className="relative min-w-0">
-                  <Search className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-primary" />
-                  <Input
-                    ref={searchInputRef}
-                    placeholder="بحث صنف..."
-                    value={searchQuery}
-                    onChange={(e) => {
-                      setSearchQuery(e.target.value);
-                      setProductPage(1);
-                    }}
-                    className={cn(
-                      "h-9 border-primary/35 bg-card ps-9 text-xs shadow-2xs transition-colors focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20",
-                      searchQuery && "pe-16",
-                    )}
-                  />
-                  {searchQuery && (
-                    <div className="absolute end-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5">
-                      <span
-                        className="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-semibold text-secondary-foreground tabular-nums"
-                        aria-hidden="true"
-                      >
-                        {filteredProducts.length}
-                      </span>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="size-7 rounded-md text-muted-foreground hover:bg-danger-soft hover:text-destructive"
-                        aria-label="مسح البحث"
-                        title="مسح البحث"
-                        onClick={() => {
-                          setSearchQuery("");
-                          setProductPage(1);
-                          searchInputRef.current?.focus();
-                        }}
-                      >
-                        <X className="size-3.5" />
-                      </Button>
-                    </div>
-                  )}
-                </div>
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <div className="relative min-w-0 flex-1">
-                    <Barcode className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-info" />
-                    <Input
-                      ref={barcodeInputRef}
-                      placeholder="مسح باركود..."
-                      onKeyDown={(e) =>
-                        e.key === "Enter" && handleBarcodeScan(e.currentTarget.value)
+              <UnifiedSearchInput
+                inputRef={barcodeInputRef}
+                value={searchQuery}
+                onChange={(val) => {
+                  setSearchQuery(val);
+                  setProductPage(1);
+                }}
+                onScanDetected={handleBarcodeScan}
+                focusAfterScan={() => receivedInputRef.current?.focus()}
+                showSuggestions={false}
+                resultCount={filteredProducts.length}
+                onEnterOrSelect={(product, q) => {
+                  if (product) {
+                    const ok = addToCart(product);
+                    if (ok) {
+                      setSearchQuery("");
+                      if (paymentMethod !== "credit") {
+                        requestAnimationFrame(() => receivedInputRef.current?.focus());
                       }
-                      className="h-9 border-info/40 bg-card ps-9 text-xs shadow-2xs transition-colors focus-visible:border-info focus-visible:ring-2 focus-visible:ring-info/20"
-                    />
-                  </div>
-                  <BarcodeScanner
-                    onDetected={handleBarcodeScan}
-                    focusAfterScan={() => receivedInputRef.current?.focus()}
-                  />
-                </div>
-              </div>
+                    }
+                  } else if (q) {
+                    handleBarcodeScan(q);
+                  }
+                  setProductPage(1);
+                }}
+                products={products}
+                onSelectProduct={(product) => {
+                  const ok = addToCart(product);
+                  if (ok) {
+                    setSearchQuery("");
+                    if (paymentMethod !== "credit") {
+                      requestAnimationFrame(() => receivedInputRef.current?.focus());
+                    }
+                  }
+                  setProductPage(1);
+                  return ok;
+                }}
+                placeholder="ابحث بالاسم، الكود، الباركود، أو امسح..."
+              />
               <p className="mt-1.5 text-[11px] text-muted-foreground">
                 للمسح أثناء إدخال المبلغ اضبط الماسح لإرسال F8 قبل الرمز و Enter بعده.
               </p>
@@ -1223,14 +1202,14 @@ function POSScreen() {
             </div>
 
             {/* Product Grid */}
-            <div className="min-h-40 max-h-[46vh] flex-1 overflow-y-auto p-2.5 lg:max-h-[calc(100vh-18rem)]">
+            <div className="min-h-40 max-h-[46vh] flex-1 overflow-y-auto p-2.5 lg:max-h-none">
               {filteredProducts.length === 0 ? (
                 <div className="flex h-48 flex-col items-center justify-center text-muted-foreground">
                   <Package className="mb-2 size-9 opacity-40" />
                   <p className="text-sm font-medium">لا توجد أصناف مطابقة</p>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4" role="list">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="list">
                   {visibleProducts.map((product) => {
                     const available = autoWarehouse
                       ? Boolean(
@@ -1323,8 +1302,8 @@ function POSScreen() {
             </div>
           </aside>
 
-          {/* Cashier Register Rail: Cart + Totals + Payment */}
-          <div className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-card lg:sticky lg:top-16">
+          {/* Cart Half: Cart + Totals + Payment */}
+          <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-card lg:min-h-[calc(100dvh-11rem)]">
             {/* Cart Header */}
             <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/25 px-3 py-2">
               <div className="flex min-w-0 items-center gap-1.5">
@@ -1404,7 +1383,7 @@ function POSScreen() {
             </div>
 
             {/* Cart Lines */}
-            <div className="max-h-[34vh] overflow-y-auto lg:max-h-[38vh]">
+            <div className="min-h-36 max-h-[36vh] flex-1 overflow-y-auto lg:max-h-[42vh]">
               {cart.length === 0 ? (
                 <div className="flex flex-col items-center justify-center px-3 py-8 text-center text-muted-foreground">
                   <ShoppingCart className="mb-2 size-8 opacity-25" />
