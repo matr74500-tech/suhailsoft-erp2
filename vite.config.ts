@@ -8,10 +8,94 @@
 // hosting already compresses at the edge.
 // You can pass additional config via defineConfig({ vite: { ... }, etc... }) if needed.
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
+import type { Plugin } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
+
+const RGB_COMPAT_TOKENS = new Set([
+  "--accent",
+  "--accent-foreground",
+  "--background",
+  "--border",
+  "--card",
+  "--card-foreground",
+  "--danger-soft",
+  "--destructive",
+  "--destructive-foreground",
+  "--foreground",
+  "--gold",
+  "--gold-foreground",
+  "--gold-soft",
+  "--hero",
+  "--hero-foreground",
+  "--hero-muted",
+  "--info",
+  "--info-soft",
+  "--input",
+  "--muted",
+  "--muted-foreground",
+  "--popover",
+  "--popover-foreground",
+  "--primary",
+  "--primary-foreground",
+  "--ring",
+  "--secondary",
+  "--secondary-foreground",
+  "--sidebar-border",
+  "--sidebar-foreground",
+  "--success",
+  "--success-foreground",
+  "--success-soft",
+  "--warning",
+  "--warning-foreground",
+  "--warning-soft",
+]);
+
+const COLOR_MIX_FALLBACK_RE =
+  /([^{}@;]+)\{\s*([a-z-]+)\s*:\s*var\((--[a-z0-9-]+)\)\s*;?\s*\}(\s*@supports\s*\(\s*color:\s*color-mix\([^)]*\)\s*\)\s*\{\s*([^{}@;]+)\{\s*([a-z-]+)\s*:\s*color-mix\(\s*in\s+oklab\s*,\s*var\((--[a-z0-9-]+)\)\s+(\d+(?:\.\d+)?)%\s*,\s*transparent\s*\)\s*;?\s*\}\s*\})/g;
+
+function legacyColorMixCompatPlugin(): Plugin {
+  return {
+    name: "legacy-color-mix-compat",
+    transform(code, id) {
+      if (!/\.css(?:\?|$)/.test(id) || /[?&](?:url|raw)\b/.test(id)) return;
+      let next = code.replace(
+        COLOR_MIX_FALLBACK_RE,
+        (match, s1, p1, t1, supportsBlock, s2, p2, t2, pct) => {
+          if (p1 !== p2 || t1 !== t2 || !RGB_COMPAT_TOKENS.has(t1)) {
+            return match;
+          }
+          const sel1 = s1.trim();
+          const sel2 = s2.trim();
+          const alpha = Number((Number(pct) / 100).toFixed(4));
+          if (sel1 === sel2) {
+            return `${s1}{${p1}:rgba(var(${t1}-rgb),${alpha})}${supportsBlock}`;
+          }
+          const parts = sel1.split(",").map((part: string) => part.trim());
+          if (parts.includes(sel2)) {
+            return `${s1}{${p1}:var(${t1})}${sel2}{${p1}:rgba(var(${t1}-rgb),${alpha})}${supportsBlock}`;
+          }
+          return match;
+        },
+      );
+      next = next.replace(/(--tw-gradient-position:\s*[^;{}]+?)\s+in\s+oklab\b/g, "$1");
+      return next === code ? null : { code: next, map: null };
+    },
+  };
+}
 
 export default defineConfig({
   vite: {
+    css: {
+      transformer: "lightningcss",
+      lightningcss: {
+        targets: {
+          chrome: 95 << 16,
+          edge: 95 << 16,
+          firefox: 95 << 16,
+          safari: 15 << 16,
+        },
+      },
+    },
     server: {
       host: "0.0.0.0",
       port: 3000,
@@ -71,6 +155,7 @@ export default defineConfig({
       ],
     },
     plugins: [
+      legacyColorMixCompatPlugin(),
       ...VitePWA({
         strategies: "generateSW",
         registerType: "autoUpdate",
