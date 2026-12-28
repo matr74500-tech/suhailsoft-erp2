@@ -36,6 +36,7 @@ jobs:
   unit-tests:
     name: Unit Tests
     runs-on: ubuntu-latest
+    environment: Production – suhailsoft-erp2
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -114,6 +115,7 @@ jobs:
   build-apk:
     name: Build Android APK
     runs-on: ubuntu-latest
+    environment: Production – suhailsoft-erp2
     needs: [lint-and-typecheck, unit-tests, cash-shift-smoke]
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     timeout-minutes: 60
