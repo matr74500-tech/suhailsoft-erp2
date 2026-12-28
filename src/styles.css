@@ -155,8 +155,7 @@
   --gradient-brand: linear-gradient(135deg, #004e52 0%, #00746a 100%);
   --gradient-accent: linear-gradient(135deg, #f7a224 0%, #fbc959 100%);
   --shadow-card: 0 1px 2px rgba(3, 26, 27, 0.05), 0 4px 12px -8px rgba(3, 26, 27, 0.12);
-  --shadow-elevated:
-    0 4px 6px rgba(3, 26, 27, 0.06), 0 16px 40px -14px rgba(3, 26, 27, 0.22);
+  --shadow-elevated: 0 4px 6px rgba(3, 26, 27, 0.06), 0 16px 40px -14px rgba(3, 26, 27, 0.22);
   --shadow-btn: 0 4px 14px rgba(0, 97, 97, 0.35);
   --gold: #f1c45e;
   --gold-rgb: 241, 196, 94;
