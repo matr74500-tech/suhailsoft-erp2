@@ -184,7 +184,7 @@ const PRIMARY_IDS = [
   "payment",
   "journal",
   "purchases",
-  "statements",
+  "expenses",
 ];
 
 type GroupVisual = {
@@ -629,15 +629,15 @@ function Dashboard() {
                 <Link
                   to="/sales/pos"
                   search={{ view: "pos" }}
-                  aria-label="فاتورة بيع"
-                  title="فاتورة بيع"
+                  aria-label="فاتورة بيع (Alt+1)"
+                  title="فاتورة بيع (Alt+1)"
                   className="group col-span-1 flex min-h-[60px] items-center gap-3 rounded-xl border border-primary bg-primary px-3.5 py-3 text-primary-foreground shadow-sm transition-[transform,filter] duration-150 ease-out hover:-translate-y-0.5 hover:brightness-105 active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary xl:px-4"
                 >
                   <span
-                    className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary-foreground/18 text-primary-foreground"
+                    className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary-foreground/18 text-primary-foreground font-mono text-xs font-bold"
                     aria-hidden="true"
                   >
-                    <ShoppingCart className="size-5" />
+                    Alt+1
                   </span>
                   <span className="min-w-0 flex-1 text-start">
                     <span className="block truncate text-sm font-bold leading-tight">
@@ -658,15 +658,15 @@ function Dashboard() {
                 <Link
                   to="/customers"
                   search={{ voucher: "receipt" }}
-                  aria-label="سند قبض"
-                  title="سند قبض"
+                  aria-label="سند قبض (Alt+2)"
+                  title="سند قبض (Alt+2)"
                   className="group flex min-h-[60px] items-center gap-3 rounded-xl border border-success/35 bg-success-soft px-3.5 py-3 text-success transition-[transform,border-color,background-color] duration-150 ease-out hover:-translate-y-0.5 hover:border-success/70 hover:bg-success hover:text-success-foreground active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-success xl:px-4"
                 >
                   <span
-                    className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-card/85 text-success transition-colors group-hover:bg-success-foreground/20 group-hover:text-success-foreground dark:bg-card/50"
+                    className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-card/85 text-success font-mono text-xs font-bold transition-colors group-hover:bg-success-foreground/20 group-hover:text-success-foreground dark:bg-card/50"
                     aria-hidden="true"
                   >
-                    <Receipt className="size-5" />
+                    Alt+2
                   </span>
                   <span className="min-w-0 flex-1 text-start">
                     <span className="block truncate text-sm font-bold leading-tight">سند قبض</span>
@@ -680,15 +680,15 @@ function Dashboard() {
               {purchasesAllowed && (
                 <Link
                   to="/purchases"
-                  aria-label="مشتريات"
-                  title="مشتريات"
+                  aria-label="مشتريات (Alt+3)"
+                  title="مشتريات (Alt+3)"
                   className="group flex min-h-[60px] items-center gap-3 rounded-xl border border-warning/45 bg-warning-soft px-3.5 py-3 text-warning-foreground transition-[transform,border-color,background-color] duration-150 ease-out hover:-translate-y-0.5 hover:border-warning hover:bg-warning hover:text-warning-foreground active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-warning dark:text-warning dark:hover:text-warning-foreground xl:px-4"
                 >
                   <span
-                    className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-card/85 text-warning-foreground transition-colors group-hover:bg-warning-foreground/15 dark:bg-card/50 dark:text-warning dark:group-hover:text-warning-foreground"
+                    className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-card/85 text-warning-foreground font-mono text-xs font-bold transition-colors group-hover:bg-warning-foreground/15 dark:bg-card/50 dark:text-warning dark:group-hover:text-warning-foreground"
                     aria-hidden="true"
                   >
-                    <ShoppingBag className="size-5" />
+                    Alt+3
                   </span>
                   <span className="min-w-0 flex-1 text-start">
                     <span className="block truncate text-sm font-bold leading-tight">مشتريات</span>
@@ -702,15 +702,15 @@ function Dashboard() {
               {returnsAllowed && (
                 <Link
                   to="/returns"
-                  aria-label="المرتجعات والمردودات"
-                  title="المرتجعات والمردودات"
+                  aria-label="المرتجعات والمردودات (Alt+4)"
+                  title="المرتجعات والمردودات (Alt+4)"
                   className="group flex min-h-[60px] items-center gap-3 rounded-xl border border-destructive/35 bg-danger-soft px-3.5 py-3 text-destructive transition-[transform,border-color,background-color] duration-150 ease-out hover:-translate-y-0.5 hover:border-destructive hover:bg-destructive hover:text-destructive-foreground active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-destructive xl:px-4"
                 >
                   <span
-                    className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-card/85 text-destructive transition-colors group-hover:bg-destructive-foreground/20 group-hover:text-destructive-foreground dark:bg-card/50"
+                    className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-card/85 text-destructive font-mono text-xs font-bold transition-colors group-hover:bg-destructive-foreground/20 group-hover:text-destructive-foreground dark:bg-card/50"
                     aria-hidden="true"
                   >
-                    <RotateCcw className="size-5" />
+                    Alt+4
                   </span>
                   <span className="min-w-0 flex-1 text-start">
                     <span className="block truncate text-sm font-bold leading-tight">
@@ -726,15 +726,15 @@ function Dashboard() {
               {expensesAllowed && (
                 <Link
                   to="/expenses"
-                  aria-label="المصروفات"
-                  title="المصروفات"
+                  aria-label="المصروفات (Alt+5)"
+                  title="المصروفات (Alt+5)"
                   className="group flex min-h-[60px] items-center gap-3 rounded-xl border border-accent-foreground/30 bg-accent px-3.5 py-3 text-accent-foreground transition-[transform,border-color,background-color] duration-150 ease-out hover:-translate-y-0.5 hover:border-accent-foreground hover:bg-accent-foreground hover:text-background active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-foreground xl:px-4"
                 >
                   <span
-                    className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-card/85 text-accent-foreground transition-colors group-hover:bg-background/20 group-hover:text-background dark:bg-card/50"
+                    className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-card/85 text-accent-foreground font-mono text-xs font-bold transition-colors group-hover:bg-background/20 group-hover:text-background dark:bg-card/50"
                     aria-hidden="true"
                   >
-                    <CreditCard className="size-5" />
+                    Alt+5
                   </span>
                   <span className="min-w-0 flex-1 text-start">
                     <span className="block truncate text-sm font-bold leading-tight">
@@ -751,15 +751,15 @@ function Dashboard() {
                 <Link
                   to="/inventory"
                   search={{ q: undefined }}
-                  aria-label="المخزون"
-                  title="المخزون"
+                  aria-label="المخزون (Alt+6)"
+                  title="المخزون (Alt+6)"
                   className="group flex min-h-[60px] items-center gap-3 rounded-xl border border-info/35 bg-info-soft px-3.5 py-3 text-info transition-[transform,border-color,background-color] duration-150 ease-out hover:-translate-y-0.5 hover:border-info hover:bg-info hover:text-primary-foreground active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-info xl:px-4"
                 >
                   <span
-                    className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-card/85 text-info transition-colors group-hover:bg-primary-foreground/20 group-hover:text-primary-foreground dark:bg-card/50"
+                    className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-card/85 text-info font-mono text-xs font-bold transition-colors group-hover:bg-primary-foreground/20 group-hover:text-primary-foreground dark:bg-card/50"
                     aria-hidden="true"
                   >
-                    <Boxes className="size-5" />
+                    Alt+6
                   </span>
                   <span className="min-w-0 flex-1 text-start">
                     <span className="block truncate text-sm font-bold leading-tight">المخزون</span>
@@ -773,15 +773,15 @@ function Dashboard() {
               {dashboardAllowed && (
                 <Link
                   to="/dashboard"
-                  aria-label="المؤشرات والرسوم"
-                  title="المؤشرات والرسوم"
+                  aria-label="المؤشرات والرسوم (Alt+7)"
+                  title="المؤشرات والرسوم (Alt+7)"
                   className="group flex min-h-[60px] items-center gap-3 rounded-xl border border-primary/25 bg-secondary px-3.5 py-3 text-secondary-foreground transition-[transform,border-color,background-color] duration-150 ease-out hover:-translate-y-0.5 hover:border-primary/60 hover:bg-primary hover:text-primary-foreground active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary xl:px-4"
                 >
                   <span
-                    className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-card/85 text-primary transition-colors group-hover:bg-primary-foreground/20 group-hover:text-primary-foreground dark:bg-card/50"
+                    className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-card/85 text-primary font-mono text-xs font-bold transition-colors group-hover:bg-primary-foreground/20 group-hover:text-primary-foreground dark:bg-card/50"
                     aria-hidden="true"
                   >
-                    <BarChart3 className="size-5" />
+                    Alt+7
                   </span>
                   <span className="min-w-0 flex-1 text-start">
                     <span className="block truncate text-sm font-bold leading-tight">
@@ -797,15 +797,15 @@ function Dashboard() {
               {statementsAllowed && (
                 <Link
                   to="/account_statements"
-                  aria-label="الكشوفات"
-                  title="الكشوفات"
+                  aria-label="الكشوفات (Alt+8)"
+                  title="الكشوفات (Alt+8)"
                   className="group flex min-h-[60px] items-center gap-3 rounded-xl border border-success/35 bg-success-soft px-3.5 py-3 text-success transition-[transform,border-color,background-color] duration-150 ease-out hover:-translate-y-0.5 hover:border-success/70 hover:bg-success hover:text-success-foreground active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-success xl:px-4"
                 >
                   <span
-                    className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-card/85 text-success transition-colors group-hover:bg-success-foreground/20 group-hover:text-success-foreground dark:bg-card/50"
+                    className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-card/85 text-success font-mono text-xs font-bold transition-colors group-hover:bg-success-foreground/20 group-hover:text-success-foreground dark:bg-card/50"
                     aria-hidden="true"
                   >
-                    <BookOpen className="size-5" />
+                    Alt+8
                   </span>
                   <span className="min-w-0 flex-1 text-start">
                     <span className="block truncate text-sm font-bold leading-tight">الكشوفات</span>

@@ -64,9 +64,9 @@ it("renders top icon buttons, section tabs, direct shortcuts, and instant search
   );
   expect(within(iconNav).getAllByRole("link")).toHaveLength(8);
   const dailyPanel = within(quickBar).getByRole("tabpanel", { name: "العمليات اليومية" });
-  expect(within(dailyPanel).getByText("كشوف الحسابات").closest("a")).toHaveAttribute(
+  expect(within(dailyPanel).getByText("المصروفات").closest("a")).toHaveAttribute(
     "href",
-    "/account_statements",
+    "/expenses",
   );
 
   fireEvent.click(within(quickBar).getByRole("tab", { name: "المبيعات والعملاء" }));

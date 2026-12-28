@@ -178,19 +178,28 @@ export function AppShellFn(props: AppShellProps) {
         setSidebarCollapsed((c) => !c);
       } else if (key === "1" && canPage("sales")) {
         e.preventDefault();
-        void navigate({ to: "/sales/pos" as FileRouteTypes["to"] });
-      } else if (key === "2" && canPage("sales")) {
+        void navigate({ to: "/sales/pos", search: { view: "pos" } });
+      } else if (key === "2" && canPage("customers")) {
         e.preventDefault();
-        void navigate({ to: "/sales/invoice" as FileRouteTypes["to"] });
-      } else if (key === "3" && canPage("documents_review")) {
+        void navigate({ to: "/customers", search: { voucher: "receipt" } });
+      } else if (key === "3" && canPage("purchases")) {
         e.preventDefault();
-        void navigate({ to: "/documents_review" });
-      } else if (key === "4" && canPage("inventory")) {
+        void navigate({ to: "/purchases" });
+      } else if (key === "4" && canPage("returns")) {
+        e.preventDefault();
+        void navigate({ to: "/returns" });
+      } else if (key === "5" && canPage("expenses")) {
+        e.preventDefault();
+        void navigate({ to: "/expenses" });
+      } else if (key === "6" && canPage("inventory")) {
         e.preventDefault();
         void navigate({ to: "/inventory", search: { q: undefined } });
-      } else if (key === "5" && canPage("cash")) {
+      } else if (key === "7" && canPage("dashboard")) {
         e.preventDefault();
-        void navigate({ to: "/cash" });
+        void navigate({ to: "/dashboard" });
+      } else if (key === "8" && canPage("account_statements")) {
+        e.preventDefault();
+        void navigate({ to: "/account_statements" });
       }
     };
     window.addEventListener("keydown", onGlobalKey);

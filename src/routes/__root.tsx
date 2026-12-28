@@ -15,6 +15,7 @@ import { reportLovableError } from "../lib/lovable-error-reporting";
 import { InventoryProvider } from "@/hooks/inventory-provider";
 import { AuthProvider } from "@/lib/auth";
 import { registerServiceWorker } from "@/lib/pwa-register";
+import { initOfflineSync } from "@/lib/offline/sync-manager";
 import { Toaster } from "@/components/ui/sonner";
 import { useUiTheme } from "@/hooks/use-ui-theme";
 import { I18nProvider } from "@/lib/i18n-provider";
@@ -127,6 +128,7 @@ function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   useEffect(() => {
     registerServiceWorker();
+    initOfflineSync();
   }, []);
   return (
     <QueryClientProvider client={queryClient}>
