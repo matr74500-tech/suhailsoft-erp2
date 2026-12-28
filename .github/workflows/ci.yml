@@ -52,21 +52,37 @@ jobs:
         run: bun run test:e2e:list
       - name: Verify Supabase build configuration
         env:
-          VITE_SUPABASE_URL: ${{ vars.SUPABASE_URL || secrets.SUPABASE_URL }}
-          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY || secrets.SUPABASE_PUBLISHABLE_KEY }}
+          RAW_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL || vars.SUPABASE_URL || secrets.SUPABASE_URL }}
+          RAW_SUPABASE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY || secrets.VITE_SUPABASE_PUBLISHABLE_KEY || vars.SUPABASE_PUBLISHABLE_KEY || secrets.SUPABASE_PUBLISHABLE_KEY || vars.VITE_SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_ANON_KEY || vars.SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY }}
         run: |
-          test -n "$VITE_SUPABASE_URL"
-          test -n "$VITE_SUPABASE_PUBLISHABLE_KEY"
-          case "$VITE_SUPABASE_URL" in
+          SUPABASE_URL_CLEAN="$(printf '%s' "$RAW_SUPABASE_URL" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's:/*$::')"
+          SUPABASE_KEY_CLEAN="$(printf '%s' "$RAW_SUPABASE_KEY" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          if [ -z "$SUPABASE_URL_CLEAN" ]; then
+            echo "Missing Supabase URL: set SUPABASE_URL or VITE_SUPABASE_URL in GitHub Actions Variables or Secrets." >&2
+            exit 1
+          fi
+          if [ -z "$SUPABASE_KEY_CLEAN" ]; then
+            echo "Missing Supabase public key: set SUPABASE_PUBLISHABLE_KEY, VITE_SUPABASE_PUBLISHABLE_KEY, SUPABASE_ANON_KEY, or VITE_SUPABASE_ANON_KEY in GitHub Actions Variables or Secrets." >&2
+            exit 1
+          fi
+          case "$SUPABASE_URL_CLEAN" in
             https://*.supabase.co) ;;
-            *) echo "VITE_SUPABASE_URL must be an https://<project-ref>.supabase.co URL" >&2; exit 1 ;;
+            *)
+              echo "Invalid Supabase URL format: expected https://<project-ref>.supabase.co (not a postgres:// connection string or path)." >&2
+              exit 1
+              ;;
           esac
+          if [ "$SUPABASE_KEY_CLEAN" != "${SUPABASE_KEY_CLEAN#sb_secret_}" ]; then
+            echo "Refusing to use a secret/service_role key for frontend build; provide the publishable or anon key." >&2
+            exit 1
+          fi
+          {
+            echo "VITE_SUPABASE_URL=$SUPABASE_URL_CLEAN"
+            echo "VITE_SUPABASE_PUBLISHABLE_KEY=$SUPABASE_KEY_CLEAN"
+            echo "SUPABASE_URL=$SUPABASE_URL_CLEAN"
+            echo "SUPABASE_PUBLISHABLE_KEY=$SUPABASE_KEY_CLEAN"
+          } >> "$GITHUB_ENV"
       - name: Build web application
-        env:
-          VITE_SUPABASE_URL: ${{ vars.SUPABASE_URL || secrets.SUPABASE_URL }}
-          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY || secrets.SUPABASE_PUBLISHABLE_KEY }}
-          SUPABASE_URL: ${{ vars.SUPABASE_URL || secrets.SUPABASE_URL }}
-          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY || secrets.SUPABASE_PUBLISHABLE_KEY }}
         run: bun run build
       - name: Verify web assets
         run: |
@@ -117,11 +133,31 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Build Web Assets
         env:
-          VITE_SUPABASE_URL: ${{ vars.SUPABASE_URL || secrets.SUPABASE_URL }}
-          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY || secrets.SUPABASE_PUBLISHABLE_KEY }}
-          SUPABASE_URL: ${{ vars.SUPABASE_URL || secrets.SUPABASE_URL }}
-          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY || secrets.SUPABASE_PUBLISHABLE_KEY }}
-        run: bun run build
+          RAW_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL || vars.SUPABASE_URL || secrets.SUPABASE_URL }}
+          RAW_SUPABASE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY || secrets.VITE_SUPABASE_PUBLISHABLE_KEY || vars.SUPABASE_PUBLISHABLE_KEY || secrets.SUPABASE_PUBLISHABLE_KEY || vars.VITE_SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_ANON_KEY || vars.SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY }}
+        run: |
+          SUPABASE_URL_CLEAN="$(printf '%s' "$RAW_SUPABASE_URL" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's:/*$::')"
+          SUPABASE_KEY_CLEAN="$(printf '%s' "$RAW_SUPABASE_KEY" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          if [ -z "$SUPABASE_URL_CLEAN" ] || [ -z "$SUPABASE_KEY_CLEAN" ]; then
+            echo "Missing Supabase URL or publishable/anon key in GitHub Actions Variables or Secrets." >&2
+            exit 1
+          fi
+          case "$SUPABASE_URL_CLEAN" in
+            https://*.supabase.co) ;;
+            *)
+              echo "Invalid Supabase URL format: expected https://<project-ref>.supabase.co." >&2
+              exit 1
+              ;;
+          esac
+          if [ "$SUPABASE_KEY_CLEAN" != "${SUPABASE_KEY_CLEAN#sb_secret_}" ]; then
+            echo "Refusing to use a secret/service_role key for frontend build; provide the publishable or anon key." >&2
+            exit 1
+          fi
+          VITE_SUPABASE_URL="$SUPABASE_URL_CLEAN" \
+          VITE_SUPABASE_PUBLISHABLE_KEY="$SUPABASE_KEY_CLEAN" \
+          SUPABASE_URL="$SUPABASE_URL_CLEAN" \
+          SUPABASE_PUBLISHABLE_KEY="$SUPABASE_KEY_CLEAN" \
+          bun run build
       - name: Prepare Capacitor Android
         env:
           # Use the public production alias unless this repository specifies another origin.
