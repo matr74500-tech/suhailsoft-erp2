@@ -223,7 +223,7 @@ export function generateTestPrintData(
     `${date.getHours().toString().padStart(2, "0")}:${date.getMinutes().toString().padStart(2, "0")}`;
 
   return `
-<ul style="font-family: Tahoma, Arial, sans-serif; direction: rtl; line-height: 1.4;">
+<ul style="font-family: 'IBM Plex Sans Arabic', 'Cairo', Tahoma, Arial, sans-serif; direction: rtl; line-height: 1.5; font-variant-numeric: tabular-nums;">
   <li>فاتورة تجريبية - لا تُسلم للبيع</li>
   <li>رقم الفاتورة: ${invoiceNumber}</li>
   <li>تاريخ البيع: ${formatArabic(now)}</li>
@@ -251,7 +251,15 @@ export interface InvoiceFormatSettings {
   showQrCode: boolean;
   showBarcode: boolean;
   fontSize: number;
-  fontFamily: "Tahoma" | "Arial" | "Cairo";
+  fontFamily:
+    | "IBM Plex Sans Arabic"
+    | "Cairo"
+    | "Tajawal"
+    | "Readex Pro"
+    | "Amiri"
+    | "Tahoma"
+    | "TahomaClassic"
+    | "Arial";
 }
 
 /** Default invoice format settings */
@@ -266,5 +274,5 @@ export const defaultInvoiceFormat: InvoiceFormatSettings = {
   showQrCode: false,
   showBarcode: true,
   fontSize: 10,
-  fontFamily: "Tahoma",
+  fontFamily: "IBM Plex Sans Arabic",
 };

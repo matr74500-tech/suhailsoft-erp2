@@ -13,7 +13,10 @@ const fixture = vi.hoisted(() => ({
   userId: "user-1",
   historyGate: null as Promise<void> | null,
   historyCalls: 0,
-  products: [{ id: "p1", name: "صنف", code: "123", barcode: "123" }],
+  isAdmin: false,
+  saveSaleDraft: vi.fn(),
+  postSaleDocument: vi.fn(),
+  products: [{ id: "p1", name: "صنف", code: "123", barcode: "123", price: 150, unit: "حبة" }],
   warehouses: [
     { id: "w1", name: "الرئيسي" },
     { id: "w2", name: "الفرعي" },
@@ -62,8 +65,14 @@ vi.mock("@/lib/use-auth", () => ({
   useAuth: () => ({
     canAction: () => true,
     canField: () => true,
+    canPage: () => true,
+    can: (perm: string) => (perm === "admin" ? fixture.isAdmin : true),
     session: { user: { id: fixture.userId } },
   }),
+}));
+vi.mock("@/lib/sales-documents", () => ({
+  saveSaleDraft: fixture.saveSaleDraft,
+  postSaleDocument: fixture.postSaleDocument,
 }));
 vi.mock("@/hooks/use-inventory", () => ({
   useInventory: () => ({
@@ -177,6 +186,9 @@ describe("return warehouse", () => {
     fixture.userId = "user-1";
     fixture.historyGate = null;
     fixture.historyCalls = 0;
+    fixture.isAdmin = false;
+    fixture.saveSaleDraft.mockReset().mockResolvedValue({ id: "sale-draft-1" });
+    fixture.postSaleDocument.mockReset().mockResolvedValue("posted");
   });
 
   it("returns a single source line to its own warehouse", async () => {
@@ -375,6 +387,52 @@ describe("return warehouse", () => {
     fireEvent.click(screen.getByRole("button", { name: "مسح" }));
     expect(fixture.error).toHaveBeenCalledWith(
       "الصنف موجود في أكثر من بند؛ أدخل الكمية في البند المطلوب يدويًا",
+    );
+  });
+
+  it("locks return without invoice for non-admin users", async () => {
+    fixture.isAdmin = false;
+    render(<ReturnsPage />);
+    const tab = await screen.findByRole("tab", { name: /مرتجع بدون فاتورة/ });
+    expect(tab).toBeDisabled();
+    expect(tab).toHaveTextContent("للمدير فقط");
+  });
+
+  it("allows admins to submit a return without an invoice", async () => {
+    fixture.isAdmin = true;
+    render(<ReturnsPage />);
+    const tab = await screen.findByRole("tab", { name: /مرتجع بدون فاتورة/ });
+    expect(tab).toBeEnabled();
+    fireEvent.click(tab);
+    fireEvent.click(await screen.findByRole("button", { name: /صنف/ }));
+    fireEvent.click(screen.getByRole("button", { name: "اعتماد المرتجع بدون فاتورة" }));
+    await waitFor(() => expect(fixture.rpc).toHaveBeenCalledTimes(1));
+    expect(fixture.rpc).toHaveBeenCalledWith(
+      "post_return",
+      expect.objectContaining({
+        _invoice_id: null,
+        _items: [
+          expect.objectContaining({ original_line_id: null, product_id: "p1", quantity: 1 }),
+        ],
+      }),
+    );
+  });
+
+  it("handles product exchange with difference calculation and linked sale invoice", async () => {
+    fixture.rpc.mockResolvedValue({ data: "return-uuid-1234", error: null });
+    render(<ReturnsPage />);
+    fireEvent.click(await screen.findByRole("tab", { name: /استبدال أصناف/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /#42/ }));
+    await screen.findByText("مستودع البيع: الفرعي");
+    const inputs = screen.getAllByRole("spinbutton");
+    fireEvent.change(inputs[1]!, { target: { value: "1" } });
+    fireEvent.click(screen.getByRole("button", { name: /\+ ١٥٠|\+ 150/ }));
+    expect(screen.getByText("يدفع العميل")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "اعتماد الاستبدال" }));
+    await waitFor(() => expect(fixture.rpc).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(fixture.saveSaleDraft).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(fixture.postSaleDocument).toHaveBeenCalledWith("sale-draft-1", undefined, "user-1"),
     );
   });
 });

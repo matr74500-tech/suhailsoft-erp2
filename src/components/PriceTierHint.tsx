@@ -8,6 +8,7 @@ interface PriceTierHintProps {
   currentPrice: number;
   activeTier?: string | null;
   factor?: number;
+  adjustedByAmount?: boolean;
   className?: string;
 }
 
@@ -21,6 +22,7 @@ export function PriceTierHint({
   currentPrice,
   activeTier,
   factor = 1,
+  adjustedByAmount = false,
   className,
 }: PriceTierHintProps) {
   const safeFactor = Number.isFinite(factor) && factor > 0 ? factor : 1;
@@ -50,6 +52,12 @@ export function PriceTierHint({
           {activeLabel ? `الشريحة: ${activeLabel}` : "تدرّج الأسعار"}
         </span>
       </span>
+
+      {adjustedByAmount && (
+        <span className="inline-flex items-center rounded bg-info-soft px-1.5 py-0.5 font-medium text-info">
+          حسب المبلغ المستلم
+        </span>
+      )}
 
       {evaluation.status === "below_special" && evaluation.message && (
         <span

@@ -11,7 +11,7 @@ import { Bell, BellRing } from "lucide-react";
 import { fetchUnreadCount } from "@/lib/notifications";
 import { toast } from "sonner";
 
-export function NotificationBell() {
+export function NotificationBell({ onClick }: { onClick?: () => void }) {
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
 
@@ -37,15 +37,20 @@ export function NotificationBell() {
     <Button
       variant="ghost"
       size="icon"
-      className="relative size-8 shrink-0 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+      onClick={onClick}
+      className="relative size-9 shrink-0 rounded-lg text-foreground/80 transition-colors hover:bg-muted hover:text-primary"
       aria-label="التنبيهات"
       title={hasUnread ? `${unreadCount} تنبيه غير مقروء` : "التنبيهات"}
     >
-      {hasUnread ? <BellRing className="size-4 text-destructive" /> : <Bell className="size-4" />}
+      {hasUnread ? (
+        <BellRing className="size-[18px] text-destructive" />
+      ) : (
+        <Bell className="size-[18px]" />
+      )}
       {hasUnread && !loading && (
         <Badge
           variant="destructive"
-          className="absolute -end-1 -top-1 min-w-[16px] px-1 py-0 text-center text-[10px] leading-4"
+          className="absolute -end-0.5 -top-0.5 min-w-[16px] px-1 py-0 text-center text-[10px] leading-4"
         >
           {unreadCount > 9 ? "9+" : unreadCount}
         </Badge>

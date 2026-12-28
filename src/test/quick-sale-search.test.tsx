@@ -804,9 +804,11 @@ describe("quick sale checkout", () => {
       fireEvent.change(screen.getByLabelText("المبلغ المستلم / ر.ي"), { target: { value: "120" } });
       fireEvent.click(screen.getByRole("button", { name: "إتمام البيع وطباعة" }));
       await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
-      expect(write.mock.calls[0]![0]).toContain("<span>المدفوع للفاتورة</span><span>100.00</span>");
+      expect(write.mock.calls[0]![0]).toContain(
+        '<span>المدفوع للفاتورة</span><span class="num">100.00</span>',
+      );
       expect(write.mock.calls[0]![0]).not.toContain(
-        "<span>المدفوع للفاتورة</span><span>120.00</span>",
+        '<span>المدفوع للفاتورة</span><span class="num">120.00</span>',
       );
     } finally {
       open.mockRestore();
@@ -856,6 +858,28 @@ describe("quick sale checkout", () => {
       expect(receipt).not.toContain("<script>alert(1)</script>");
     } finally {
       product.name = original;
+      open.mockRestore();
+    }
+  });
+
+  it("posts without printing when pressing F9", async () => {
+    const open = vi.spyOn(window, "open");
+    try {
+      const search = await openPage();
+      expect(screen.getByRole("button", { name: "ترحيل الفاتورة بدون طباعة" })).toHaveAttribute(
+        "aria-keyshortcuts",
+        "F9",
+      );
+      fireEvent.change(search, { target: { value: "111" } });
+      fireEvent.keyDown(search, { key: "Enter" });
+      const received = screen.getByLabelText("المبلغ المستلم / ر.ي");
+      fireEvent.keyDown(received, { key: "F9" });
+      await waitFor(() => expect(fixtures.post).toHaveBeenCalledTimes(1));
+      expect(fixtures.save).toHaveBeenCalledWith(
+        expect.objectContaining({ customerId: null, customerName: "نقدي" }),
+      );
+      expect(open).not.toHaveBeenCalled();
+    } finally {
       open.mockRestore();
     }
   });

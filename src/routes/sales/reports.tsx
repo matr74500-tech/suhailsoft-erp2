@@ -1,5 +1,6 @@
 import { catalogPages } from "@/lib/catalog-pages";
 import { loadVisibleProducts } from "@/lib/visible-products";
+import { buildPrintFontHeadHtml, resolveDocumentFontStacks } from "@/lib/typography";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -599,15 +600,17 @@ function SalesReportsPage() {
         .join("");
     }
 
+    const printFonts = resolveDocumentFontStacks();
     win.document.write(`
-      <html dir="rtl"><head><meta charset="UTF-8"><style>
-        body{font-family:Arial,sans-serif;font-size:11px;padding:15px;margin:0}
-        .header{display:flex;justify-content:space-between;margin-bottom:20px}
-        .title{font-size:20px;font-weight:bold;color:#1a1a2e}
-        .info{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:20px;font-size:10px}
-        table{width:100%;border-collapse:collapse;margin-bottom:20px}
-        th,td{border:1px solid #ddd;padding:4px;text-align:right} th{background:#f3f4f6;font-size:10px}
-        .totals{font-weight:bold;background:#f9fafb}
+      <html lang="ar" dir="rtl"><head><meta charset="UTF-8">${buildPrintFontHeadHtml()}<style>
+        body{font-family:${printFonts.sans};font-size:11.5px;font-variant-numeric:tabular-nums;padding:18px;margin:0;color:#0f172a;line-height:1.55}
+        .header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px;border-bottom:2px solid #cbd5e1;padding-bottom:10px}
+        .title{font-family:${printFonts.display};font-size:21px;font-weight:800;color:#1e3a5f;margin-bottom:4px}
+        .info{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:20px;font-size:11px;padding:10px 12px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc}
+        table{width:100%;border-collapse:collapse;margin-bottom:20px;font-variant-numeric:tabular-nums}
+        th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:right} th{background:#1e3a5f;color:#fff;font-size:10.5px;font-weight:700}
+        tbody tr:nth-child(even){background:#f8fafc}
+        .totals{font-weight:800;background:#f1f5f9;color:#1e3a5f}
         @media print{body{padding:0}button{display:none}.no-print{display:none}}
       </style></head><body onload="window.print()">
         <div class="header"><div><div class="title">${config.label}</div><div>${escapePrintText(dateFrom)} إلى ${escapePrintText(dateTo)}</div></div><div style="text-align:left">${new Date().toLocaleString("ar-SA")}</div></div>

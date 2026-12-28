@@ -153,6 +153,10 @@ describe("invoice shelf preview", () => {
     Element.prototype.releasePointerCapture = vi.fn();
   });
 
+  const confirmDetailedCashCustomer = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "تأكيد والترحيل كعميل نقدي" }));
+  };
+
   it("blocks another detailed invoice while a posting outcome is unknown", async () => {
     const key = "sales-unconfirmed:v1:u1";
     localStorage.removeItem(key);
@@ -162,6 +166,7 @@ describe("invoice shelf preview", () => {
     try {
       await addItem();
       fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
+      await confirmDetailedCashCustomer();
       expect(await screen.findByRole("alert")).toHaveTextContent("sale-1");
       fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
       expect(fixture.save).toHaveBeenCalledTimes(1);
@@ -179,6 +184,7 @@ describe("invoice shelf preview", () => {
     fireEvent.keyDown(screen.getByLabelText("شروط الدفع"), { key: "Enter" });
     fireEvent.click(await screen.findByRole("option", { name: label }));
     fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
+    await confirmDetailedCashCustomer();
     await waitFor(() =>
       expect(fixture.post).toHaveBeenCalledWith(
         "sale-1",
@@ -256,6 +262,7 @@ describe("invoice shelf preview", () => {
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     try {
       fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
+      await confirmDetailedCashCustomer();
       await waitFor(() =>
         expect(fixture.queue).toHaveBeenCalledWith(
           expect.objectContaining({ notes: expect.stringContaining("المندوب: مندوب تجريبي") }),
@@ -282,8 +289,8 @@ describe("invoice shelf preview", () => {
       .mockReturnValue({ document: { write, close: vi.fn() } } as unknown as Window);
     fireEvent.click(screen.getByRole("button", { name: "طباعة الفاتورة" }));
     const printed = write.mock.calls[0]![0] as string;
-    expect(printed).toContain("<th>الرف</th>");
-    expect(printed).toContain("<td>الفرعي</td>");
+    expect(printed).toContain('<th style="text-align:center">الرف</th>');
+    expect(printed).toContain('<td style="text-align:right">الفرعي</td>');
     expect(printed).toContain("رف &lt;ب&gt;");
     expect(printed).toContain("منتج &lt;خطير&gt;");
     open.mockRestore();
@@ -291,6 +298,7 @@ describe("invoice shelf preview", () => {
   it("shares the last posted invoice as files with the current shelf permission", async () => {
     await addItem();
     fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
+    await confirmDetailedCashCustomer();
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "آخر فاتورة PDF" })).toBeEnabled(),
     );
@@ -344,5 +352,72 @@ describe("invoice shelf preview", () => {
     const table = screen.getByRole("table");
     expect(within(table).queryByText("الرف")).not.toBeInTheDocument();
     expect(within(table).queryByText("رف أ")).not.toBeInTheDocument();
+  });
+
+  it("alerts and requires confirmation before posting as cash customer when no customer is selected, and cancels cleanly", async () => {
+    await addItem();
+    fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
+
+    expect(await screen.findByText("تنبيه: لم يتم تحديد عميل")).toBeInTheDocument();
+    expect(fixture.save).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "إلغاء وتحديد عميل" }));
+    await waitFor(() =>
+      expect(screen.queryByText("تنبيه: لم يتم تحديد عميل")).not.toBeInTheDocument(),
+    );
+    expect(fixture.save).not.toHaveBeenCalled();
+    expect(fixture.post).not.toHaveBeenCalled();
+    expect(screen.getByText("رف أ")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
+    await confirmDetailedCashCustomer();
+    await waitFor(() =>
+      expect(fixture.save).toHaveBeenCalledWith(
+        expect.objectContaining({ customerId: null, customerName: "نقدي" }),
+      ),
+    );
+    expect(fixture.post).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips the cash-customer confirmation when a customer is manually selected", async () => {
+    await addItem();
+    fireEvent.click(screen.getByRole("button", { name: "عميل جديد" }));
+    fireEvent.change(await screen.findByLabelText("اسم العميل"), {
+      target: { value: "عميل محدد" },
+    });
+    fireEvent.change(screen.getByLabelText("رقم الهاتف"), { target: { value: "777123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "حفظ العميل" }));
+    await waitFor(() =>
+      expect(fixture.upsertCustomer).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "عميل محدد" }),
+      ),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
+    expect(screen.queryByText("تنبيه: لم يتم تحديد عميل")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(fixture.save).toHaveBeenCalledWith(
+        expect.objectContaining({ customerName: "عميل محدد" }),
+      ),
+    );
+    expect(fixture.post).toHaveBeenCalledTimes(1);
+  });
+
+  it("triggers post without printing when pressing F9", async () => {
+    const open = vi.spyOn(window, "open");
+    try {
+      await addItem();
+      expect(screen.getByRole("button", { name: "ترحيل بدون طباعة" })).toHaveAttribute(
+        "aria-keyshortcuts",
+        "F9",
+      );
+      fireEvent.keyDown(window, { key: "F9" });
+      await confirmDetailedCashCustomer();
+      await waitFor(() => expect(fixture.save).toHaveBeenCalledTimes(1));
+      expect(fixture.post).toHaveBeenCalledTimes(1);
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      open.mockRestore();
+    }
   });
 });

@@ -4,13 +4,8 @@ import { useAuth } from "@/lib/use-auth";
 import type { Tables } from "@/integrations/supabase/types";
 
 import { uniqueChannelName } from "@/lib/realtime";
+import { resolveUiFontStacks } from "@/lib/typography";
 export type UiThemeSetting = Tables<"ui_theme_settings">;
-
-const FONT_MAP: Record<string, string> = {
-  Tahoma: 'Tahoma, "Segoe UI", sans-serif',
-  Arial: 'Arial, "Helvetica Neue", sans-serif',
-  Cairo: '"Cairo", "Tajawal", system-ui, sans-serif',
-};
 
 const FONT_SIZE_MAP: Record<string, string> = {
   small: "14px",
@@ -31,11 +26,10 @@ export function applyUiThemeToDom(s: UiThemeSetting) {
   root.lang = s.language || "ar";
   root.dir = s.rtl_layout ? "rtl" : "ltr";
 
-  const fontFamily = FONT_MAP[s.font_family] ?? FONT_MAP["Tahoma"] ?? "Tahoma, sans-serif";
-  root.style.setProperty("--font-sans", fontFamily);
-  const displayFont =
-    s.font_family === "Cairo" ? '"Cairo", "Tajawal", system-ui, sans-serif' : fontFamily;
-  root.style.setProperty("--font-display", displayFont);
+  const fontPreset = resolveUiFontStacks(s.font_family);
+  root.style.setProperty("--font-sans", fontPreset.sans);
+  root.style.setProperty("--font-display", fontPreset.display);
+  root.style.setProperty("--font-mono", fontPreset.mono);
 
   const fs = FONT_SIZE_MAP[s.font_size] ?? FONT_SIZE_MAP["medium"] ?? "16px";
   root.style.fontSize = fs;

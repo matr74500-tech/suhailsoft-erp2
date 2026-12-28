@@ -218,13 +218,12 @@ export function AssistantChat({ launcher = false }: { launcher?: boolean }) {
         <DialogTrigger asChild>
           <Button
             variant="ghost"
-            size="sm"
-            className="h-8 shrink-0 gap-1.5 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground shadow-none hover:border-primary/40 hover:bg-secondary/50 hover:text-primary"
+            size="icon"
+            className="size-9 shrink-0 rounded-lg border border-primary/30 bg-secondary text-primary shadow-none transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground"
             aria-label="فتح دردشة المساعد"
             title="فتح دردشة المساعد"
           >
-            <MessageCircle className="size-3.5 text-primary" aria-hidden="true" />
-            <span>المساعد</span>
+            <MessageCircle className="size-[18px] shrink-0" aria-hidden="true" />
           </Button>
         </DialogTrigger>
         <DialogContent className="max-w-3xl">

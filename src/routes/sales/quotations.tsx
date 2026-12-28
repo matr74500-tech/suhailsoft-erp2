@@ -92,6 +92,11 @@ import {
 } from "@/components/ui/table";
 import { NewSalesCustomerDialog } from "@/components/NewSalesCustomerDialog";
 import { buildWhatsAppUrl } from "@/lib/share";
+import {
+  buildDocumentShareText,
+  extractDocumentBranding,
+  renderBrandedA4DocumentHtml,
+} from "@/lib/document-branding";
 import { cn, errorMessage } from "@/lib/utils";
 import { formatCurrency, formatNumber } from "@/lib/arabic";
 import {
@@ -155,7 +160,7 @@ const QUOTE_STATUSES = [
 function SalesQuotationsPage() {
   const { canAction, canField, session } = useAuth();
   const user = session?.user;
-  const { products: inventoryProducts, qty } = useInventory();
+  const { products: inventoryProducts, qty, settings } = useInventory();
   const tz = useSystemTimezone();
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -425,7 +430,16 @@ function SalesQuotationsPage() {
     validStr: string,
     lineCount: number,
   ) {
-    return `عرض سعر #${docNumber || "مسودة"}\nالعميل: ${customerName || "نقدي"}\nالتاريخ: ${dateStr}${validStr ? ` · صالح حتى: ${validStr}` : ""}\nعدد البنود: ${lineCount}\nالإجمالي: ${formatMoney(totalAmount)}`;
+    return buildDocumentShareText(
+      `عرض سعر #${docNumber || "مسودة"}`,
+      [
+        `العميل: ${customerName || "نقدي"}`,
+        `التاريخ: ${dateStr}${validStr ? ` · صالح حتى: ${validStr}` : ""}`,
+        `عدد البنود: ${lineCount}`,
+        `الإجمالي: ${formatMoney(totalAmount)}`,
+      ],
+      extractDocumentBranding(settings, "عرض أسعار"),
+    );
   }
 
   async function convertToInvoice(targetId: string | null = quoteId) {
@@ -489,39 +503,60 @@ function SalesQuotationsPage() {
 
   function printQuote() {
     if (!quoteId) return;
-    const win = window.open("", "_blank", "width=800,height=1000");
+    const win = window.open("", "_blank", "width=840,height=1020");
     if (!win) return;
-    win.document.write(`
-      <html dir="rtl"><head><meta charset="UTF-8"><style>
-        body{font-family:Arial,sans-serif;font-size:12px;padding:20px;margin:0}
-        .header{display:flex;justify-content:space-between;margin-bottom:20px}
-        .title{font-size:24px;font-weight:bold;color:#7c3aed}
-        .info{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:20px;font-size:11px}
-        table{width:100%;border-collapse:collapse;margin-bottom:20px;font-size:11px}
-        th,td{border:1px solid #ddd;padding:6px;text-align:right} th{background:#f5f3ff}
-        .totals{width:300px;margin-left:auto;font-size:12px}
-        .totals tr td{padding:4px 8px} .totals .total-row{font-weight:bold;font-size:14px;background:#f5f3ff}
-        @media print{body{padding:0}button{display:none}.no-print{display:none}}
-      </style></head><body onload="window.print()">
-        <div class="header"><div><div class="title">عرض أسعار</div><div>#${quoteNumber}</div></div><div style="text-align:left">${new Date().toLocaleString("ar-SA")}</div></div>
-        <div class="info">
-          <div><b>العميل:</b> ${escapeCompanionPrint(selectedCustomer?.name || "نقدي")}</div>
-          <div><b>المندوب:</b> ${escapeCompanionPrint(reps.find((r) => r.id === selectedRep)?.name || "-")}</div>
-          <div><b>المستودع:</b> ${escapeCompanionPrint(warehouses.find((w) => w.id === selectedWarehouse)?.name || "-")}</div>
-          <div><b>تاريخ العرض:</b> ${quotationDate}</div>
-          <div><b>صالح حتى:</b> ${validUntil}</div>
-          <div><b>الحالة:</b> ${QUOTE_STATUSES.find((s) => s.value === status)?.label || status}</div>
-        </div>
-        <table><thead><tr><th>#</th><th>الصنف</th><th>الوحدة</th><th>الكمية</th><th>السعر</th><th>خصم%</th><th>خصم</th><th>الإجمالي</th></tr></thead>
-        <tbody>${cart
-          .map(
-            (item, idx) => `
-          <tr><td>${idx + 1}</td><td>${escapeCompanionPrint(item.product.name)}${item.note ? "<br><small>" + escapeCompanionPrint(item.note) + "</small>" : ""}</td><td>${escapeCompanionPrint(item.unitName)}</td><td>${item.qty}</td><td>${item.price.toFixed(2)}</td><td>${item.lineDiscountPct}%</td><td>${item.lineDiscountYER.toFixed(2)}</td><td>${(item.price * item.qty - item.lineDiscountYER).toFixed(2)}</td></tr>`,
-          )
-          .join("")}</tbody></table>
-        <table class="totals"><tr><td>المجموع</td><td>${totals.subtotal.toFixed(2)}</td></tr>${totals.discount > 0 ? `<tr><td>خصم</td><td>-${totals.discount.toFixed(2)}</td></tr>` : ""}<tr><td>ضريبة (15%)</td><td>${totals.tax.toFixed(2)}</td></tr><tr class="total-row"><td>الإجمالي</td><td>${totals.total.toFixed(2)}</td></tr></table>
-        ${terms ? `<div><b>الشروط:</b> ${escapeCompanionPrint(terms)}</div>` : ""}${notes ? `<div><b>ملاحظات:</b> ${escapeCompanionPrint(notes)}</div>` : ""}<script>window.onload=()=>{window.print()}</script></body></html>
-    `);
+    const branding = extractDocumentBranding(settings, "عرض أسعار");
+    const statusLabel = QUOTE_STATUSES.find((s) => s.value === status)?.label || status;
+    const html = renderBrandedA4DocumentHtml({
+      title: "عرض أسعار",
+      number: String(quoteNumber || quoteId),
+      statusLabel,
+      accent: "violet",
+      branding,
+      metaItems: [
+        { label: "العميل", value: selectedCustomer?.name || "نقدي" },
+        { label: "المندوب", value: reps.find((r) => r.id === selectedRep)?.name || "—" },
+        {
+          label: "المستودع",
+          value: warehouses.find((w) => w.id === selectedWarehouse)?.name || "—",
+        },
+        { label: "تاريخ العرض", value: quotationDate },
+        { label: "صالح حتى", value: validUntil || "—" },
+        { label: "الحالة", value: statusLabel },
+      ],
+      columns: [
+        { label: "#", align: "center" },
+        { label: "الصنف", align: "right" },
+        { label: "الوحدة", align: "center" },
+        { label: "الكمية", align: "center" },
+        { label: "السعر", align: "left" },
+        { label: "خصم%", align: "center" },
+        { label: "خصم", align: "left" },
+        { label: "الإجمالي", align: "left" },
+      ],
+      rows: cart.map((item, idx) => [
+        idx + 1,
+        item.note ? `${item.product.name}\n${item.note}` : item.product.name,
+        item.unitName,
+        item.qty,
+        item.price.toFixed(2),
+        `${item.lineDiscountPct}%`,
+        item.lineDiscountYER.toFixed(2),
+        (item.price * item.qty - item.lineDiscountYER).toFixed(2),
+      ]),
+      totals: [
+        { label: "المجموع", value: totals.subtotal.toFixed(2) },
+        ...(totals.discount > 0
+          ? [{ label: "الخصم", value: `-${totals.discount.toFixed(2)}` }]
+          : []),
+        { label: "الضريبة (15%)", value: totals.tax.toFixed(2) },
+        { label: "إجمالي العرض", value: totals.total.toFixed(2), highlight: true },
+      ],
+      terms: terms || null,
+      notes: notes || null,
+      signatures: ["إعداد قسم المبيعات", "موافقة العميل"],
+    });
+    win.document.write(html);
     win.document.close();
   }
 

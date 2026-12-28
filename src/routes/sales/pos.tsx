@@ -36,6 +36,11 @@ import {
   saveSaleDraft,
 } from "@/lib/sales-documents";
 import { shareTextOrFile } from "@/lib/share";
+import {
+  buildDocumentShareText,
+  extractDocumentBranding,
+  renderBrandedThermalReceiptHtml,
+} from "@/lib/document-branding";
 import { useState, useEffect, useRef, useCallback, useMemo, useEffectEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -82,6 +87,12 @@ import { useInventory, type Product } from "@/hooks/use-inventory";
 import { useAuth } from "@/lib/use-auth";
 import { useUiTheme } from "@/hooks/use-ui-theme";
 import { findByCode, getMinimumSalePrice, PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
+import {
+  cyclePriceTier,
+  getPriceTierLabel,
+  negotiateCartFromReceivedAmount,
+  resolveProductTierPrice,
+} from "@/lib/price-tier";
 import { isContactPickerSupported, pickPhoneContact } from "@/lib/contacts";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
@@ -234,6 +245,7 @@ function POSScreen() {
   } | null>(null);
   const [sharingInvoice, setSharingInvoice] = useState(false);
   const [taxRate, setTaxRate] = useState(0);
+  const [activeTier, setActiveTier] = useState<PriceKey>("price");
   const [enteredAmount, setReceivedAmount] = useState<number | null>(null);
   const [showPayment, setShowPayment] = useState(false);
   const [isPosting, setIsPosting] = useState(false);
@@ -374,12 +386,67 @@ function POSScreen() {
     );
   }, [taxRate]);
 
-  const receivedAmount = enteredAmount ?? totals.total;
-  const change = receivedAmount - totals.total;
+  const canOverridePrice = canAction("sales.override_price");
+  const negotiation = useMemo(
+    () =>
+      negotiateCartFromReceivedAmount(cart, {
+        receivedAmount: !splitMode && paymentMethod !== "credit" ? enteredAmount : null,
+        onCredit: paymentMethod === "credit" || splitMode,
+        canOverridePrice,
+        taxMode: "line",
+        taxRate,
+      }),
+    [cart, splitMode, paymentMethod, enteredAmount, canOverridePrice, taxRate],
+  );
+
+  const displayTotals = useMemo(
+    () =>
+      negotiation.status === "adjusted"
+        ? {
+            subtotal: negotiation.effectiveSubtotal,
+            discount: negotiation.effectiveLineDiscount,
+            taxable: Math.max(0, negotiation.effectiveSubtotal - negotiation.effectiveLineDiscount),
+            tax: negotiation.effectiveTax,
+            total: negotiation.effectiveTotal,
+          }
+        : totals,
+    [negotiation, totals],
+  );
+
+  const effectiveCart = useMemo(
+    () =>
+      negotiation.status === "adjusted"
+        ? cart.map((item, idx) => {
+            const negotiatedLine = negotiation.lines[idx];
+            if (!negotiatedLine) return item;
+            return {
+              ...item,
+              price: negotiatedLine.unitPrice,
+              tier: negotiatedLine.tier,
+              lineDiscountYER: negotiatedLine.lineDiscountYER,
+              lineTaxYER: negotiatedLine.lineTaxYER,
+            };
+          })
+        : cart,
+    [cart, negotiation],
+  );
+
+  const negotiatedTierSummary = useMemo(() => {
+    if (negotiation.status !== "adjusted") return "";
+    return Array.from(new Set(negotiation.lines.map((line) => line.tierLabel))).join(" / ");
+  }, [negotiation]);
+
+  const receivedAmount = enteredAmount ?? displayTotals.total;
+  const change = receivedAmount - displayTotals.total;
   const splitTotal = splitPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
-  const splitRemaining = Math.round((totals.total - splitTotal) * 100) / 100;
+  const splitRemaining = Math.round((displayTotals.total - splitTotal) * 100) / 100;
   const splitBalanced =
     splitRemaining <= 0 && splitPayments.every((p) => Number.isFinite(p.amount) && p.amount >= 0);
+  const canSubmitPayment =
+    paymentMethod === "credit" ||
+    (splitMode
+      ? splitBalanced
+      : negotiation.status !== "below_min" && receivedAmount + 0.0001 >= displayTotals.total);
 
   async function loadWallets() {
     const { data } = await supabase
@@ -421,8 +488,12 @@ function POSScreen() {
       );
       return false;
     }
-    const tier: PriceKey = "price";
-    const price = (priceOverride ?? product.price) * warehouseUnitFactor(product, product.unit);
+    const resolvedTier = resolveProductTierPrice(product, activeTier, product.unit);
+    const tier: PriceKey = resolvedTier.tier;
+    const price =
+      priceOverride !== undefined
+        ? priceOverride * warehouseUnitFactor(product, product.unit)
+        : resolvedTier.unitPrice;
     if (price < getMinimumSalePrice(product, product.unit)) {
       toast.error(`لا يمكن أن يقل السعر عن أقل سعر مسجل للصنف ${product.name}`);
       return false;
@@ -594,9 +665,20 @@ function POSScreen() {
     setSharingInvoice(true);
     try {
       if (kind === "text") {
+        const branding = extractDocumentBranding(settings, "فاتورة مبيعات");
         const result = await shareTextOrFile({
           title: `فاتورة ${lastInvoice.pdf.number}`,
-          text: `فاتورة مبيعات #${lastInvoice.pdf.number}\nالإجمالي: ${lastInvoice.pdf.total.toFixed(2)}`,
+          text: buildDocumentShareText(
+            `فاتورة مبيعات #${lastInvoice.pdf.number}`,
+            [
+              `العميل: ${lastInvoice.pdf.customer}`,
+              ...lastInvoice.pdf.items.map(
+                (i) => `${i.name} × ${i.quantity} = ${i.total.toFixed(2)}`,
+              ),
+              `الإجمالي: ${lastInvoice.pdf.total.toFixed(2)}`,
+            ],
+            branding,
+          ),
         });
         if (result === "shared") toast.success("تمت مشاركة الفاتورة");
         else if (result === "copied") toast.success("تم نسخ الفاتورة");
@@ -655,22 +737,15 @@ function POSScreen() {
       toast.error(`أكمل المدفوعات؛ المتبقي ${splitRemaining.toFixed(2)}`);
       return;
     }
-    if (!splitMode && paymentMethod !== "credit" && receivedAmount < totals.total) {
-      toast.error(
-        `المبلغ المستلم أقل من الإجمالي؛ المتبقي ${(totals.total - receivedAmount).toFixed(2)}`,
-      );
+    if (!splitMode && paymentMethod !== "credit" && negotiation.status === "below_min") {
+      toast.error(`المبلغ المستلم أقل من أقل شريحة سعر متاحة (${negotiation.minTotal.toFixed(2)})`);
       return;
     }
-    if ((splitMode || paymentMethod !== "credit") && !selectedCustomer) {
-      if (
-        !(await confirmAction({
-          title: "المتابعة كعميل نقدي؟",
-          description: "لم يتم تحديد عميل لهذه الفاتورة.",
-          confirmLabel: "متابعة كعميل نقدي",
-          variant: "warning",
-        }))
-      )
-        return;
+    if (!splitMode && paymentMethod !== "credit" && receivedAmount + 0.0001 < displayTotals.total) {
+      toast.error(
+        `المبلغ المستلم أقل من الإجمالي؛ المتبقي ${(displayTotals.total - receivedAmount).toFixed(2)}`,
+      );
+      return;
     }
 
     if (canField("quantity")) {
@@ -709,7 +784,7 @@ function POSScreen() {
         referenceNo: paymentReference.trim() || null,
         // The tax is already included in each line; do not charge it again on the header.
         headerTaxYer: 0,
-        lines: cart.map((item) => ({
+        lines: effectiveCart.map((item) => ({
           productId: item.product.id,
           quantity: item.qty,
           unitPriceYer: item.price,
@@ -753,7 +828,7 @@ function POSScreen() {
                 id: invoice.id,
                 number: invoice.number,
                 display_number: invoice.number,
-                total_yer: totals.total,
+                total_yer: displayTotals.total,
                 document_date: todayISO(tz),
                 customer_name: draft.customerName,
                 customer_id: draft.customerId,
@@ -784,7 +859,7 @@ function POSScreen() {
                   id: invoice.id,
                   number: invoice.number,
                   display_number: invoice.number,
-                  total_yer: totals.total,
+                  total_yer: displayTotals.total,
                   document_date: todayISO(tz),
                   customer_name: draft.customerName,
                   customer_id: draft.customerId,
@@ -809,7 +884,7 @@ function POSScreen() {
             // الإرسال عبر البريد الإلكتروني و SMS اختياري ولا يجب أن يفشل عملية البيع
           }
           setLastInvoice({
-            locations: cart.map((item) => ({
+            locations: effectiveCart.map((item) => ({
               full: invoiceLocation(
                 item.product,
                 item.warehouseId,
@@ -827,28 +902,44 @@ function POSScreen() {
                 false,
               ),
             })),
-            pdf: {
-              number: String(invoiceNumber),
-              date: new Date().toLocaleString("en-GB"),
-              customer: selectedCustomer?.name || "نقدي",
-              businessName: settings?.business_name || settings?.shop_name || "فاتورة مبيعات",
-              address: settings?.address ?? null,
-              phone: settings?.contact_numbers || settings?.phone || null,
-              logoUrl: settings?.logo_url ?? null,
-              items: cart.map((item) => ({
-                name: item.product.name,
-                unit: item.unitName,
-                bonusQty: item.bonusQty,
-                note: item.note,
-                quantity: item.qty,
-                unitPrice: item.price,
-                total: item.price * item.qty - item.lineDiscountYER,
-              })),
-              subtotal: totals.subtotal,
-              discount: totals.discount,
-              tax: totals.tax,
-              total: totals.total,
-            },
+            pdf: (() => {
+              const branding = extractDocumentBranding(settings, "فاتورة مبيعات");
+              return {
+                number: String(invoiceNumber),
+                date: new Date().toLocaleString("en-GB"),
+                documentTitle: "فاتورة مبيعات",
+                customer: selectedCustomer?.name || "نقدي",
+                businessName: branding.businessName,
+                businessActivity: branding.businessActivity,
+                address: branding.address,
+                phone: branding.phone,
+                logoUrl: branding.logoUrl,
+                marketingSlogan: branding.marketingSlogan,
+                paymentMethod:
+                  paymentMethod === "cash"
+                    ? "نقدي"
+                    : paymentMethod === "card"
+                      ? "بطاقة"
+                      : paymentMethod === "wallet"
+                        ? "محفظة"
+                        : paymentMethod === "credit"
+                          ? "آجل"
+                          : paymentMethod,
+                items: effectiveCart.map((item) => ({
+                  name: item.product.name,
+                  unit: item.unitName,
+                  bonusQty: item.bonusQty,
+                  note: item.note,
+                  quantity: item.qty,
+                  unitPrice: item.price,
+                  total: item.price * item.qty - item.lineDiscountYER,
+                })),
+                subtotal: displayTotals.subtotal,
+                discount: displayTotals.discount,
+                tax: displayTotals.tax,
+                total: displayTotals.total,
+              };
+            })(),
           });
           if (printAfterPosting) printReceipt(invoice.id, invoiceNumber);
           await reload();
@@ -873,48 +964,68 @@ function POSScreen() {
   }
 
   function printReceipt(invoiceId: string, number: string) {
-    const win = window.open("", "_blank", "width=320,height=600");
+    const win = window.open("", "_blank", "width=340,height=660");
     if (!win) {
       toast.error("تعذر فتح نافذة الطباعة؛ السماح بالنوافذ المنبثقة لهذا الموقع");
       return;
     }
-    win.document.write(`
-      <html dir="rtl"><head><meta charset="UTF-8"><style>
-        body{font-family:monospace;font-size:12px;padding:10px;margin:0}
-        .center{text-align:center}.bold{font-weight:bold}
-        .line{display:flex;justify-content:space-between;margin:4px 0}
-        hr{border:none;border-top:1px dashed #000;margin:8px 0}
-        @media print{body{width:280px}.no-print{display:none}}
-      </style></head><body>
-        <div class="center bold">${escapeReceiptText(settings?.business_name || settings?.shop_name || "فاتورة مبيعات")}</div>
-        <div class="center">فاتورة مبيعات #${escapeReceiptText(number)}</div>
-        <div class="center">${new Date().toLocaleString("ar-SA")}</div>
-        <hr>
-        ${cart.map((i) => `<div class="line">${escapeReceiptText(i.product.name)} x${i.qty}<span>${(i.price * i.qty).toFixed(2)}</span></div>${canField("shelf") ? `<div>المستودع / الرف: ${escapeReceiptText(invoiceLocation(i.product, i.warehouseId, warehouses, shelfStock, true, canField("quantity")) ?? "—")}</div>` : ""}`).join("")}
-        <hr>
-        <div class="line">المجموع<span>${totals.subtotal.toFixed(2)}</span></div>
-        <div class="line">الخصم<span>-${totals.discount.toFixed(2)}</span></div>
-        <div class="line">ضريبة ({taxRate}%)<span>${totals.tax.toFixed(2)}</span></div>
-        <div class="line bold">الإجمالي<span>${totals.total.toFixed(2)}</span></div>
-        <div class="line">${escapeReceiptText(paymentMethod === "cash" ? "نقدي" : paymentMethod)}<span>${paymentMethod === "credit" ? "0.00" : totals.total.toFixed(2)}</span></div>
-        ${
-          splitMode && splitRemaining >= 0
-            ? `<div class="line bold">الدفع المتعدد</div>${splitPayments
-                .filter((p) => Number(p.amount) > 0)
-                .map(
-                  (p) =>
-                    `<div class="line"><span>${escapeReceiptText(p.method)}</span><span>${(Number(p.amount) || 0).toFixed(2)}</span></div>`,
-                )
-                .join("")}`
-            : !splitMode && paymentMethod === "cash"
-              ? `<div class="line">المدفوع للفاتورة<span>${totals.total.toFixed(2)}</span></div>`
-              : ""
-        }
-        <hr>
-        <div class="center">شكراً لتعاملكم</div>
-        <script>window.onload=()=>{window.print();setTimeout(()=>window.close(),1000)}</script>
-      </body></html>
-    `);
+    const branding = extractDocumentBranding(settings, "فاتورة مبيعات");
+    const payLabel =
+      paymentMethod === "cash"
+        ? "نقدي"
+        : paymentMethod === "card"
+          ? "بطاقة"
+          : paymentMethod === "wallet"
+            ? "محفظة"
+            : paymentMethod === "credit"
+              ? "آجل"
+              : paymentMethod;
+    const paymentLines =
+      splitMode && splitRemaining >= 0
+        ? splitPayments
+            .filter((p) => Number(p.amount) > 0)
+            .map((p) => ({ label: p.method, value: (Number(p.amount) || 0).toFixed(2) }))
+        : [
+            {
+              label: payLabel,
+              value: paymentMethod === "credit" ? "0.00" : displayTotals.total.toFixed(2),
+            },
+            ...(paymentMethod === "cash"
+              ? [{ label: "المدفوع للفاتورة", value: displayTotals.total.toFixed(2) }]
+              : []),
+          ];
+    const receiptHtml = renderBrandedThermalReceiptHtml({
+      title: "فاتورة مبيعات",
+      number,
+      customer: selectedCustomer?.name || "نقدي",
+      branding,
+      items: effectiveCart.map((i) => ({
+        name: i.product.name,
+        quantity: i.qty,
+        total: i.price * i.qty,
+        location: canField("shelf")
+          ? (invoiceLocation(
+              i.product,
+              i.warehouseId,
+              warehouses,
+              shelfStock,
+              true,
+              canField("quantity"),
+            ) ?? "—")
+          : null,
+        note: i.note || null,
+      })),
+      totals: [
+        { label: "المجموع", value: displayTotals.subtotal.toFixed(2) },
+        ...(displayTotals.discount > 0
+          ? [{ label: "الخصم", value: `-${displayTotals.discount.toFixed(2)}` }]
+          : []),
+        { label: `ضريبة (${taxRate}%)`, value: displayTotals.tax.toFixed(2) },
+        { label: "الإجمالي", value: displayTotals.total.toFixed(2), bold: true },
+      ],
+      paymentLines,
+    });
+    win.document.write(receiptHtml);
     win.document.close();
   }
 
@@ -943,8 +1054,50 @@ function POSScreen() {
     handleBarcodeScan,
   );
 
+  function switchPriceTier(direction: "next" | "prev" = "next") {
+    const nextTier = cyclePriceTier(activeTier, direction);
+    setActiveTier(nextTier);
+    setCart((items) =>
+      items.map((item) => {
+        const resolved = resolveProductTierPrice(item.product, nextTier, item.unitName);
+        return {
+          ...item,
+          tier: resolved.tier,
+          price: resolved.unitPrice,
+          lineTaxYER: calculateLineTax(
+            resolved.unitPrice,
+            item.qty,
+            item.lineDiscountYER || 0,
+            taxRate,
+          ),
+        };
+      }),
+    );
+    toast.info(`شريحة السعر: ${getPriceTierLabel(nextTier)}`);
+  }
+
   function handleKeyDown(e: KeyboardEvent) {
     if (e.target instanceof Element && e.target.closest("[data-service-order-dialog]")) return;
+    if (e.key === "F6") {
+      if (showCustomerDialog || showNewCustomerDialog || showCalculator || showHoldDialog) return;
+      e.preventDefault();
+      switchPriceTier(e.shiftKey ? "prev" : "next");
+      return;
+    }
+    if (e.key === "F9" && !e.repeat && !e.isComposing) {
+      if (
+        showCustomerDialog ||
+        showNewCustomerDialog ||
+        showCalculator ||
+        showHoldDialog ||
+        document.querySelector('[role="dialog"], [role="alertdialog"]')
+      ) {
+        return;
+      }
+      e.preventDefault();
+      if (!isPosting && cart.length > 0) void postSale(false);
+      return;
+    }
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     switch (e.key) {
       case "F1":
@@ -1089,6 +1242,21 @@ function POSScreen() {
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 gap-1.5 rounded-md border-primary/40 bg-secondary px-2.5 text-xs font-semibold text-primary shadow-2xs hover:bg-primary/15"
+                  onClick={() => switchPriceTier("next")}
+                  title="تبديل شريحة السعر من لوحة المفاتيح (F6)"
+                  aria-label={`تبديل شريحة السعر: ${getPriceTierLabel(activeTier)} (F6)`}
+                >
+                  <Tag className="size-3.5" />
+                  <span>الشريحة: {getPriceTierLabel(activeTier)}</span>
+                  <kbd className="rounded border border-primary/30 bg-card px-1 py-0 text-[10px] font-bold text-foreground">
+                    F6
+                  </kbd>
+                </Button>
                 <QuickServiceButton source="pos" disabled={isPosting} />
                 <span className="h-4 w-px bg-border" aria-hidden="true" />
                 <Button
@@ -1245,7 +1413,9 @@ function POSScreen() {
                         </div>
                         <div className="flex items-end justify-between gap-1 border-t border-border/50 pt-1.5">
                           <span dir="ltr" className="text-xs font-bold text-primary tabular-nums">
-                            {formatMoney(Number(product.price))}
+                            {formatMoney(
+                              resolveProductTierPrice(product, activeTier, product.unit).unitPrice,
+                            )}
                           </span>
                           <span
                             className={cn(
@@ -1316,7 +1486,7 @@ function POSScreen() {
                     dir="ltr"
                     className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-bold text-primary tabular-nums"
                   >
-                    {formatMoney(totals.total)}
+                    {formatMoney(displayTotals.total)}
                   </span>
                 )}
               </div>
@@ -1346,14 +1516,23 @@ function POSScreen() {
 
             {/* Customer Row */}
             <div className="flex items-center gap-1.5 border-b border-border px-3 py-2">
+              {!selectedCustomer && (
+                <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md border border-info/30 bg-info-soft/60 px-2.5 py-1.5 text-xs font-semibold text-foreground">
+                  <User className="size-3.5 shrink-0 text-info" />
+                  <span className="truncate">عميل نقدي</span>
+                  <span className="shrink-0 text-[10px] font-medium text-muted-foreground">
+                    (تلقائي)
+                  </span>
+                </div>
+              )}
               <Button
                 variant="outline"
                 size="sm"
                 className={cn(
-                  "h-8 flex-1 justify-start gap-1.5 rounded-md text-xs font-semibold shadow-2xs",
+                  "h-8 justify-start gap-1.5 rounded-md text-xs font-semibold shadow-2xs",
                   selectedCustomer
-                    ? "border-primary/40 bg-secondary text-secondary-foreground hover:bg-primary/15"
-                    : "border-info/35 bg-info-soft text-info hover:bg-info/20",
+                    ? "flex-1 border-primary/40 bg-secondary text-secondary-foreground hover:bg-primary/15"
+                    : "shrink-0 border-info/35 bg-info-soft text-info hover:bg-info/20",
                 )}
                 onClick={() => setShowCustomerDialog(true)}
               >
@@ -1410,128 +1589,143 @@ function POSScreen() {
                       <kbd className="rounded border border-border bg-muted px-1.5 py-0.5">F5</kbd>
                       ترحيل
                     </span>
+                    <span className="inline-flex items-center gap-1">
+                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5">F6</kbd>
+                      تبديل الشريحة
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5">F9</kbd>
+                      ترحيل بدون طباعة
+                    </span>
                   </div>
                 </div>
               ) : (
                 <div className="divide-y divide-border/70" role="list">
-                  {cart.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-start gap-2 px-3 py-2 transition-colors hover:bg-muted/20"
-                      role="listitem"
-                    >
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="truncate text-xs font-semibold text-foreground">
-                            {item.product.name}
-                          </div>
-                          <div
-                            dir="ltr"
-                            className="shrink-0 text-xs font-bold text-primary tabular-nums"
-                          >
-                            {(item.price * item.qty).toFixed(2)}
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center justify-between gap-1.5">
-                          <div className="flex items-center rounded-md border border-border bg-background">
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => updateQty(item.id, -1)}
-                              className="size-6 rounded-none"
-                              aria-label={`تقليل كمية ${item.product.name}`}
+                  {cart.map((item, idx) => {
+                    const effectiveItem = effectiveCart[idx] ?? item;
+                    const isNegotiatedLine =
+                      negotiation.status === "adjusted" &&
+                      (effectiveItem.price !== item.price || effectiveItem.tier !== item.tier);
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex items-start gap-2 px-3 py-2 transition-colors hover:bg-muted/20"
+                        role="listitem"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="truncate text-xs font-semibold text-foreground">
+                              {item.product.name}
+                            </div>
+                            <div
+                              dir="ltr"
+                              className="shrink-0 text-xs font-bold text-primary tabular-nums"
                             >
-                              <Minus className="size-3" />
-                            </Button>
-                            <span className="w-7 text-center text-xs font-bold tabular-nums">
-                              {item.qty}
-                            </span>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => updateQty(item.id, 1)}
-                              className="size-6 rounded-none"
-                              aria-label={`زيادة كمية ${item.product.name}`}
-                            >
-                              <Plus className="size-3" />
-                            </Button>
+                              {(effectiveItem.price * effectiveItem.qty).toFixed(2)}
+                            </div>
                           </div>
 
-                          <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
-                            {canAction("sales.override_price") ? (
-                              <Input
-                                type="number"
-                                step="0.01"
-                                min={getMinimumSalePrice(item.product, item.unitName)}
-                                value={item.price}
-                                onChange={(e) => {
-                                  const n = Number(e.target.value) || 0;
-                                  if (n < getMinimumSalePrice(item.product, item.unitName)) {
-                                    toast.error(
-                                      `لا يمكن أن يقل السعر عن أقل سعر مسجل للصنف ${item.product.name}`,
-                                    );
-                                    return;
-                                  }
-                                  setCart((c) =>
-                                    c.map((i) => {
-                                      if (i.id !== item.id) return i;
-                                      const updated = { ...i, price: n };
-                                      updated.lineTaxYER = calculateLineTax(
-                                        updated.price,
-                                        updated.qty,
-                                        updated.lineDiscountYER || 0,
-                                        taxRate,
-                                      );
-                                      return updated;
-                                    }),
-                                  );
-                                }}
-                                className="h-6 w-20 px-1.5 text-center text-xs font-semibold tabular-nums"
-                                readOnly={!canAction("sales.override_price")}
-                              />
-                            ) : (
-                              <span dir="ltr" className="font-semibold tabular-nums">
-                                {item.price.toFixed(2)}
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <div className="flex items-center rounded-md border border-border bg-background">
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => updateQty(item.id, -1)}
+                                className="size-6 rounded-none"
+                                aria-label={`تقليل كمية ${item.product.name}`}
+                              >
+                                <Minus className="size-3" />
+                              </Button>
+                              <span className="w-7 text-center text-xs font-bold tabular-nums">
+                                {item.qty}
                               </span>
-                            )}
-                            <span>ر.ي</span>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="size-6 text-muted-foreground hover:bg-danger-soft hover:text-destructive"
-                              onClick={() => removeFromCart(item.id)}
-                              aria-label={`حذف ${item.product.name}`}
-                            >
-                              <X className="size-3" />
-                            </Button>
-                          </div>
-                        </div>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => updateQty(item.id, 1)}
+                                className="size-6 rounded-none"
+                                aria-label={`زيادة كمية ${item.product.name}`}
+                              >
+                                <Plus className="size-3" />
+                              </Button>
+                            </div>
 
-                        <SaleLineWarehouse
-                          productName={item.product.name}
-                          productId={item.product.id}
-                          warehouseId={item.warehouseId}
-                          warehouses={warehouses}
-                          qty={qty}
-                          canSeeQuantity={canField("quantity")}
-                          onChange={(warehouseId) =>
-                            setCart((items) =>
-                              items.map((line) =>
-                                line.id === item.id ? { ...line, warehouseId } : line,
-                              ),
-                            )
-                          }
-                        />
-                        <PriceTierHint
-                          product={item.product}
-                          currentPrice={item.price}
-                          activeTier={item.tier}
-                          factor={warehouseUnitFactor(item.product, item.unitName)}
-                        />
+                            <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                              {canAction("sales.override_price") ? (
+                                <Input
+                                  type="number"
+                                  step="0.01"
+                                  min={getMinimumSalePrice(item.product, item.unitName)}
+                                  value={effectiveItem.price}
+                                  onChange={(e) => {
+                                    const n = Number(e.target.value) || 0;
+                                    if (n < getMinimumSalePrice(item.product, item.unitName)) {
+                                      toast.error(
+                                        `لا يمكن أن يقل السعر عن أقل سعر مسجل للصنف ${item.product.name}`,
+                                      );
+                                      return;
+                                    }
+                                    setCart((c) =>
+                                      c.map((i) => {
+                                        if (i.id !== item.id) return i;
+                                        const updated = { ...i, price: n };
+                                        updated.lineTaxYER = calculateLineTax(
+                                          updated.price,
+                                          updated.qty,
+                                          updated.lineDiscountYER || 0,
+                                          taxRate,
+                                        );
+                                        return updated;
+                                      }),
+                                    );
+                                  }}
+                                  className="h-6 w-20 px-1.5 text-center text-xs font-semibold tabular-nums"
+                                  readOnly={!canAction("sales.override_price")}
+                                />
+                              ) : (
+                                <span dir="ltr" className="font-semibold tabular-nums">
+                                  {effectiveItem.price.toFixed(2)}
+                                </span>
+                              )}
+                              <span>ر.ي</span>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="size-6 text-muted-foreground hover:bg-danger-soft hover:text-destructive"
+                                onClick={() => removeFromCart(item.id)}
+                                aria-label={`حذف ${item.product.name}`}
+                              >
+                                <X className="size-3" />
+                              </Button>
+                            </div>
+                          </div>
+
+                          <SaleLineWarehouse
+                            productName={item.product.name}
+                            productId={item.product.id}
+                            warehouseId={item.warehouseId}
+                            warehouses={warehouses}
+                            qty={qty}
+                            canSeeQuantity={canField("quantity")}
+                            onChange={(warehouseId) =>
+                              setCart((items) =>
+                                items.map((line) =>
+                                  line.id === item.id ? { ...line, warehouseId } : line,
+                                ),
+                              )
+                            }
+                          />
+                          <PriceTierHint
+                            product={item.product}
+                            currentPrice={effectiveItem.price}
+                            activeTier={effectiveItem.tier}
+                            factor={warehouseUnitFactor(item.product, item.unitName)}
+                            adjustedByAmount={isNegotiatedLine}
+                          />
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
 
@@ -1576,14 +1770,14 @@ function POSScreen() {
                 <div className="flex items-center justify-between text-muted-foreground">
                   <span>المجموع</span>
                   <span dir="ltr" className="font-medium text-foreground tabular-nums">
-                    {totals.subtotal.toFixed(2)}
+                    {displayTotals.subtotal.toFixed(2)}
                   </span>
                 </div>
-                {totals.discount > 0 && (
+                {displayTotals.discount > 0 && (
                   <div className="flex items-center justify-between text-success">
                     <span>الخصم</span>
                     <span dir="ltr" className="font-medium tabular-nums">
-                      -{totals.discount.toFixed(2)}
+                      -{displayTotals.discount.toFixed(2)}
                     </span>
                   </div>
                 )}
@@ -1604,7 +1798,7 @@ function POSScreen() {
                     />
                   </div>
                   <span dir="ltr" className="font-medium text-foreground tabular-nums">
-                    {totals.tax.toFixed(2)}
+                    {displayTotals.tax.toFixed(2)}
                   </span>
                 </div>
                 <div className="mt-1 flex items-baseline justify-between rounded-md border border-primary/20 bg-primary/5 px-2.5 py-2">
@@ -1613,7 +1807,7 @@ function POSScreen() {
                     dir="ltr"
                     className="text-xl font-bold leading-none text-primary tabular-nums"
                   >
-                    {formatMoney(totals.total)}
+                    {formatMoney(displayTotals.total)}
                   </span>
                 </div>
               </div>
@@ -1829,8 +2023,9 @@ function POSScreen() {
                             ref={receivedInputRef}
                             type="number"
                             step="0.1"
+                            min={cart.length ? negotiation.minTotal : 0}
                             value={enteredAmount ?? ""}
-                            placeholder={totals.total.toFixed(2)}
+                            placeholder={displayTotals.total.toFixed(2)}
                             onKeyDown={(event) => {
                               if (
                                 event.key !== "Enter" ||
@@ -1859,20 +2054,33 @@ function POSScreen() {
                             <Calculator className="size-4" />
                           </Button>
                         </div>
+                        {cart.length > 0 && negotiation.minTotal < totals.total && (
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                            <span>الحد الأدنى (أقل شريحة سعر):</span>
+                            <span dir="ltr" className="font-semibold text-foreground tabular-nums">
+                              {negotiation.minTotal.toFixed(2)}
+                            </span>
+                          </div>
+                        )}
+                        {negotiation.status === "adjusted" && (
+                          <div className="flex items-center justify-between gap-2 rounded-md bg-info-soft px-2.5 py-1.5 text-xs font-semibold text-info">
+                            <span>احتساب تلقائي حسب المبلغ المستلم</span>
+                            <span>الشريحة: {negotiatedTierSummary}</span>
+                          </div>
+                        )}
                         <div
                           className={cn(
                             "rounded-md px-2.5 py-1.5 text-center text-xs font-semibold tabular-nums",
-                            change >= 0
-                              ? "bg-success-soft text-success"
-                              : "bg-danger-soft text-destructive",
+                            negotiation.status === "below_min" || change < 0
+                              ? "bg-danger-soft text-destructive"
+                              : "bg-success-soft text-success",
                           )}
                         >
-                          {change >= 0
-                            ? paymentMethod === "cash"
-                              ? "الزيادة النقدية كدخل إضافي"
-                              : "الزيادة كدخل إضافي"
-                            : "المبلغ الناقص"}
-                          : {formatMoney(Math.abs(change))}
+                          {negotiation.status === "below_min"
+                            ? `المبلغ أقل من أقل شريحة سعر: ${formatMoney(negotiation.shortfallToMin)}`
+                            : change >= 0
+                              ? `${paymentMethod === "cash" ? "الزيادة النقدية كدخل إضافي" : "الزيادة كدخل إضافي"}: ${formatMoney(Math.abs(change))}`
+                              : `المبلغ الناقص: ${formatMoney(Math.abs(change))}`}
                         </div>
                         {paymentMethod !== "cash" && (
                           <div className="space-y-1">
@@ -1895,9 +2103,7 @@ function POSScreen() {
                       <Button
                         className="h-10 w-full rounded-md bg-success text-sm font-bold text-success-foreground shadow-sm hover:bg-success/90"
                         onClick={() => postSale()}
-                        disabled={
-                          isPosting || (splitMode ? !splitBalanced : receivedAmount < totals.total)
-                        }
+                        disabled={isPosting || !canSubmitPayment}
                       >
                         {isPosting ? (
                           <Loader2 className="me-1.5 size-4 animate-spin" />
@@ -1909,11 +2115,17 @@ function POSScreen() {
                         variant="outline"
                         className="h-10 w-full rounded-md border-primary/45 bg-secondary text-xs font-semibold text-primary shadow-2xs hover:bg-primary hover:text-primary-foreground"
                         onClick={() => postSale(false)}
-                        disabled={
-                          isPosting || (splitMode ? !splitBalanced : receivedAmount < totals.total)
-                        }
+                        disabled={isPosting || !canSubmitPayment}
+                        title="ترحيل بدون طباعة (F9)"
+                        aria-keyshortcuts="F9"
                       >
-                        ترحيل بدون طباعة
+                        <span>ترحيل بدون طباعة</span>
+                        <kbd
+                          aria-hidden="true"
+                          className="ms-1 rounded border border-current/25 bg-background/60 px-1 py-0.5 font-mono text-[10px] leading-none"
+                        >
+                          F9
+                        </kbd>
                       </Button>
                     </div>
                   </div>
@@ -1937,8 +2149,16 @@ function POSScreen() {
                       className="h-10 w-full rounded-md border-primary/45 bg-secondary text-xs font-semibold text-primary shadow-2xs hover:bg-primary hover:text-primary-foreground"
                       onClick={() => postSale(false)}
                       disabled={isPosting}
+                      title="ترحيل بدون طباعة (F9)"
+                      aria-keyshortcuts="F9"
                     >
-                      ترحيل بدون طباعة
+                      <span>ترحيل بدون طباعة</span>
+                      <kbd
+                        aria-hidden="true"
+                        className="ms-1 rounded border border-current/25 bg-background/60 px-1 py-0.5 font-mono text-[10px] leading-none"
+                      >
+                        F9
+                      </kbd>
                     </Button>
                   </div>
                 )}
@@ -1985,7 +2205,7 @@ function POSScreen() {
             <div className="min-w-0">
               <div className="text-[11px] text-muted-foreground">الإجمالي ({cart.length} صنف)</div>
               <div dir="ltr" className="truncate text-start text-base font-bold tabular-nums">
-                {formatMoney(totals.total)}
+                {formatMoney(displayTotals.total)}
               </div>
             </div>
             <Button
@@ -1997,11 +2217,7 @@ function POSScreen() {
                   : "bg-success text-success-foreground hover:bg-success/90",
               )}
               onClick={() => postSale()}
-              disabled={
-                isPosting ||
-                (paymentMethod !== "credit" &&
-                  (splitMode ? !splitBalanced : receivedAmount < totals.total))
-              }
+              disabled={isPosting || !canSubmitPayment}
             >
               {isPosting ? (
                 <Loader2 className="size-4 animate-spin" />

@@ -134,15 +134,25 @@ function createUnconfiguredSupabaseClient(message: string) {
   } as unknown as ReturnType<typeof createClient<Database>>;
 }
 
+function isValidHttpUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 function createSupabaseClient() {
   // Use import.meta.env for client-side (Vite build-time replacement)
   // Fall back to process.env for SSR (server-side rendering)
   const serverEnv = typeof process !== "undefined" ? process.env : {};
-  const SUPABASE_URL = import.meta.env["VITE_SUPABASE_URL"] || serverEnv["SUPABASE_URL"];
-  const SUPABASE_PUBLISHABLE_KEY =
+  const SUPABASE_URL = (import.meta.env["VITE_SUPABASE_URL"] || serverEnv["SUPABASE_URL"])?.trim();
+  const SUPABASE_PUBLISHABLE_KEY = (
     import.meta.env["VITE_SUPABASE_PUBLISHABLE_KEY"] ||
     import.meta.env["VITE_SUPABASE_ANON_KEY"] ||
-    serverEnv["SUPABASE_PUBLISHABLE_KEY"];
+    serverEnv["SUPABASE_PUBLISHABLE_KEY"]
+  )?.trim();
 
   if (!SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY) {
     const missing = [
@@ -150,6 +160,13 @@ function createSupabaseClient() {
       ...(!SUPABASE_PUBLISHABLE_KEY ? ["VITE_SUPABASE_PUBLISHABLE_KEY"] : []),
     ];
     const message = `Missing Supabase environment variable(s): ${missing.join(", ")}. Set them in .env to connect a live backend.`;
+    console.warn(`[Supabase] ${message}`);
+    return createUnconfiguredSupabaseClient(message);
+  }
+
+  if (!isValidHttpUrl(SUPABASE_URL)) {
+    const message =
+      "Invalid VITE_SUPABASE_URL: expected an https:// Supabase project URL (not a database connection string).";
     console.warn(`[Supabase] ${message}`);
     return createUnconfiguredSupabaseClient(message);
   }

@@ -83,6 +83,7 @@ import {
   TableFooter,
 } from "@/components/ui/table";
 import { cn, errorMessage } from "@/lib/utils";
+import { extractDocumentBranding, renderBrandedA4DocumentHtml } from "@/lib/document-branding";
 import { formatCurrency, formatNumber } from "@/lib/arabic";
 
 export const Route = createFileRoute("/sales/returns")({
@@ -139,8 +140,9 @@ const RETURN_REASONS = [
 ] as const;
 
 function SalesReturnsPage() {
-  const { canAction } = useAuth();
-  const { products: inventoryProducts } = useInventory();
+  const { canAction, can } = useAuth();
+  const isAdmin = can("admin");
+  const { products: inventoryProducts, settings } = useInventory();
   const tz = useSystemTimezone();
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -284,6 +286,10 @@ function SalesReturnsPage() {
   }
 
   async function addToCart(product: Product) {
+    if (!isAdmin) {
+      toast.error("الإرجاع بدون فاتورة مقتصر على المدير فقط");
+      return;
+    }
     if (!selectedWarehouse) {
       toast.error("اختر مستودع أولاً");
       return;
@@ -426,6 +432,10 @@ function SalesReturnsPage() {
       )
         return;
     }
+    if ((!selectedInvoice || cart.some((i) => !i.originalLineId)) && !isAdmin) {
+      toast.error("الإرجاع بدون فاتورة مقتصر على المدير فقط");
+      return;
+    }
     if (!canAction("returns.manage")) {
       toast.error("غير مصرح بالترحيل");
       return;
@@ -491,39 +501,65 @@ function SalesReturnsPage() {
   }
 
   function printReturn(retId: string, num: string) {
-    const win = window.open("", "_blank", "width=800,height=1000");
+    const win = window.open("", "_blank", "width=840,height=1020");
     if (!win) return;
-    win.document.write(`
-      <html dir="rtl"><head><meta charset="UTF-8"><style>
-        body{font-family:Arial,sans-serif;font-size:12px;padding:20px;margin:0}
-        .header{display:flex;justify-content:space-between;margin-bottom:20px}
-        .title{font-size:24px;font-weight:bold;color:#dc2626}
-        .info{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:20px;font-size:11px}
-        table{width:100%;border-collapse:collapse;margin-bottom:20px;font-size:11px}
-        th,td{border:1px solid #ddd;padding:6px;text-align:right} th{background:#fef2f2}
-        .totals{width:300px;margin-left:auto;font-size:12px}
-        .totals tr td{padding:4px 8px} .totals .total-row{font-weight:bold;font-size:14px;background:#fef2f2}
-        @media print{body{padding:0}button{display:none}.no-print{display:none}}
-      </style></head><body onload="window.print()">
-        <div class="header"><div><div class="title">إشعار مرتجع مبيعات</div><div>#${num}</div></div><div style="text-align:left">${new Date().toLocaleString("ar-SA")}</div></div>
-        <div class="info">
-          <div><b>العميل:</b> ${selectedCustomer?.name || "نقدي"}</div>
-          <div><b>المندوب:</b> ${reps.find((r) => r.id === selectedRep)?.name || "-"}</div>
-          <div><b>المستودع:</b> ${warehouses.find((w) => w.id === selectedWarehouse)?.name || "-"}</div>
-          <div><b>التاريخ:</b> ${invoiceDate}</div>
-          <div><b>السبب:</b> ${RETURN_REASONS.find((r) => r.value === returnReason)?.label || returnReason}</div>
-          <div><b>فاتورة أصلية:</b> ${selectedInvoice?.number || "متعددة"}</div>
-        </div>
-        <table><thead><tr><th>#</th><th>الصنف</th><th>الوحدة</th><th>الكمية</th><th>السعر</th><th>خصم%</th><th>خصم</th><th>الإجمالي</th></tr></thead>
-        <tbody>${cart
-          .map(
-            (item, idx) => `
-          <tr><td>${idx + 1}</td><td>${item.product.name}${item.note ? "<br><small>" + item.note + "</small>" : ""}</td><td>${item.unitName}</td><td>${item.qty}</td><td>${item.price.toFixed(2)}</td><td>${item.lineDiscountPct}%</td><td>${item.lineDiscountYER.toFixed(2)}</td><td>${(item.price * item.qty - item.lineDiscountYER).toFixed(2)}</td></tr>`,
-          )
-          .join("")}</tbody></table>
-        <table class="totals"><tr><td>المجموع</td><td>${totals.subtotal.toFixed(2)}</td></tr>${totals.discount > 0 ? `<tr><td>خصم</td><td>-${totals.discount.toFixed(2)}</td></tr>` : ""}<tr><td>ضريبة (15%)</td><td>${totals.tax.toFixed(2)}</td></tr><tr class="total-row"><td>إجمالي المرتجع</td><td>${totals.total.toFixed(2)}</td></tr></table>
-        ${notes ? `<div><b>ملاحظات:</b> ${notes}</div>` : ""}<script>window.onload=()=>{window.print()}</script></body></html>
-    `);
+    const branding = extractDocumentBranding(settings, "إشعار مرتجع مبيعات");
+    const reasonLabel = RETURN_REASONS.find((r) => r.value === returnReason)?.label || returnReason;
+    const html = renderBrandedA4DocumentHtml({
+      title: "إشعار مرتجع مبيعات",
+      number: num,
+      statusLabel: reasonLabel,
+      accent: "crimson",
+      branding,
+      metaItems: [
+        { label: "العميل", value: selectedCustomer?.name || "نقدي" },
+        { label: "المندوب", value: reps.find((r) => r.id === selectedRep)?.name || "—" },
+        {
+          label: "المستودع",
+          value: warehouses.find((w) => w.id === selectedWarehouse)?.name || "—",
+        },
+        { label: "تاريخ المرتجع", value: invoiceDate },
+        { label: "سبب الإرجاع", value: reasonLabel },
+        {
+          label: "فاتورة أصلية",
+          value:
+            selectedInvoice?.number != null
+              ? String(selectedInvoice.number)
+              : "بدون فاتورة / متعددة",
+        },
+      ],
+      columns: [
+        { label: "#", align: "center" },
+        { label: "الصنف", align: "right" },
+        { label: "الوحدة", align: "center" },
+        { label: "الكمية", align: "center" },
+        { label: "السعر", align: "left" },
+        { label: "خصم%", align: "center" },
+        { label: "خصم", align: "left" },
+        { label: "الإجمالي", align: "left" },
+      ],
+      rows: cart.map((item, idx) => [
+        idx + 1,
+        item.note ? `${item.product.name}\n${item.note}` : item.product.name,
+        item.unitName,
+        item.qty,
+        item.price.toFixed(2),
+        `${item.lineDiscountPct}%`,
+        item.lineDiscountYER.toFixed(2),
+        (item.price * item.qty - item.lineDiscountYER).toFixed(2),
+      ]),
+      totals: [
+        { label: "المجموع", value: totals.subtotal.toFixed(2) },
+        ...(totals.discount > 0
+          ? [{ label: "الخصم", value: `-${totals.discount.toFixed(2)}` }]
+          : []),
+        { label: "الضريبة (15%)", value: totals.tax.toFixed(2) },
+        { label: "إجمالي المرتجع", value: totals.total.toFixed(2), highlight: true },
+      ],
+      notes: notes || null,
+      signatures: ["توقيع مسؤول المرتجعات", "توقيع العميل"],
+    });
+    win.document.write(html);
     win.document.close();
   }
 
@@ -724,13 +760,15 @@ function SalesReturnsPage() {
                       onChange={(e) => {
                         setSearchQuery(e.target.value);
                         setShowInvoiceSearch(selectedCustomer ? true : false);
-                        setShowProductSearch(!selectedCustomer);
+                        setShowProductSearch(!selectedCustomer && isAdmin);
                       }}
                       className="w-full sm:w-64"
                     />
-                    <Button variant="outline" onClick={() => setShowProductSearch(true)}>
-                      <Plus className="h-4 w-4 me-1" /> إضافة صنف حر
-                    </Button>
+                    {isAdmin && (
+                      <Button variant="outline" onClick={() => setShowProductSearch(true)}>
+                        <Plus className="h-4 w-4 me-1" /> إضافة صنف حر (مدير)
+                      </Button>
+                    )}
                     {selectedCustomer && (
                       <Button variant="outline" onClick={() => setShowInvoiceSearch(true)}>
                         <Barcode className="h-4 w-4 me-1" /> من فاتورة
@@ -763,7 +801,9 @@ function SalesReturnsPage() {
                             >
                               {selectedCustomer
                                 ? "اختر فاتورة أو ابحث صنف"
-                                : "اختر عميل أولاً لعرض فواتيره، أو أضف صنف حر"}
+                                : isAdmin
+                                  ? "اختر عميل أولاً لعرض فواتيره، أو أضف صنف حر"
+                                  : "اختر عميل أولاً لعرض فواتيره وإرجاع أصناف منها"}
                             </TableCell>
                           </TableRow>
                         ) : (

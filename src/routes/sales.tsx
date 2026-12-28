@@ -13,7 +13,16 @@ import { SaleLineWarehouse } from "@/components/SaleLineWarehouse";
 import { shelfLocation } from "@/lib/shelf-location";
 import { catalogMatcher } from "@/lib/catalog-search";
 import { availableProductsFirst } from "@/lib/sales-product-order";
-import { useState, useRef, useEffect, useCallback, useMemo, type FormEvent } from "react";
+import { resolveDocumentFontStacks } from "@/lib/typography";
+import {
+  useState,
+  useRef,
+  useEffect,
+  useCallback,
+  useMemo,
+  useEffectEvent,
+  type FormEvent,
+} from "react";
 import { createFileRoute, Link, Outlet, useLocation } from "@tanstack/react-router";
 import { searchRecordId } from "@/lib/dashboard-search";
 import {
@@ -28,9 +37,11 @@ import {
   AlertTriangle,
   UserPlus,
   Contact,
+  Tag,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
+import { useConfirmDialog } from "@/components/ConfirmDialog";
 import { isScannerPage } from "@/hooks/use-scanner-settings";
 import { BarcodeScanner } from "@/components/BarcodeScanner";
 import { QuickServiceButton } from "@/components/services/ServiceOrderForm";
@@ -46,6 +57,12 @@ import {
   type PriceKey,
   getPriceByKey,
 } from "@/lib/inventory-utils";
+import {
+  cyclePriceTier,
+  getPriceTierLabel,
+  negotiateCartFromReceivedAmount,
+  resolveProductTierPrice,
+} from "@/lib/price-tier";
 import { isContactPickerSupported, pickPhoneContact } from "@/lib/contacts";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
@@ -167,6 +184,7 @@ function SalesPage() {
 
 function SalesScreen() {
   const { canAction, canField, canPage, session } = useAuth();
+  const { confirmAction, confirmDialog } = useConfirmDialog();
   const unconfirmed = useUnconfirmedSales(session?.user.id);
   const isCurrentSaleOwner = useActiveSaleOwner(session?.user.id);
   const { setting: uiSetting } = useUiTheme();
@@ -543,9 +561,55 @@ function SalesScreen() {
     if (!warehouse && warehouses[0]) setWarehouse(warehouses[0].id);
   }, [warehouses, warehouse]);
 
+  const applyTierToCart = useCallback((nextTier: PriceKey) => {
+    setDefaultTier(nextTier);
+    setCart((items) =>
+      items.map((item) => {
+        const resolved = resolveProductTierPrice(item.product, nextTier, item.unitName);
+        return {
+          ...item,
+          tier: resolved.tier,
+          price: resolved.unitPrice,
+        };
+      }),
+    );
+  }, []);
+
+  function switchPriceTier(direction: "next" | "prev" = "next") {
+    const nextTier = cyclePriceTier(defaultTier, direction);
+    applyTierToCart(nextTier);
+    toast.info(`شريحة السعر: ${getPriceTierLabel(nextTier)}`);
+  }
+
+  const switchPriceTierEvent = useEffectEvent(switchPriceTier);
+  const postSaleWithoutPrintEvent = useEffectEvent(() => postCurrentSale());
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.target instanceof Element && event.target.closest("[data-service-order-dialog]"))
+        return;
+      if (event.key === "F6") {
+        if (customerDialogOpen) return;
+        event.preventDefault();
+        switchPriceTierEvent(event.shiftKey ? "prev" : "next");
+        return;
+      }
+      if (event.key === "F9" && !event.repeat && !event.isComposing) {
+        if (customerDialogOpen || document.querySelector('[role="dialog"], [role="alertdialog"]')) {
+          return;
+        }
+        event.preventDefault();
+        void postSaleWithoutPrintEvent();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [customerDialogOpen, switchPriceTierEvent, postSaleWithoutPrintEvent]);
+
   const addToCart = useCallback(
     (p: Product, delta = 1, tier: PriceKey = defaultTier, whId?: string) => {
-      const itemPrice = Number(getPriceByKey(p, tier) ?? p.price ?? 0);
+      const resolvedTier = resolveProductTierPrice(p, tier, "حبة");
+      const effectiveTier = resolvedTier.tier;
+      const itemPrice = resolvedTier.unitPrice;
       if (itemPrice < getMinimumSalePrice(p)) {
         toast.error(`لا يمكن أن يقل السعر عن سعر الخاص للصنف ${p.name}`);
         return false;
@@ -564,7 +628,7 @@ function SalesScreen() {
         const matched = cart.find(
           (line) =>
             line.product.id === p.id &&
-            line.tier === tier &&
+            line.tier === effectiveTier &&
             line.warehouseId === lineWh &&
             (whId !== undefined || line.unitName === baseUnit),
         );
@@ -578,7 +642,7 @@ function SalesScreen() {
         const idx = items.findIndex(
           (i) =>
             i.product.id === p.id &&
-            i.tier === tier &&
+            i.tier === effectiveTier &&
             i.warehouseId === lineWh &&
             (whId !== undefined || i.unitName === baseUnit),
         );
@@ -602,7 +666,7 @@ function SalesScreen() {
             product: p,
             qty: delta,
             price: itemPrice,
-            tier,
+            tier: effectiveTier,
             warehouseId: lineWh,
             unitName: baseUnit,
             bonusQty: 0,
@@ -738,6 +802,7 @@ function SalesScreen() {
       Math.max(0, i.qty * i.price - (Number(i.lineDiscountYER) || 0) + (Number(i.lineTaxYER) || 0)),
     0,
   );
+  const fixedLineTaxYer = cart.reduce((s, i) => s + (Number(i.lineTaxYER) || 0), 0);
   const rawDiscountVal = Number(discount) || 0;
   const maxDiscPct = Number(uiSetting?.max_discount_percent ?? 100);
   const discountVal = Math.min(
@@ -755,6 +820,73 @@ function SalesScreen() {
   const rateMissing =
     currentRate === undefined || !Number.isFinite(Number(currentRate)) || Number(currentRate) <= 0;
   const finalAmount = rateMissing ? 0 : netTotal / Number(currentRate);
+  const canOverridePrice = canAction("sales.override_price");
+  const enteredCurrencyAmount =
+    paymentMethod !== "آجل" && receivedAmount.trim() !== "" ? Number(receivedAmount) : null;
+  const enteredYerForNegotiation =
+    view !== "invoice" &&
+    !rateMissing &&
+    enteredCurrencyAmount !== null &&
+    Number.isFinite(enteredCurrencyAmount)
+      ? Math.max(0, enteredCurrencyAmount * Number(currentRate) - taxVal - fixedLineTaxYer)
+      : null;
+  const negotiation = useMemo(
+    () =>
+      negotiateCartFromReceivedAmount(
+        cart.map((item, idx) => ({
+          id: `${item.product.id}-${idx}`,
+          product: item.product,
+          qty: item.qty,
+          price: item.price,
+          tier: item.tier,
+          unitName: item.unitName,
+          lineDiscountPct: 0,
+          lineDiscountYER: item.lineDiscountYER,
+        })),
+        {
+          receivedAmount: enteredYerForNegotiation,
+          onCredit: paymentMethod === "آجل" || view === "invoice",
+          canOverridePrice,
+          invoiceDiscountMode: "amount",
+          invoiceDiscountYER: discountVal,
+          taxMode: "none",
+        },
+      ),
+    [cart, enteredYerForNegotiation, paymentMethod, view, canOverridePrice, discountVal],
+  );
+  const effectiveCart = useMemo(
+    () =>
+      negotiation.status === "adjusted"
+        ? cart.map((item, idx) => {
+            const negotiatedLine = negotiation.lines[idx];
+            if (!negotiatedLine) return item;
+            return {
+              ...item,
+              price: negotiatedLine.unitPrice,
+              tier: negotiatedLine.tier,
+              lineDiscountYER: negotiatedLine.lineDiscountYER,
+            };
+          })
+        : cart,
+    [cart, negotiation],
+  );
+  const effectiveSubtotalYer =
+    negotiation.status === "adjusted"
+      ? negotiation.effectiveSubtotal - negotiation.effectiveLineDiscount + fixedLineTaxYer
+      : subtotal;
+  const effectiveDiscountYer =
+    negotiation.status === "adjusted" ? negotiation.effectiveInvoiceDiscount : discountVal;
+  const effectiveNetTotalYer =
+    negotiation.status === "adjusted"
+      ? Math.max(0, negotiation.effectiveTotal + taxVal + fixedLineTaxYer)
+      : netTotal;
+  const displayFinalAmount = rateMissing ? 0 : effectiveNetTotalYer / Number(currentRate);
+  const minTotalYer = cart.length ? negotiation.minTotal + taxVal + fixedLineTaxYer : 0;
+  const minFinalAmount = rateMissing ? 0 : minTotalYer / Number(currentRate);
+  const negotiatedTierSummary = useMemo(() => {
+    if (negotiation.status !== "adjusted") return "";
+    return Array.from(new Set(negotiation.lines.map((line) => line.tierLabel))).join(" / ");
+  }, [negotiation]);
 
   async function saveDraft(): Promise<string | null> {
     if (!canAction("sales.draft")) {
@@ -876,7 +1008,7 @@ function SalesScreen() {
         currentRateCalc === undefined ||
         !Number.isFinite(Number(currentRateCalc)) ||
         Number(currentRateCalc) <= 0;
-      const finalAmountCalc = rateMissingCalc ? 0 : netTotal / Number(currentRateCalc);
+      const finalAmountCalc = rateMissingCalc ? 0 : effectiveNetTotalYer / Number(currentRateCalc);
       if (rateMissingCalc) {
         toast.error("لا يوجد سعر صرف صالح لهذه العملة");
         return null;
@@ -895,7 +1027,7 @@ function SalesScreen() {
       const args: Record<string, unknown> = {
         _id: operationId,
         _customer_id: customerIdArg,
-        _customer_name: selectedCustomer?.name ?? "",
+        _customer_name: selectedCustomer?.name ?? "نقدي",
         _warehouse: warehouseArg,
         _currency_code: currency,
         _rate_to_yer: Number(currentRateCalc),
@@ -910,10 +1042,10 @@ function SalesScreen() {
             : receivedAmount === "" || !Number.isFinite(Number(receivedAmount))
               ? finalAmountCalc
               : Number(receivedAmount),
-        _discount_yer: discountVal,
+        _discount_yer: effectiveDiscountYer,
         _tax_yer: taxVal,
         _notes: "",
-        _items: cart.map((item) => ({
+        _items: effectiveCart.map((item) => ({
           product_id: item.product.id,
           quantity: item.qty,
           unit_price_yer: item.price,
@@ -1076,8 +1208,33 @@ function SalesScreen() {
     }
   }
 
+  async function confirmInvoiceCashCustomerIfUnset(): Promise<boolean> {
+    if (view !== "invoice") return true;
+    const allowedBySettings = !salesSettings || salesSettings.apply_to_new_invoice;
+    const effectiveCustomerId =
+      customerId.trim() ||
+      (allowedBySettings && salesSettings?.default_customer_id
+        ? salesSettings.default_customer_id
+        : "");
+    const hasCustomer =
+      Boolean(effectiveCustomerId) &&
+      effectiveCustomerId !== "undefined" &&
+      effectiveCustomerId !== "null";
+    if (hasCustomer || (allowedBySettings && salesSettings?.is_customer_required)) {
+      return true;
+    }
+    return confirmAction({
+      title: "تنبيه: لم يتم تحديد عميل",
+      description: "لم يتم اختيار عميل لهذه الفاتورة. هل تريد الترحيل كعميل نقدي؟",
+      confirmLabel: "تأكيد والترحيل كعميل نقدي",
+      cancelLabel: "إلغاء وتحديد عميل",
+      variant: "warning",
+    });
+  }
+
   async function postSavedDraft() {
     if (!draftId || !receivedAmountIsValid()) return;
+    if (!(await confirmInvoiceCashCustomerIfUnset())) return;
     setBusy(true);
     try {
       await assertSaleCanBeSaved(draftId);
@@ -1113,7 +1270,17 @@ function SalesScreen() {
       view !== "invoice" &&
       paymentMethod !== "آجل" &&
       receivedAmount !== "" &&
-      (!Number.isFinite(Number(receivedAmount)) || Number(receivedAmount) < finalAmount)
+      negotiation.status === "below_min"
+    ) {
+      toast.error("المبلغ المستلم أقل من أقل شريحة سعر");
+      return false;
+    }
+    if (
+      view !== "invoice" &&
+      paymentMethod !== "آجل" &&
+      receivedAmount !== "" &&
+      (!Number.isFinite(Number(receivedAmount)) ||
+        Number(receivedAmount) + 0.0001 < displayFinalAmount)
     ) {
       toast.error("المبلغ المستلم أقل من إجمالي الفاتورة");
       return false;
@@ -1149,6 +1316,7 @@ function SalesScreen() {
         return;
       }
     }
+    if (!(await confirmInvoiceCashCustomerIfUnset())) return;
     setBusy(true);
     try {
       const id = await saveDraft();
@@ -1604,18 +1772,35 @@ function SalesScreen() {
                   onDetected={onScan}
                   focusAfterScan={() => receivedInputRef.current?.focus()}
                 />
-                <Select value={defaultTier} onValueChange={(v) => setDefaultTier(v as PriceKey)}>
-                  <SelectTrigger className="w-36 bg-card">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {PRICE_TIERS.map((t) => (
-                      <SelectItem key={t.key} value={t.key}>
-                        {t.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <div className="flex items-center gap-1.5">
+                  <Select value={defaultTier} onValueChange={(v) => applyTierToCart(v as PriceKey)}>
+                    <SelectTrigger className="w-36 bg-card">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {PRICE_TIERS.map((t) => (
+                        <SelectItem key={t.key} value={t.key}>
+                          {t.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => switchPriceTier("next")}
+                    className="h-9 gap-1.5 border-primary/40 bg-primary/10 px-2.5 text-xs font-semibold text-primary hover:bg-primary/20"
+                    title="تبديل شريحة السعر (F6 / Shift+F6)"
+                    aria-label={`تبديل شريحة السعر - الحالية ${getPriceTierLabel(defaultTier)}`}
+                  >
+                    <Tag className="size-3.5" />
+                    <span>تبديل</span>
+                    <kbd className="rounded border border-primary/30 bg-background px-1 font-mono text-[10px]">
+                      F6
+                    </kbd>
+                  </Button>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 max-h-[70vh] overflow-y-auto p-2">
@@ -1644,7 +1829,12 @@ function SalesScreen() {
                       </div>
                       <div className="mt-auto flex justify-between items-end pt-2">
                         <span className="text-primary font-bold text-sm">
-                          {Number(getPriceByKey(p, defaultTier) ?? p.price).toLocaleString()} ر.ي
+                          {resolveProductTierPrice(
+                            p,
+                            defaultTier,
+                            p.unit,
+                          ).unitPrice.toLocaleString()}{" "}
+                          ر.ي
                         </span>
                         <Badge
                           variant={lowStock ? "destructive" : "secondary"}
@@ -1671,82 +1861,90 @@ function SalesScreen() {
                   <ShoppingCart className="size-5 text-primary" /> سلة المبيعات الحالية
                 </h3>
                 <div className="space-y-2 max-h-64 overflow-y-auto divide-y divide-border">
-                  {cart.map((item, idx) => (
-                    <div key={idx} className="py-2.5 flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="font-medium text-sm text-foreground truncate">
-                          {item.product.name}
-                          <span className="text-xs text-muted-foreground me-1">
-                            ({PRICE_TIERS.find((t) => t.key === item.tier)?.label})
-                          </span>
+                  {cart.map((item, idx) => {
+                    const effectiveItem = effectiveCart[idx] ?? item;
+                    return (
+                      <div key={idx} className="py-2.5 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-medium text-sm text-foreground truncate">
+                            {item.product.name}
+                            <span className="text-xs text-muted-foreground me-1">
+                              ({PRICE_TIERS.find((t) => t.key === effectiveItem.tier)?.label})
+                            </span>
+                            {negotiation.status === "adjusted" && (
+                              <span className="rounded bg-info-soft px-1 py-0.5 text-[10px] font-semibold text-info">
+                                حسب المبلغ المستلم
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-muted-foreground">
+                            {effectiveItem.price.toLocaleString()} ر.ي × {item.qty}
+                          </div>
+                          <SaleLineWarehouse
+                            productName={item.product.name}
+                            productId={item.product.id}
+                            warehouseId={item.warehouseId}
+                            warehouses={warehouses}
+                            qty={qty}
+                            canSeeQuantity={canField("quantity")}
+                            onChange={(warehouseId) => updateCartItem(idx, { warehouseId })}
+                          />
                         </div>
-                        <div className="text-xs text-muted-foreground">
-                          {item.price.toLocaleString()} ر.ي × {item.qty}
+                        <div className="flex items-center gap-1">
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="size-7"
+                            onClick={() => addToCart(item.product, -1, item.tier, item.warehouseId)}
+                          >
+                            <Minus className="size-3" />
+                          </Button>
+                          <Input
+                            className="w-16 h-8 text-center font-mono"
+                            type="number"
+                            min="0.01"
+                            step="any"
+                            aria-label={`كمية ${item.product.name}`}
+                            value={item.qty}
+                            onChange={(e) => {
+                              const qty = Number(e.target.value);
+                              if (Number.isFinite(qty) && qty > 0) updateCartItem(idx, { qty });
+                            }}
+                          />
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="size-7"
+                            onClick={() => addToCart(item.product, 1, item.tier, item.warehouseId)}
+                          >
+                            <Plus className="size-3" />
+                          </Button>
                         </div>
-                        <SaleLineWarehouse
-                          productName={item.product.name}
-                          productId={item.product.id}
-                          warehouseId={item.warehouseId}
-                          warehouses={warehouses}
-                          qty={qty}
-                          canSeeQuantity={canField("quantity")}
-                          onChange={(warehouseId) => updateCartItem(idx, { warehouseId })}
-                        />
-                      </div>
-                      <div className="flex items-center gap-1">
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="size-7"
-                          onClick={() => addToCart(item.product, -1, item.tier, item.warehouseId)}
-                        >
-                          <Minus className="size-3" />
-                        </Button>
                         <Input
-                          className="w-16 h-8 text-center font-mono"
+                          className="w-24 h-8 font-mono text-start"
                           type="number"
-                          min="0.01"
+                          min={getMinimumSalePrice(item.product, item.unitName)}
                           step="any"
-                          aria-label={`كمية ${item.product.name}`}
-                          value={item.qty}
+                          aria-label={`سعر ${item.product.name}`}
+                          value={effectiveItem.price}
+                          disabled={!canAction("sales.override_price")}
                           onChange={(e) => {
-                            const qty = Number(e.target.value);
-                            if (Number.isFinite(qty) && qty > 0) updateCartItem(idx, { qty });
+                            const price = Number(e.target.value);
+                            if (
+                              !Number.isFinite(price) ||
+                              price < getMinimumSalePrice(item.product, item.unitName)
+                            ) {
+                              toast.error(
+                                `لا يمكن أن يقل السعر عن سعر الخاص للصنف ${item.product.name}`,
+                              );
+                              return;
+                            }
+                            updateCartItem(idx, { price });
                           }}
                         />
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="size-7"
-                          onClick={() => addToCart(item.product, 1, item.tier, item.warehouseId)}
-                        >
-                          <Plus className="size-3" />
-                        </Button>
                       </div>
-                      <Input
-                        className="w-24 h-8 font-mono text-start"
-                        type="number"
-                        min={getMinimumSalePrice(item.product, item.unitName)}
-                        step="any"
-                        aria-label={`سعر ${item.product.name}`}
-                        value={item.price}
-                        disabled={!canAction("sales.override_price")}
-                        onChange={(e) => {
-                          const price = Number(e.target.value);
-                          if (
-                            !Number.isFinite(price) ||
-                            price < getMinimumSalePrice(item.product, item.unitName)
-                          ) {
-                            toast.error(
-                              `لا يمكن أن يقل السعر عن سعر الخاص للصنف ${item.product.name}`,
-                            );
-                            return;
-                          }
-                          updateCartItem(idx, { price });
-                        }}
-                      />
-                    </div>
-                  ))}
+                    );
+                  })}
                   {cart.length === 0 && (
                     <div className="py-12 text-center text-muted-foreground text-sm flex flex-col items-center gap-2">
                       <ShoppingCart className="size-10 opacity-30" />
@@ -1872,11 +2070,11 @@ function SalesScreen() {
                 <div className="flex justify-between items-center pt-3 border-t">
                   <span className="text-sm text-muted-foreground">الإجمالي النهائي:</span>
                   <span className="text-2xl font-bold text-primary font-display">
-                    {finalAmount.toFixed(2)} {currentCurrency?.code ?? currency}
+                    {displayFinalAmount.toFixed(2)} {currentCurrency?.code ?? currency}
                   </span>
                 </div>
                 {paymentMethod !== "آجل" && (
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     <Label htmlFor="sales-received">
                       المبلغ المستلم ({currentCurrency?.code ?? currency})
                     </Label>
@@ -1884,19 +2082,43 @@ function SalesScreen() {
                       id="sales-received"
                       ref={receivedInputRef}
                       type="number"
-                      min="0"
+                      min={cart.length ? minFinalAmount : 0}
                       step="any"
                       value={receivedAmount}
                       onChange={(event) => setReceivedAmount(event.target.value)}
-                      placeholder={finalAmount.toFixed(2)}
+                      placeholder={displayFinalAmount.toFixed(2)}
                       onKeyDown={postOnAmountEnter}
                     />
-                    {receivedAmount !== "" && Number(receivedAmount) > finalAmount && (
-                      <p className="text-sm text-success">
-                        الزيادة المسجلة كدخل إضافي:{" "}
-                        {(Number(receivedAmount) - finalAmount).toFixed(2)}
+                    {cart.length > 0 && minFinalAmount < finalAmount && (
+                      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                        <span>الحد الأدنى (أقل شريحة سعر):</span>
+                        <span dir="ltr" className="font-semibold text-foreground tabular-nums">
+                          {minFinalAmount.toFixed(2)} {currentCurrency?.code ?? currency}
+                        </span>
+                      </div>
+                    )}
+                    {negotiation.status === "adjusted" && (
+                      <div className="flex items-center justify-between gap-2 rounded-md bg-info-soft px-2.5 py-1.5 text-xs font-semibold text-info">
+                        <span>احتساب تلقائي حسب المبلغ المستلم</span>
+                        <span>الشريحة: {negotiatedTierSummary}</span>
+                      </div>
+                    )}
+                    {negotiation.status === "below_min" && (
+                      <p className="text-xs font-semibold text-destructive">
+                        المبلغ المستلم أقل من أقل شريحة سعر بمقدار{" "}
+                        <span dir="ltr">
+                          {Math.max(0, minFinalAmount - Number(receivedAmount || 0)).toFixed(2)}
+                        </span>
                       </p>
                     )}
+                    {negotiation.status !== "below_min" &&
+                      receivedAmount !== "" &&
+                      Number(receivedAmount) > displayFinalAmount && (
+                        <p className="text-sm text-success">
+                          الزيادة المسجلة كدخل إضافي:{" "}
+                          {(Number(receivedAmount) - displayFinalAmount).toFixed(2)}
+                        </p>
+                      )}
                     <p className="text-xs text-muted-foreground">
                       ستظهر قيمة الفاتورة فقط في مستند العميل، وتُسجل الزيادة كدخل إضافي. للمسح أثناء
                       إدخال المبلغ اضبط الماسح على F8 قبل الباركود و Enter بعده.
@@ -1933,8 +2155,18 @@ function SalesScreen() {
                     className="w-full h-12 text-base font-bold bg-primary text-primary-foreground hover:bg-primary/90 shadow-lg"
                     disabled={busy || rateMissing || !cart.length || !canAction("sales.post")}
                     onClick={postCurrentSale}
+                    title="حفظ وترحيل البيع بدون طباعة (F9)"
+                    aria-keyshortcuts="F9"
                   >
-                    {busy ? "جاري الحفظ والترحيل..." : "حفظ وترحيل البيع"}
+                    <span>{busy ? "جاري الحفظ والترحيل..." : "حفظ وترحيل البيع"}</span>
+                    {!busy && (
+                      <kbd
+                        aria-hidden="true"
+                        className="ms-1.5 rounded border border-current/25 bg-background/20 px-1.5 py-0.5 font-mono text-[11px] leading-none"
+                      >
+                        F9
+                      </kbd>
+                    )}
                   </Button>
                 </div>
                 <div className="text-[10px] text-center text-muted-foreground leading-tight mt-2">
@@ -2000,18 +2232,32 @@ function SalesScreen() {
               </div>
               <div className="space-y-1">
                 <Label>شريحة الأسعار الافتراضية</Label>
-                <Select value={defaultTier} onValueChange={(v) => setDefaultTier(v as PriceKey)}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {PRICE_TIERS.map((t) => (
-                      <SelectItem key={t.key} value={t.key}>
-                        {t.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <div className="flex items-center gap-1.5">
+                  <Select value={defaultTier} onValueChange={(v) => applyTierToCart(v as PriceKey)}>
+                    <SelectTrigger className="flex-1">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {PRICE_TIERS.map((t) => (
+                        <SelectItem key={t.key} value={t.key}>
+                          {t.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => switchPriceTier("next")}
+                    className="h-9 gap-1 border-primary/40 bg-primary/10 px-2 text-xs font-semibold text-primary hover:bg-primary/20"
+                    title="تبديل شريحة السعر (F6 / Shift+F6)"
+                    aria-label={`تبديل شريحة السعر - الحالية ${getPriceTierLabel(defaultTier)}`}
+                  >
+                    <Tag className="size-3.5" />
+                    <kbd className="font-mono text-[10px]">F6</kbd>
+                  </Button>
+                </div>
               </div>
               <div className="space-y-1">
                 <Label htmlFor="detailed-payment-method">طريقة الدفع</Label>
@@ -2419,14 +2665,23 @@ function SalesScreen() {
               <Button
                 onClick={postCurrentSale}
                 disabled={busy || rateMissing || !cart.length || !canAction("sales.post")}
+                title="حفظ وترحيل الفاتورة بدون طباعة (F9)"
+                aria-keyshortcuts="F9"
               >
-                حفظ وترحيل الفاتورة
+                <span>حفظ وترحيل الفاتورة</span>
+                <kbd
+                  aria-hidden="true"
+                  className="ms-1 rounded border border-current/25 bg-background/20 px-1 py-0.5 font-mono text-[10px] leading-none"
+                >
+                  F9
+                </kbd>
               </Button>
             </div>
 
             {/* Print area (invoice) */}
             <div
-              className="print-area hidden print:block mt-6 text-black bg-white p-4 rounded-lg"
+              className="print-area hidden print:block mt-6 text-black bg-white p-4 rounded-lg tabular-nums"
+              style={{ fontFamily: resolveDocumentFontStacks(printSetting?.font_family).sans }}
               dir="rtl"
             >
               {(() => {
@@ -2511,7 +2766,7 @@ function SalesScreen() {
                           </tr>
                         </thead>
                         <tbody>
-                          {cart.map((item, idx) => (
+                          {effectiveCart.map((item, idx) => (
                             <tr key={idx}>
                               <td className="border border-gray-300 p-1">{item.product.name}</td>
                               <td className="border border-gray-300 p-1 text-center">
@@ -2543,15 +2798,16 @@ function SalesScreen() {
                     )}
                     {(ps?.show_totals ?? true) && (
                       <div className="text-sm space-y-1">
-                        <p>المجموع الفرعي: {subtotal.toFixed(2)} ر.ي</p>
+                        <p>المجموع الفرعي: {effectiveSubtotalYer.toFixed(2)} ر.ي</p>
                         {(ps?.show_discount ?? true) && (
-                          <p>الخصم: {Number(discount || 0).toFixed(2)} ر.ي</p>
+                          <p>الخصم: {effectiveDiscountYer.toFixed(2)} ر.ي</p>
                         )}
                         {(ps?.show_tax ?? true) && (
                           <p>الضريبة: {Number(tax || 0).toFixed(2)} ر.ي</p>
                         )}
                         <p className="font-bold">
-                          الإجمالي: {finalAmount.toFixed(2)} {currentCurrency?.code ?? currency}
+                          الإجمالي: {displayFinalAmount.toFixed(2)}{" "}
+                          {currentCurrency?.code ?? currency}
                         </p>
                       </div>
                     )}
@@ -2677,6 +2933,7 @@ function SalesScreen() {
           </form>
         </DialogContent>
       </Dialog>
+      {confirmDialog}
     </AppShell>
   );
 }

@@ -56,11 +56,11 @@ export function ThemeDensityCustomizer() {
         <Button
           variant="ghost"
           size="icon"
-          className="size-8 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="size-9 rounded-lg text-foreground/80 transition-colors hover:bg-muted hover:text-primary"
           aria-label="تخصيص المظهر وتفضيلات العرض"
           title="تخصيص المظهر وتفضيلات العرض"
         >
-          <Palette className="size-4" />
+          <Palette className="size-[18px]" />
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-72 p-4 text-xs" dir="rtl" align="end">

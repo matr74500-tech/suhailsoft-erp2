@@ -61,6 +61,11 @@ import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { NewSalesCustomerDialog } from "@/components/NewSalesCustomerDialog";
 import { buildWhatsAppUrl } from "@/lib/share";
+import {
+  buildDocumentShareText,
+  extractDocumentBranding,
+  renderBrandedA4DocumentHtml,
+} from "@/lib/document-branding";
 import { useInventory, type Product } from "@/hooks/use-inventory";
 import { todayISO, useDefaultTodayDate, useSystemTimezone } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
@@ -200,7 +205,7 @@ type DeliveryNoteRow = DeliveryNote & {
 function DeliveryNotesPage() {
   const { canAction, canPage, session } = useAuth();
   const user = session?.user;
-  const { products: inventoryProducts, qty } = useInventory();
+  const { products: inventoryProducts, qty, settings } = useInventory();
   const tz = useSystemTimezone();
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -557,46 +562,59 @@ function DeliveryNotesPage() {
 
   function printDelivery() {
     if (!deliveryId) return;
-    const win = window.open("", "_blank", "width=800,height=1000");
+    const win = window.open("", "_blank", "width=840,height=1020");
     if (!win) return;
     const statusConfig = DELIVERY_STATUSES.find((s) => s.value === status) || DELIVERY_STATUSES[0];
-    win.document.write(`
-      <html dir="rtl"><head><meta charset="UTF-8"><style>
-        body{font-family:Arial,sans-serif;font-size:12px;padding:20px;margin:0}
-        .header{display:flex;justify-content:space-between;margin-bottom:20px}
-        .title{font-size:24px;font-weight:bold;color:#059669}
-        .info{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:20px;font-size:11px}
-        table{width:100%;border-collapse:collapse;margin-bottom:20px;font-size:11px}
-        th,td{border:1px solid #ddd;padding:6px;text-align:right} th{background:#ecfdf5}
-        .totals{width:300px;margin-left:auto;font-size:12px}
-        .totals tr td{padding:4px 8px} .totals .total-row{font-weight:bold;font-size:14px;background:#ecfdf5}
-        .driver-info{background:#f9fafb;padding:15px;margin:20px 0;border-radius:8px}
-        @media print{body{padding:0}button{display:none}.no-print{display:none}}
-      </style></head><body onload="window.print()">
-        <div class="header"><div><div class="title">إذن تسليم</div><div>#${deliveryNumber}</div></div><div style="text-align:left">${new Date().toLocaleString("ar-SA")}</div></div>
-        <div class="info">
-          <div><b>العميل:</b> ${escapeCompanionPrint(selectedCustomer?.name || "نقدي")}</div>
-          <div><b>المندوب:</b> ${escapeCompanionPrint(reps.find((r) => r.id === selectedRep)?.name || "-")}</div>
-          <div><b>المستودع:</b> ${escapeCompanionPrint(warehouses.find((w) => w.id === selectedWarehouse)?.name || "-")}</div>
-          <div><b>تاريخ التسليم:</b> ${deliveryDate}</div>
-          <div><b>السائق:</b> ${driverName || "-"}</div>
-          <div><b>المركبة:</b> ${vehicleNo || "-"}</div>
-          <div><b>العنوان:</b> ${deliveryAddress || "-"}</div>
-          <div><b>فاتورة مصدر:</b> ${selectedInvoice?.number || "متعددة"}</div>
-        </div>
-        <div class="driver-info">
-          <div class="flex gap-4"><div><b>استلمت الأصناف أعلاه بحالة جيدة</b></div><div>توقيع السائق: _______________</div><div>توقيع المستلم: _______________</div></div>
-        </div>
-        <table><thead><tr><th>#</th><th>الصنف</th><th>الوحدة</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th></tr></thead>
-        <tbody>${cart
-          .map(
-            (item, idx) => `
-          <tr><td>${idx + 1}</td><td>${escapeCompanionPrint(item.product.name)}${item.note ? "<br><small>" + escapeCompanionPrint(item.note) + "</small>" : ""}</td><td>${escapeCompanionPrint(item.unitName)}</td><td>${item.qty}</td><td>${item.price.toFixed(2)}</td><td>${(item.price * item.qty).toFixed(2)}</td></tr>`,
-          )
-          .join("")}</tbody></table>
-        <table class="totals"><tr><td>إجمالي الأصناف</td><td>${totals.totalQty}</td></tr><tr class="total-row"><td>إجمالي القيمة</td><td>${totals.subtotal.toFixed(2)}</td></tr></table>
-        ${notes ? `<div><b>ملاحظات:</b> ${escapeCompanionPrint(notes)}</div>` : ""}<script>window.onload=()=>{window.print()}</script></body></html>
-    `);
+    const branding = extractDocumentBranding(settings, "إذن تسليم");
+    const html = renderBrandedA4DocumentHtml({
+      title: "إذن تسليم بضاعة",
+      number: String(deliveryNumber || deliveryId),
+      statusLabel: statusConfig.label,
+      accent: "emerald",
+      branding,
+      metaItems: [
+        { label: "العميل", value: selectedCustomer?.name || "نقدي" },
+        { label: "المندوب", value: reps.find((r) => r.id === selectedRep)?.name || "—" },
+        {
+          label: "المستودع",
+          value: warehouses.find((w) => w.id === selectedWarehouse)?.name || "—",
+        },
+        { label: "تاريخ التسليم", value: deliveryDate },
+        {
+          label: "السائق / المركبة",
+          value: [driverName, vehicleNo].filter(Boolean).join(" — ") || "—",
+        },
+        {
+          label: "فاتورة مصدر",
+          value: selectedInvoice?.number != null ? String(selectedInvoice.number) : "متعددة",
+        },
+        { label: "عنوان التسليم", value: deliveryAddress || "—" },
+      ],
+      columns: [
+        { label: "#", align: "center" },
+        { label: "الصنف", align: "right" },
+        { label: "الوحدة", align: "center" },
+        { label: "الكمية", align: "center" },
+        { label: "السعر", align: "left" },
+        { label: "الإجمالي", align: "left" },
+      ],
+      rows: cart.map((item, idx) => [
+        idx + 1,
+        item.note ? `${item.product.name}\n${item.note}` : item.product.name,
+        item.unitName,
+        item.qty,
+        item.price.toFixed(2),
+        (item.price * item.qty).toFixed(2),
+      ]),
+      totals: [
+        { label: "إجمالي عدد الأصناف", value: String(totals.totalQty) },
+        { label: "إجمالي القيمة", value: totals.subtotal.toFixed(2), highlight: true },
+      ],
+      extraSectionHtml: `<div class="note-box"><strong>إقرار استلام:</strong> أقرّ بأنني استلمت الأصناف الموضحة أعلاه كاملةً وبحالة جيدة.</div>`,
+      notes: notes || null,
+      signatures: ["توقيع أمين المستودع", "توقيع السائق", "توقيع المستلم"],
+    });
+    win.document.write(html);
     win.document.close();
   }
 
@@ -1437,16 +1455,17 @@ function DeliveryNotesPage() {
                   فتح في المحرر
                 </Button>
                 {(() => {
-                  const shareText = [
+                  const shareText = buildDocumentShareText(
                     `إذن تسليم #${inspectedNote.number}`,
-                    `العميل: ${inspectedNote.customer_name || "نقدي"}`,
-                    `التاريخ: ${inspectedNote.delivery_date || ""}`,
-                    inspectedNote.driver_name ? `السائق: ${inspectedNote.driver_name}` : "",
-                    `عدد الأصناف: ${inspectedNote.total_qty || 0}`,
-                    `إجمالي القيمة: ${formatMoney(inspectedNote.subtotal_yer || 0)}`,
-                  ]
-                    .filter(Boolean)
-                    .join("\n");
+                    [
+                      `العميل: ${inspectedNote.customer_name || "نقدي"}`,
+                      `التاريخ: ${inspectedNote.delivery_date || ""}`,
+                      inspectedNote.driver_name ? `السائق: ${inspectedNote.driver_name}` : "",
+                      `عدد الأصناف: ${inspectedNote.total_qty || 0}`,
+                      `إجمالي القيمة: ${formatMoney(inspectedNote.subtotal_yer || 0)}`,
+                    ],
+                    extractDocumentBranding(settings, "إذن تسليم"),
+                  );
                   return (
                     <>
                       <Button asChild size="sm" variant="outline">

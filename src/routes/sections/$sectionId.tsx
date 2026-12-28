@@ -132,70 +132,82 @@ function SectionHubPage() {
 
   return (
     <AppShell title={section.label}>
-      <div className="space-y-4" dir="rtl">
+      <div className="space-y-5" dir="rtl">
         {/* Section Hub Hero Header */}
-        <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 shadow-xs">
-          <div className="flex min-w-0 items-center gap-3">
+        <header className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-4 shadow-card sm:flex-row sm:items-center sm:justify-between sm:p-5">
+          <div className="flex min-w-0 items-center gap-3.5">
             <span
               className={cn(
-                "flex size-11 shrink-0 items-center justify-center rounded-xl",
+                "flex size-14 shrink-0 items-center justify-center rounded-2xl border border-current/15",
                 meta.tone,
               )}
               aria-hidden="true"
             >
-              <SectionIcon className="size-5" />
+              <SectionIcon className="size-7" />
             </span>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-lg font-bold tracking-tight text-foreground sm:text-xl">
+                <h1 className="font-display text-xl font-bold tracking-tight text-foreground sm:text-2xl">
                   {section.label}
                 </h1>
-                <span className="rounded-md bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground tabular-nums">
+                <span className="text-xs text-muted-foreground" aria-hidden="true">
+                  ·
+                </span>
+                <span className="text-xs font-semibold text-muted-foreground tabular-nums">
                   {items.length} شاشة
                 </span>
               </div>
-              <p className="mt-0.5 text-xs text-muted-foreground">{meta.description}</p>
+              <p className="mt-0.5 text-sm text-muted-foreground">{meta.description}</p>
+              {moduleId === "inventory" && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                  <span>
+                    الأصناف:{" "}
+                    <strong className="text-foreground tabular-nums">{products.length}</strong>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    المستودعات:{" "}
+                    <strong className="text-foreground tabular-nums">{warehouses.length}</strong>
+                  </span>
+                  {lowCount > 0 && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-semibold text-warning-foreground dark:text-warning tabular-nums">
+                        حد الطلب: {lowCount}
+                      </span>
+                    </>
+                  )}
+                </div>
+              )}
+              {moduleId === "purchases" && pendingReorders > 0 && (
+                <div className="mt-1.5 text-xs font-semibold text-info tabular-nums">
+                  طلبات توريد معلّقة: {pendingReorders}
+                </div>
+              )}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {moduleId === "inventory" && (
-              <div className="hidden items-center gap-2 text-xs text-muted-foreground sm:flex">
-                <span className="rounded-md border border-border bg-background px-2.5 py-1 font-medium">
-                  الأصناف:{" "}
-                  <strong className="text-foreground tabular-nums">{products.length}</strong>
-                </span>
-                <span className="rounded-md border border-border bg-background px-2.5 py-1 font-medium">
-                  المستودعات:{" "}
-                  <strong className="text-foreground tabular-nums">{warehouses.length}</strong>
-                </span>
-                {lowCount > 0 && (
-                  <span className="rounded-md border border-warning/40 bg-warning-soft px-2.5 py-1 font-semibold text-warning-foreground tabular-nums">
-                    حد الطلب: {lowCount}
-                  </span>
-                )}
-              </div>
-            )}
-            {moduleId === "purchases" && pendingReorders > 0 && (
-              <span className="rounded-md border border-info/35 bg-info-soft px-2.5 py-1 text-xs font-semibold text-info tabular-nums">
-                طلبات توريد معلّقة: {pendingReorders}
-              </span>
-            )}
+          <div className="flex flex-wrap items-center gap-2.5 sm:shrink-0">
             {primaryItem && (
               <Button
                 asChild
-                size="sm"
-                className="h-8 rounded-md px-3 text-xs font-bold shadow-none"
+                size="lg"
+                className="h-11 rounded-xl px-5 text-sm font-bold shadow-sm transition-transform active:scale-[0.98]"
               >
                 <Link to={primaryItem.to as FileRouteTypes["to"]}>
-                  <primaryItem.icon className="me-1.5 size-3.5" aria-hidden="true" />
+                  <primaryItem.icon className="size-4" aria-hidden="true" />
                   {meta.primaryLabel}
                 </Link>
               </Button>
             )}
-            <Button asChild variant="outline" size="sm" className="h-8 rounded-md px-2.5 text-xs">
+            <Button
+              asChild
+              variant="outline"
+              size="lg"
+              className="h-11 rounded-xl px-4 text-sm font-bold shadow-none"
+            >
               <Link to="/">
-                <LayoutDashboard className="me-1.5 size-3.5" aria-hidden="true" />
+                <LayoutDashboard className="size-4" aria-hidden="true" />
                 الرئيسية
               </Link>
             </Button>
@@ -203,10 +215,10 @@ function SectionHubPage() {
         </header>
 
         {/* Fast Search Filter Bar for Section Screens */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="relative w-full max-w-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="relative w-full max-w-sm">
             <Search
-              className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+              className="pointer-events-none absolute start-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
               aria-hidden="true"
             />
             <Input
@@ -215,37 +227,52 @@ function SectionHubPage() {
               onChange={(e) => setQuery(e.target.value)}
               placeholder={`ابحث داخل ${section.label}…`}
               aria-label={`بحث في شاشات ${section.label}`}
-              className="h-8 bg-card ps-8 pe-7 text-xs shadow-none"
+              className="h-11 rounded-xl bg-card ps-10 pe-9 text-sm shadow-none"
             />
             {query && (
               <button
                 type="button"
                 onClick={() => setQuery("")}
                 aria-label="مسح البحث"
-                className="absolute end-1.5 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
+                className="absolute end-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
-                <X className="size-3" />
+                <X className="size-4" />
               </button>
             )}
           </div>
         </div>
 
-        {/* Grouped Sub-Modules Grid (Zero Dropdowns) */}
+        {/* Grouped Sub-Modules Grid */}
         {grouped.length === 0 ? (
-          <div className="rounded-xl border border-border bg-card p-8 text-center text-sm text-muted-foreground">
-            لا توجد شاشات مطابقة لبحثك في هذا القسم.
+          <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border bg-card p-10 text-center">
+            <p className="text-sm font-medium text-muted-foreground">
+              لا توجد شاشات مطابقة لبحثك في هذا القسم.
+            </p>
+            {query && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setQuery("")}
+                className="h-10 rounded-xl px-4 text-sm font-bold"
+              >
+                عرض كل الشاشات
+              </Button>
+            )}
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-6">
             {grouped.map(([groupTitle, groupItems]) => (
-              <section key={groupTitle} className="space-y-2">
-                <div className="flex items-center justify-between border-b border-border/70 pb-1.5">
-                  <h2 className="text-xs font-bold text-foreground">{groupTitle}</h2>
-                  <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
+              <section key={groupTitle} className="space-y-3">
+                <div className="flex items-center gap-2 border-b border-border/80 pb-2">
+                  <h2 className="font-display text-sm font-bold text-foreground">{groupTitle}</h2>
+                  <span className="text-xs text-muted-foreground" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="text-xs font-medium text-muted-foreground tabular-nums">
                     {groupItems.length}
                   </span>
                 </div>
-                <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
                   {groupItems.map((item) => {
                     const ItemIcon = item.icon;
                     return (
@@ -253,28 +280,28 @@ function SectionHubPage() {
                         key={item.to}
                         to={item.to as FileRouteTypes["to"]}
                         className={cn(
-                          "group flex items-center gap-3 rounded-lg border border-border bg-card px-3.5 py-3 transition-all duration-100 hover:bg-secondary/35 focus-visible:outline-2 focus-visible:outline-primary",
+                          "group flex min-h-[96px] flex-col justify-between gap-3 rounded-xl border border-border bg-card p-4 transition-[transform,border-color,background-color] duration-150 ease-out hover:-translate-y-0.5 hover:bg-secondary/35 active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
                           meta.borderTone,
                         )}
                       >
-                        <span
-                          className={cn(
-                            "flex size-9 shrink-0 items-center justify-center rounded-lg",
-                            meta.tone,
-                          )}
-                          aria-hidden="true"
-                        >
-                          <ItemIcon className="size-4" />
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-sm font-bold text-foreground group-hover:text-primary">
-                            {item.label}
-                          </div>
+                        <div className="flex items-start justify-between gap-2">
+                          <span
+                            className={cn(
+                              "flex size-11 shrink-0 items-center justify-center rounded-xl border border-current/15 transition-transform duration-150 group-hover:scale-105",
+                              meta.tone,
+                            )}
+                            aria-hidden="true"
+                          >
+                            <ItemIcon className="size-5" />
+                          </span>
+                          <ArrowUpLeft
+                            className="size-4 shrink-0 text-muted-foreground/45 transition-[transform,color] duration-150 group-hover:-translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-primary"
+                            aria-hidden="true"
+                          />
                         </div>
-                        <ArrowUpLeft
-                          className="size-4 shrink-0 text-muted-foreground/50 transition-transform duration-100 group-hover:-translate-x-0.5 group-hover:text-primary"
-                          aria-hidden="true"
-                        />
+                        <div className="line-clamp-2 text-sm font-bold leading-snug text-foreground group-hover:text-primary">
+                          {item.label}
+                        </div>
                       </Link>
                     );
                   })}

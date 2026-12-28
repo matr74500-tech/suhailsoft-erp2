@@ -24,6 +24,7 @@ import {
   Clock,
   Trash2,
   ShoppingBag,
+  ArrowLeftRight,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ExpiryBadge } from "@/components/ExpiryBadge";
@@ -1211,6 +1212,14 @@ function InventoryPage() {
                       <Link to="/purchases" search={{ productId: inspected.id }}>
                         <ShoppingBag className="me-1.5 size-3.5" aria-hidden="true" />
                         فاتورة شراء
+                      </Link>
+                    </Button>
+                  )}
+                  {canPage("transfers") && canField("quantity") && (
+                    <Button asChild size="sm" variant="outline">
+                      <Link to="/transfers" search={{ productId: inspected.id, mode: "shelf" }}>
+                        <ArrowLeftRight className="me-1.5 size-3.5" aria-hidden="true" />
+                        نقل / تغيير الرف
                       </Link>
                     </Button>
                   )}

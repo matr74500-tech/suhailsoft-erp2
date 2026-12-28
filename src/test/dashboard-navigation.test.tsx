@@ -50,6 +50,24 @@ it("renders top icon buttons, section tabs, direct shortcuts, and instant search
     "href",
     "/customers",
   );
+  expect(within(iconNav).getByRole("link", { name: "المرتجعات والمردودات" })).toHaveAttribute(
+    "href",
+    "/returns",
+  );
+  expect(within(iconNav).getByRole("link", { name: "المصروفات" })).toHaveAttribute(
+    "href",
+    "/expenses",
+  );
+  expect(within(iconNav).getByRole("link", { name: "الكشوفات" })).toHaveAttribute(
+    "href",
+    "/account_statements",
+  );
+  expect(within(iconNav).getAllByRole("link")).toHaveLength(8);
+  const dailyPanel = within(quickBar).getByRole("tabpanel", { name: "العمليات اليومية" });
+  expect(within(dailyPanel).getByText("كشوف الحسابات").closest("a")).toHaveAttribute(
+    "href",
+    "/account_statements",
+  );
 
   fireEvent.click(within(quickBar).getByRole("tab", { name: "المبيعات والعملاء" }));
   expect(within(quickBar).getByText("فتح قسم المبيعات والعملاء").closest("a")).toHaveAttribute(

@@ -19,6 +19,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Checkbox } from "@/components/ui/checkbox";
 
 import { uniqueChannelName } from "@/lib/realtime";
+import {
+  DOCUMENT_FONT_PRESETS,
+  normalizeDocumentFontKey,
+  resolveDocumentFontStacks,
+} from "@/lib/typography";
 export const Route = createFileRoute("/sales_settings")({
   head: () => ({
     meta: [
@@ -606,19 +611,27 @@ function SalesSettingsPage() {
                       <div className="space-y-2">
                         <Label>نوع الخط</Label>
                         <Select
-                          value={p.font_family}
+                          value={normalizeDocumentFontKey(p.font_family)}
                           onValueChange={(v) => updatePrintField(dt.value, "font_family", v)}
                         >
                           <SelectTrigger>
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="Tahoma">Tahoma</SelectItem>
-                            <SelectItem value="Arial">Arial</SelectItem>
-                            <SelectItem value="Times New Roman">Times New Roman</SelectItem>
-                            <SelectItem value="Cairo">Cairo</SelectItem>
+                            {DOCUMENT_FONT_PRESETS.map((font) => (
+                              <SelectItem key={font.value} value={font.value}>
+                                {font.label}
+                              </SelectItem>
+                            ))}
                           </SelectContent>
                         </Select>
+                        <p
+                          className="rounded border bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground"
+                          style={{ fontFamily: resolveDocumentFontStacks(p.font_family).sans }}
+                        >
+                          معاينة الطباعة: فاتورة مبيعات #1042 —{" "}
+                          <span className="font-mono font-semibold text-foreground">250.00</span>
+                        </p>
                       </div>
                       <div className="space-y-2">
                         <Label>عدد النسخ</Label>

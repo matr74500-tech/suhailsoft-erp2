@@ -1,6 +1,11 @@
 import { useConfirmDialog } from "@/components/ConfirmDialog";
 import { matchesSearch } from "@/lib/arabic";
 import { buildWhatsAppUrl } from "@/lib/share";
+import {
+  buildDocumentShareText,
+  extractDocumentBranding,
+  renderBrandedA4DocumentHtml,
+} from "@/lib/document-branding";
 import { FinancePageHeader, FinanceStat } from "@/components/FinanceWorkspace";
 import { useState, useEffect, useMemo, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -25,6 +30,7 @@ import {
   Eye,
   ArrowUpLeft,
   FileSpreadsheet,
+  Printer,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
@@ -843,6 +849,58 @@ function CustomerDirectory({
     );
   }
 
+  function printVoucher(v: Voucher, customerName: string, customerPhone?: string | null) {
+    const win = window.open("", "_blank", "width=840,height=900");
+    if (!win) {
+      toast.error("تعذر فتح نافذة الطباعة؛ اسمح بالنوافذ المنبثقة لهذا الموقع");
+      return;
+    }
+    const branding = extractDocumentBranding(settings);
+    const isReceipt = v.type === "receipt";
+    const statusLabel =
+      v.status === "posted" ? "مرحّل" : v.status === "cancelled" ? "ملغى" : "مسودة";
+    const html = renderBrandedA4DocumentHtml({
+      title: isReceipt ? "سند قبض" : "سند صرف",
+      number: v.id.slice(0, 8),
+      statusLabel,
+      accent: isReceipt ? "teal" : "crimson",
+      branding,
+      metaItems: [
+        { label: isReceipt ? "استلمنا من" : "صرفنا إلى", value: v.payee || customerName },
+        { label: "الحساب / العميل", value: customerName },
+        { label: "الهاتف", value: customerPhone || "—" },
+        { label: "التاريخ", value: v.at ? new Date(v.at).toLocaleString("ar-YE") : "—" },
+        { label: "طريقة الدفع", value: v.method || "—" },
+        { label: "العملة", value: v.currency || "YER" },
+      ],
+      columns: [
+        { label: "البيان", align: "right" },
+        { label: "طريقة الدفع", align: "center" },
+        { label: "العملة", align: "center" },
+        { label: "المبلغ", align: "left" },
+      ],
+      rows: [
+        [
+          v.notes?.trim() || (isReceipt ? "دفعة من الحساب" : "صرف مبلغ للعميل"),
+          v.method || "—",
+          v.currency || "YER",
+          Number(v.amount).toFixed(2),
+        ],
+      ],
+      totals: [
+        {
+          label: isReceipt ? "إجمالي المقبوض" : "إجمالي المصروف",
+          value: `${Number(v.amount).toFixed(2)} ${v.currency || "YER"}`,
+          highlight: true,
+        },
+      ],
+      notes: v.notes || null,
+      signatures: ["توقيع أمين الصندوق / المحاسب", isReceipt ? "توقيع المسلم" : "توقيع المستلم"],
+    });
+    win.document.write(html);
+    win.document.close();
+  }
+
   function sendWhatsApp(c: Customer, text: string) {
     const raw = (c.phone ?? "").replace(/[^\d+]/g, "");
     const digits = raw.startsWith("+") ? raw.slice(1) : raw;
@@ -850,7 +908,12 @@ function CustomerDirectory({
       digits && !digits.startsWith("967") && (digits.startsWith("0") || digits.length === 9)
         ? `967${digits.replace(/^0+/, "")}`
         : digits;
-    const url = buildWhatsAppUrl(text, normalized);
+    const brandedText = buildDocumentShareText(
+      `إشعار للعميل: ${c.name}`,
+      [text],
+      extractDocumentBranding(settings),
+    );
+    const url = buildWhatsAppUrl(brandedText, normalized);
     window.open(url, "_blank", "noopener,noreferrer");
     toast.success("تم فتح الواتساب للإرسال");
   }
@@ -1749,20 +1812,33 @@ function CustomerDirectory({
                     .map((v) => (
                       <div
                         key={v.id}
-                        className="p-3 flex justify-between items-center hover:bg-muted/50 transition-colors"
+                        className="p-3 flex justify-between items-center gap-2 hover:bg-muted/50 transition-colors"
                       >
-                        <span>
+                        <span className="min-w-0 flex-1">
                           {v.type === "receipt" ? "سند قبض" : "سند صرف"} ({v.notes || v.method})
                         </span>
                         <span
                           className={
                             v.type === "receipt"
-                              ? "text-success font-bold"
-                              : "text-destructive font-bold"
+                              ? "text-success font-bold tabular-nums"
+                              : "text-destructive font-bold tabular-nums"
                           }
                         >
                           {v.type === "receipt" ? `-${v.amount}` : `+${v.amount}`} {v.currency}
                         </span>
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          className="size-7 shrink-0"
+                          aria-label={`طباعة ${v.type === "receipt" ? "سند القبض" : "سند الصرف"}`}
+                          title="طباعة السند"
+                          onClick={() =>
+                            printVoucher(v, selectedCustomer.name, selectedCustomer.phone)
+                          }
+                        >
+                          <Printer className="size-3.5" />
+                        </Button>
                       </div>
                     ))}
                 </div>
@@ -1903,8 +1979,11 @@ function CustomerDirectory({
                       .filter((v) => v.customerId === inspectedCustomer.id)
                       .slice(0, 5)
                       .map((v) => (
-                        <div key={v.id} className="flex items-center justify-between px-3 py-2">
-                          <div>
+                        <div
+                          key={v.id}
+                          className="flex items-center justify-between gap-2 px-3 py-2"
+                        >
+                          <div className="min-w-0 flex-1">
                             <div className="font-semibold">
                               {v.type === "receipt" ? "سند قبض" : "سند صرف"}
                             </div>
@@ -1917,6 +1996,19 @@ function CustomerDirectory({
                           >
                             {v.amount} {v.currency}
                           </span>
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="size-7 shrink-0"
+                            aria-label={`طباعة ${v.type === "receipt" ? "سند القبض" : "سند الصرف"}`}
+                            title="طباعة السند"
+                            onClick={() =>
+                              printVoucher(v, inspectedCustomer.name, inspectedCustomer.phone)
+                            }
+                          >
+                            <Printer className="size-3.5" />
+                          </Button>
                         </div>
                       ))}
                   </div>

@@ -60,6 +60,7 @@ import {
   downloadBlob,
   shareStatementAsFile,
 } from "@/lib/share";
+import { buildDocumentShareText, extractDocumentBranding } from "@/lib/document-branding";
 export const Route = createFileRoute("/account_statements")({
   head: () => ({
     meta: [
@@ -775,6 +776,7 @@ function AccountStatementsPage() {
         credit: r.credit,
         balance: r.running,
       }));
+      const branding = extractDocumentBranding(settings);
       const blob = await generateStatementPDF(
         "كشف حساب عميل",
         selectedCustomer.name,
@@ -782,7 +784,8 @@ function AccountStatementsPage() {
         rows,
         customerTotals,
         "ر.ي",
-        settings?.shop_name ?? "متجري",
+        branding.businessName,
+        branding,
       );
       downloadBlob(
         blob,
@@ -799,6 +802,7 @@ function AccountStatementsPage() {
         credit: r.credit,
         balance: r.running,
       }));
+      const branding = extractDocumentBranding(settings);
       const blob = await generateStatementPDF(
         "كشف حساب مورد",
         selectedSupplier.name,
@@ -806,7 +810,8 @@ function AccountStatementsPage() {
         rows,
         supplierTotals,
         "ر.ي",
-        settings?.shop_name ?? "متجري",
+        branding.businessName,
+        branding,
       );
       downloadBlob(
         blob,
@@ -820,6 +825,7 @@ function AccountStatementsPage() {
     const tableRef = tab === "customers" ? custTableRef : supTableRef;
     if (!tableRef.current) return;
     if (tab === "customers" && selectedCustomer) {
+      const branding = extractDocumentBranding(settings);
       const blob = await generateStatementPDF(
         "كشف حساب عميل",
         selectedCustomer.name,
@@ -834,7 +840,8 @@ function AccountStatementsPage() {
         })),
         customerTotals,
         "ر.ي",
-        settings?.shop_name ?? "متجري",
+        branding.businessName,
+        branding,
       );
       downloadBlob(
         blob,
@@ -843,6 +850,7 @@ function AccountStatementsPage() {
       toast.success("تم تحميل PDF");
     }
     if (tab === "suppliers" && selectedSupplier) {
+      const branding = extractDocumentBranding(settings);
       const blob = await generateStatementPDF(
         "كشف حساب مورد",
         selectedSupplier.name,
@@ -857,7 +865,8 @@ function AccountStatementsPage() {
         })),
         supplierTotals,
         "ر.ي",
-        settings?.shop_name ?? "متجري",
+        branding.businessName,
+        branding,
       );
       downloadBlob(
         blob,
@@ -877,6 +886,7 @@ function AccountStatementsPage() {
         credit: r.credit,
         balance: r.running,
       }));
+      const branding = extractDocumentBranding(settings);
       const result = await shareStatementAsFile(
         "كشف حساب عميل",
         selectedCustomer.name,
@@ -884,8 +894,10 @@ function AccountStatementsPage() {
         rows,
         customerTotals,
         "ر.ي",
-        settings?.shop_name ?? "متجري",
+        branding.businessName,
         false,
+        undefined,
+        branding,
       );
       if (result === "shared") toast.success("تمت المشاركة");
       else if (result === "downloaded") toast.success("تم تحميل PDF (المشاركة غير مدعومة)");
@@ -899,6 +911,7 @@ function AccountStatementsPage() {
         credit: r.credit,
         balance: r.running,
       }));
+      const branding = extractDocumentBranding(settings);
       const result = await shareStatementAsFile(
         "كشف حساب مورد",
         selectedSupplier.name,
@@ -906,8 +919,10 @@ function AccountStatementsPage() {
         rows,
         supplierTotals,
         "ر.ي",
-        settings?.shop_name ?? "متجري",
+        branding.businessName,
         false,
+        undefined,
+        branding,
       );
       if (result === "shared") toast.success("تمت المشاركة");
       else if (result === "downloaded") toast.success("تم تحميل PDF (المشاركة غير مدعومة)");
@@ -926,6 +941,7 @@ function AccountStatementsPage() {
         credit: r.credit,
         balance: r.running,
       }));
+      const branding = extractDocumentBranding(settings);
       const result = await shareStatementAsFile(
         "كشف حساب عميل",
         selectedCustomer.name,
@@ -933,9 +949,10 @@ function AccountStatementsPage() {
         rows,
         customerTotals,
         "ر.ي",
-        settings?.shop_name ?? "متجري",
+        branding.businessName,
         true,
         tableRef.current,
+        branding,
       );
       if (result === "shared") toast.success("تمت المشاركة");
       else if (result === "downloaded") toast.success("تم تحميل الصورة (المشاركة غير مدعومة)");
@@ -949,6 +966,7 @@ function AccountStatementsPage() {
         credit: r.credit,
         balance: r.running,
       }));
+      const branding = extractDocumentBranding(settings);
       const result = await shareStatementAsFile(
         "كشف حساب مورد",
         selectedSupplier.name,
@@ -956,9 +974,10 @@ function AccountStatementsPage() {
         rows,
         supplierTotals,
         "ر.ي",
-        settings?.shop_name ?? "متجري",
+        branding.businessName,
         true,
         tableRef.current,
+        branding,
       );
       if (result === "shared") toast.success("تمت المشاركة");
       else if (result === "downloaded") toast.success("تم تحميل الصورة (المشاركة غير مدعومة)");
@@ -971,38 +990,43 @@ function AccountStatementsPage() {
   };
 
   const buildShareText = () => {
+    const branding = extractDocumentBranding(settings);
     if (tab === "customers" && selectedCustomer) {
-      const lines = [
-        `كشف حساب: ${selectedCustomer.name}`,
-        `الهاتف: ${selectedCustomer.phone || "-"}`,
-        `الرصيد الحالي: ${formatNumber(selectedCustomer.balance)} ر.ي`,
-        "---",
-        ...customerRunning
-          .slice(0, 30)
-          .map(
-            (r) =>
-              `${formatDate(r.at)} | ${r.docNo} | ${r.description} | مدين ${formatNumber(r.debit)} | دائن ${formatNumber(r.credit)} | رصيد ${formatNumber(r.running)}`,
-          ),
-        "---",
-        `إجمالي مدين: ${formatNumber(customerTotals.debit)} | إجمالي دائن: ${formatNumber(customerTotals.credit)} | الرصيد الختامي: ${formatNumber(customerTotals.final)}`,
-      ];
-      return lines.join("\n");
+      return buildDocumentShareText(
+        `كشف حساب عميل: ${selectedCustomer.name}`,
+        [
+          `الهاتف: ${selectedCustomer.phone || "-"}`,
+          `الرصيد الحالي: ${formatNumber(selectedCustomer.balance)} ر.ي`,
+          "---",
+          ...customerRunning
+            .slice(0, 30)
+            .map(
+              (r) =>
+                `${formatDate(r.at)} | ${r.docNo} | ${r.description} | مدين ${formatNumber(r.debit)} | دائن ${formatNumber(r.credit)} | رصيد ${formatNumber(r.running)}`,
+            ),
+          "---",
+          `إجمالي مدين: ${formatNumber(customerTotals.debit)} | إجمالي دائن: ${formatNumber(customerTotals.credit)} | الرصيد الختامي: ${formatNumber(customerTotals.final)}`,
+        ],
+        branding,
+      );
     }
     if (tab === "suppliers" && selectedSupplier) {
-      const lines = [
+      return buildDocumentShareText(
         `كشف حساب مورد: ${selectedSupplier.name}`,
-        `الهاتف: ${selectedSupplier.phone || "-"}`,
-        "---",
-        ...supplierRunning
-          .slice(0, 30)
-          .map(
-            (r) =>
-              `${formatDate(r.at)} | ${r.docNo} | ${r.description} | مدين ${formatNumber(r.debit)} | دائن ${formatNumber(r.credit)} | رصيد ${formatNumber(r.running)}`,
-          ),
-        "---",
-        `إجمالي مدين: ${formatNumber(supplierTotals.debit)} | إجمالي دائن: ${formatNumber(supplierTotals.credit)} | الرصيد الختامي: ${formatNumber(supplierTotals.final)}`,
-      ];
-      return lines.join("\n");
+        [
+          `الهاتف: ${selectedSupplier.phone || "-"}`,
+          "---",
+          ...supplierRunning
+            .slice(0, 30)
+            .map(
+              (r) =>
+                `${formatDate(r.at)} | ${r.docNo} | ${r.description} | مدين ${formatNumber(r.debit)} | دائن ${formatNumber(r.credit)} | رصيد ${formatNumber(r.running)}`,
+            ),
+          "---",
+          `إجمالي مدين: ${formatNumber(supplierTotals.debit)} | إجمالي دائن: ${formatNumber(supplierTotals.credit)} | الرصيد الختامي: ${formatNumber(supplierTotals.final)}`,
+        ],
+        branding,
+      );
     }
     return "";
   };
@@ -1919,18 +1943,57 @@ function AccountStatementsPage() {
           <div className="text-sm text-muted-foreground mb-2">
             استخدم زر الطباعة في المتصفح للطباعة أو حفظ PDF.
           </div>
-          <div className="border rounded-lg p-4 space-y-2">
-            <div className="font-bold text-lg">{settings?.shop_name ?? "متجري"}</div>
-            <Separator className="my-2" />
-            <div className="text-sm">
-              {tab === "customers"
-                ? `كشف حساب عميل: ${selectedCustomer?.name ?? "-"}`
-                : `كشف حساب مورد: ${selectedSupplier?.name ?? "-"}`}
-            </div>
-            <div className="text-xs text-muted-foreground">
-              تاريخ الطباعة: {new Date().toLocaleString("ar-YE")}
-            </div>
-          </div>
+          {(() => {
+            const branding = extractDocumentBranding(settings);
+            return (
+              <div className="overflow-hidden rounded-lg border border-border bg-white text-slate-900">
+                <div className="h-1.5 bg-slate-800" />
+                <div className="p-5 space-y-3">
+                  <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-3">
+                    <div className="space-y-1">
+                      <div className="font-bold text-lg text-slate-900">
+                        {branding.businessName}
+                      </div>
+                      {branding.businessActivity && (
+                        <div className="inline-block rounded-full border border-slate-300 bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+                          {branding.businessActivity}
+                        </div>
+                      )}
+                      <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-slate-600">
+                        {branding.address && <span>📍 {branding.address}</span>}
+                        {branding.phone && <span>📞 {branding.phone}</span>}
+                      </div>
+                    </div>
+                    {branding.logoUrl && (
+                      <div className="flex size-16 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white p-1">
+                        <img
+                          src={branding.logoUrl}
+                          alt={branding.businessName}
+                          referrerPolicy="no-referrer"
+                          className="max-h-full max-w-full object-contain"
+                        />
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-slate-100 px-3 py-2 text-sm font-semibold text-slate-800">
+                    <span>
+                      {tab === "customers"
+                        ? `كشف حساب عميل: ${selectedCustomer?.name ?? "-"}`
+                        : `كشف حساب مورد: ${selectedSupplier?.name ?? "-"}`}
+                    </span>
+                    <span className="text-xs font-normal text-slate-600">
+                      تاريخ الطباعة: {new Date().toLocaleString("ar-YE")}
+                    </span>
+                  </div>
+                  {branding.marketingSlogan && (
+                    <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-center text-xs font-semibold text-slate-800">
+                      ✨ {branding.marketingSlogan} ✨
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
           <DialogFooter>
             <Button variant="outline" onClick={() => setPreviewOpen(false)}>
               إغلاق

@@ -96,6 +96,11 @@ import {
 } from "@/components/ui/table";
 import { NewSalesCustomerDialog } from "@/components/NewSalesCustomerDialog";
 import { buildWhatsAppUrl } from "@/lib/share";
+import {
+  buildDocumentShareText,
+  extractDocumentBranding,
+  renderBrandedA4DocumentHtml,
+} from "@/lib/document-branding";
 import { cn, errorMessage } from "@/lib/utils";
 import { formatCurrency, formatNumber } from "@/lib/arabic";
 import {
@@ -185,7 +190,7 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
 function SalesOrdersPage() {
   const { canAction, session } = useAuth();
   const user = session?.user;
-  const { products: inventoryProducts, qty } = useInventory();
+  const { products: inventoryProducts, qty, settings } = useInventory();
   const tz = useSystemTimezone();
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -509,38 +514,57 @@ function SalesOrdersPage() {
     const win = window.open("", "_blank", "width=800,height=1000");
     if (!win) return;
     const statusConfig = ORDER_STATUSES.find((s) => s.value === status) || ORDER_STATUSES[0];
-    const StatusIcon = ICON_MAP[statusConfig.icon] ?? FileText;
-    win.document.write(`
-      <html dir="rtl"><head><meta charset="UTF-8"><style>
-        body{font-family:Arial,sans-serif;font-size:12px;padding:20px;margin:0}
-        .header{display:flex;justify-content:space-between;margin-bottom:20px}
-        .title{font-size:24px;font-weight:bold;color:#2563eb}
-        .info{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:20px;font-size:11px}
-        table{width:100%;border-collapse:collapse;margin-bottom:20px;font-size:11px}
-        th,td{border:1px solid #ddd;padding:6px;text-align:right} th{background:#eff6ff}
-        .totals{width:300px;margin-left:auto;font-size:12px}
-        .totals tr td{padding:4px 8px} .totals .total-row{font-weight:bold;font-size:14px;background:#eff6ff}
-        @media print{body{padding:0}button{display:none}.no-print{display:none}}
-      </style></head><body onload="window.print()">
-        <div class="header"><div><div class="title">أمر بيع</div><div>#${orderNumber}</div></div><div style="text-align:left">${new Date().toLocaleString("ar-SA")}</div></div>
-        <div class="info">
-          <div><b>العميل:</b> ${escapeCompanionPrint(selectedCustomer?.name || "نقدي")}</div>
-          <div><b>المندوب:</b> ${escapeCompanionPrint(reps.find((r) => r.id === selectedRep)?.name || "-")}</div>
-          <div><b>المستودع:</b> ${escapeCompanionPrint(warehouses.find((w) => w.id === selectedWarehouse)?.name || "-")}</div>
-          <div><b>تاريخ الأمر:</b> ${orderDate}</div>
-          <div><b>تاريخ التسليم:</b> ${deliveryDate || "-"}</div>
-          <div><b>الحالة:</b> ${statusConfig.label}</div>
-        </div>
-        <table><thead><tr><th>#</th><th>الصنف</th><th>الوحدة</th><th>الكمية</th><th>السعر</th><th>خصم%</th><th>خصم</th><th>الإجمالي</th></tr></thead>
-        <tbody>${cart
-          .map(
-            (item, idx) => `
-          <tr><td>${idx + 1}</td><td>${escapeCompanionPrint(item.product.name)}${item.note ? "<br><small>" + escapeCompanionPrint(item.note) + "</small>" : ""}</td><td>${escapeCompanionPrint(item.unitName)}</td><td>${item.qty}</td><td>${item.price.toFixed(2)}</td><td>${item.lineDiscountPct}%</td><td>${item.lineDiscountYER.toFixed(2)}</td><td>${(item.price * item.qty - item.lineDiscountYER).toFixed(2)}</td></tr>`,
-          )
-          .join("")}</tbody></table>
-        <table class="totals"><tr><td>المجموع</td><td>${totals.subtotal.toFixed(2)}</td></tr>${totals.discount > 0 ? `<tr><td>خصم</td><td>-${totals.discount.toFixed(2)}</td></tr>` : ""}<tr><td>ضريبة (15%)</td><td>${totals.tax.toFixed(2)}</td></tr><tr class="total-row"><td>الإجمالي</td><td>${totals.total.toFixed(2)}</td></tr></table>
-        ${terms ? `<div><b>الشروط:</b> ${escapeCompanionPrint(terms)}</div>` : ""}${notes ? `<div><b>ملاحظات:</b> ${escapeCompanionPrint(notes)}</div>` : ""}<script>window.onload=()=>{window.print()}</script></body></html>
-    `);
+    const branding = extractDocumentBranding(settings, "أمر بيع");
+    const html = renderBrandedA4DocumentHtml({
+      title: "أمر / طلب بيع",
+      number: String(orderNumber || orderId),
+      statusLabel: statusConfig.label,
+      accent: "blue",
+      branding,
+      metaItems: [
+        { label: "العميل", value: selectedCustomer?.name || "نقدي" },
+        { label: "المندوب", value: reps.find((r) => r.id === selectedRep)?.name || "—" },
+        {
+          label: "المستودع",
+          value: warehouses.find((w) => w.id === selectedWarehouse)?.name || "—",
+        },
+        { label: "تاريخ الأمر", value: orderDate },
+        { label: "تاريخ التسليم المتوقع", value: deliveryDate || "—" },
+        { label: "الحالة", value: statusConfig.label },
+      ],
+      columns: [
+        { label: "#", align: "center" },
+        { label: "الصنف", align: "right" },
+        { label: "الوحدة", align: "center" },
+        { label: "الكمية", align: "center" },
+        { label: "السعر", align: "left" },
+        { label: "خصم%", align: "center" },
+        { label: "خصم", align: "left" },
+        { label: "الإجمالي", align: "left" },
+      ],
+      rows: cart.map((item, idx) => [
+        idx + 1,
+        item.note ? `${item.product.name}\n${item.note}` : item.product.name,
+        item.unitName,
+        item.qty,
+        item.price.toFixed(2),
+        `${item.lineDiscountPct}%`,
+        item.lineDiscountYER.toFixed(2),
+        (item.price * item.qty - item.lineDiscountYER).toFixed(2),
+      ]),
+      totals: [
+        { label: "المجموع", value: totals.subtotal.toFixed(2) },
+        ...(totals.discount > 0
+          ? [{ label: "الخصم", value: `-${totals.discount.toFixed(2)}` }]
+          : []),
+        { label: "الضريبة (15%)", value: totals.tax.toFixed(2) },
+        { label: "الإجمالي", value: totals.total.toFixed(2), highlight: true },
+      ],
+      terms: terms || null,
+      notes: notes || null,
+      signatures: ["توقيع المبيعات", "اعتماد العميل"],
+    });
+    win.document.write(html);
     win.document.close();
   }
 
@@ -1105,7 +1129,16 @@ function SalesOrdersPage() {
             (() => {
               const items = inspectedOrder.sales_order_items ?? [];
               const productMap = new Map(products.map((p) => [p.id, p]));
-              const shareText = `أمر بيع #${inspectedOrder.number}\nالعميل: ${inspectedOrder.customer_name || "نقدي"}\nالتاريخ: ${inspectedOrder.order_date || ""}\nعدد البنود: ${items.length}\nالإجمالي: ${formatMoney(Number(inspectedOrder.total_yer || 0))}`;
+              const shareText = buildDocumentShareText(
+                `أمر بيع #${inspectedOrder.number}`,
+                [
+                  `العميل: ${inspectedOrder.customer_name || "نقدي"}`,
+                  `التاريخ: ${inspectedOrder.order_date || ""}`,
+                  `عدد البنود: ${items.length}`,
+                  `الإجمالي: ${formatMoney(Number(inspectedOrder.total_yer || 0))}`,
+                ],
+                extractDocumentBranding(settings, "أمر بيع"),
+              );
               return (
                 <div className="mt-4 space-y-4 text-sm">
                   <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-border bg-muted/30 p-3">

@@ -1,4 +1,4 @@
-import { addDaysISO, loadSystemTimezoneSetting, todayISO } from "@/lib/dates";
+import { addDaysISO, loadSystemTimezoneSetting, todayISO, type SystemTimezone } from "@/lib/dates";
 import { loadVisibleProducts } from "@/lib/visible-products";
 /**
  * dashboard-analytics.ts
@@ -110,9 +110,9 @@ async function getShopName(): Promise<string> {
 /** يحسب حدود الفترة السابقة للمقارنة (نفس المدة الزمنية، لل الفترة التي تسبق الحالية مباشرة) */
 function previousPeriodBounds(
   period: DashboardPeriod,
-  timezone: string,
+  tzSetting?: SystemTimezone | null,
 ): { start: string; end: string } {
-  const end = todayISO(timezone);
+  const end = todayISO(tzSetting);
   const day = new Date(end + "T00:00:00Z").getUTCDay();
 
   if (period === "today") {
@@ -136,12 +136,12 @@ function previousPeriodBounds(
 /** جلب ملخص المبيعات لفترة زمنية مع بيانات الفترة السابقة للمقارنة */
 async function fetchSalesSummary(period: DashboardPeriod): Promise<SalesSummary> {
   try {
-    const timezone = await loadSystemTimezoneSetting();
+    const tzSetting = await loadSystemTimezoneSetting();
     const { start, end, total, count } = await getAssistantSalesTotals(
       period === "today" ? "day" : period,
     );
 
-    const { start: prevStart, end: prevEnd } = previousPeriodBounds(period, timezone);
+    const { start: prevStart, end: prevEnd } = previousPeriodBounds(period, tzSetting);
     const { data: prevInvoices } = await loadReportInvoices(prevStart, prevEnd);
     const prevTotal = prevInvoices.reduce((sum, row) => sum + Number(row.total_yer), 0);
 
@@ -372,15 +372,14 @@ async function fetchRecentActivity(): Promise<RecentActivity[]> {
         .limit(5),
       supabase
         .from("vouchers")
-        .select("id, document_date, amount, status, customer_name, kind")
+        .select("id, document_date, amount, status, payee, kind")
         .eq("status", "posted")
         .order("document_date", { ascending: false })
         .limit(5),
       supabase
-        .from("expenses")
-        .select("id, document_date, amount, status, description")
-        .eq("status", "posted")
-        .order("document_date", { ascending: false })
+        .from("general_expenses")
+        .select("id, expense_date, amount, category, description")
+        .order("expense_date", { ascending: false })
         .limit(5),
     ]);
 
@@ -417,7 +416,7 @@ async function fetchRecentActivity(): Promise<RecentActivity[]> {
         date: v.document_date,
         type: isReceipt ? "receipt" : "payment",
         label: isReceipt ? "سند قبض" : "سند صرف",
-        customerName: v.customer_name ?? null,
+        customerName: v.payee ?? null,
         amount: Number(v.amount ?? 0),
         status: v.status,
       });
@@ -426,12 +425,12 @@ async function fetchRecentActivity(): Promise<RecentActivity[]> {
     expenses.data?.forEach((e) => {
       activities.push({
         id: e.id,
-        date: e.document_date,
+        date: e.expense_date,
         type: "expense",
-        label: e.description ?? "مصروف",
+        label: e.description || e.category || "مصروف",
         customerName: null,
         amount: Number(e.amount ?? 0),
-        status: e.status,
+        status: "posted",
       });
     });
 
@@ -474,6 +473,7 @@ export async function fetchDashboardKPIs(access: {
       dailySalesChart,
       topProducts,
       topCustomers,
+      recentActivity,
     ] = await Promise.all([
       access.sales ? fetchSalesSummary("today") : noSales("today"),
       access.sales ? fetchSalesSummary("week") : noSales("week"),
@@ -508,24 +508,15 @@ export async function fetchDashboardKPIs(access: {
     toast.error(`تعذر جلب بيانات لوحة التحكم: ${errorMessage(error)}`);
     return {
       todaySales: {
-        period: "today",
-        totalSales: 0,
-        totalInvoices: 0,
-        avgInvoiceValue: 0,
+        ...noSales("today"),
         dateRange: "اليوم",
       },
       weekSales: {
-        period: "week",
-        totalSales: 0,
-        totalInvoices: 0,
-        avgInvoiceValue: 0,
+        ...noSales("week"),
         dateRange: "الأسبوع",
       },
       monthSales: {
-        period: "month",
-        totalSales: 0,
-        totalInvoices: 0,
-        avgInvoiceValue: 0,
+        ...noSales("month"),
         dateRange: "الشهر",
       },
       totalCustomers: 0,

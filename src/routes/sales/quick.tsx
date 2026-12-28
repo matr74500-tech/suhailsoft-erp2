@@ -73,6 +73,12 @@ import {
   type PriceKey,
 } from "@/lib/inventory-utils";
 import {
+  cyclePriceTier,
+  getPriceTierLabel,
+  negotiateCartFromReceivedAmount,
+  resolveProductTierPrice,
+} from "@/lib/price-tier";
+import {
   singleSalePayment,
   postSaleDocument,
   SalePostingOutcomeUnknownError,
@@ -81,6 +87,11 @@ import {
   saveSaleDraft,
 } from "@/lib/sales-documents";
 import { buildWhatsAppUrl } from "@/lib/share";
+import {
+  buildDocumentShareText,
+  extractDocumentBranding,
+  renderBrandedThermalReceiptHtml,
+} from "@/lib/document-branding";
 import { getWhatsAppSettings, notifySalePosted } from "@/lib/whatsapp-notifications";
 import { getEmailSMSSettings, notifySalePostedEmailSMS } from "@/lib/email-sms-notifications";
 import { shareInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
@@ -278,6 +289,7 @@ function QuickSaleScreen() {
     };
   }, [activeCustomerId]);
   const [paymentMethod, setPaymentMethod] = useState<"cash" | "card" | "wallet" | "credit">("cash");
+  const [activeTier, setActiveTier] = useState<PriceKey>("price");
   const [manualReceived, setReceivedAmount] = useState<number | null>(null);
   const [isPosting, setIsPosting] = useState(false);
   const [showCustomerDialog, setShowCustomerDialog] = useState(false);
@@ -340,10 +352,59 @@ function QuickSaleScreen() {
     [matchingProducts, qty, selectedWarehouse, autoWarehouse, pickWarehouse],
   );
 
+  function switchPriceTier(direction: "next" | "prev" = "next") {
+    const nextTier = cyclePriceTier(activeTier, direction);
+    setActiveTier(nextTier);
+    setCart((items) =>
+      items.map((item) => {
+        const resolved = resolveProductTierPrice(item.product, nextTier, item.unitName);
+        return {
+          ...item,
+          tier: resolved.tier,
+          price: resolved.unitPrice,
+          lineDiscountYER: item.lineDiscountPct
+            ? saleLinePercentDiscount(resolved.unitPrice, item.qty, item.lineDiscountPct)
+            : item.lineDiscountYER,
+        };
+      }),
+    );
+    toast.info(`شريحة السعر: ${getPriceTierLabel(nextTier)}`);
+  }
+
+  const switchPriceTierEvent = useEffectEvent(switchPriceTier);
   const postSaleEvent = useEffectEvent(postSale);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof Element && e.target.closest("[data-service-order-dialog]")) return;
+      if (e.key === "F6") {
+        if (
+          showCustomerDialog ||
+          showNewCustomerDialog ||
+          showProductDialog ||
+          showCalculator ||
+          showHoldDialog
+        ) {
+          return;
+        }
+        e.preventDefault();
+        switchPriceTierEvent(e.shiftKey ? "prev" : "next");
+        return;
+      }
+      if (e.key === "F9" && !e.repeat && !e.isComposing) {
+        if (
+          showCustomerDialog ||
+          showNewCustomerDialog ||
+          showProductDialog ||
+          showCalculator ||
+          showHoldDialog ||
+          document.querySelector('[role="dialog"], [role="alertdialog"]')
+        ) {
+          return;
+        }
+        e.preventDefault();
+        if (cart.length > 0) void postSaleEvent(false);
+        return;
+      }
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === "Escape") {
         setShowCustomerDialog(false);
@@ -378,7 +439,16 @@ function QuickSaleScreen() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [cart.length, postSaleEvent]);
+  }, [
+    cart.length,
+    postSaleEvent,
+    switchPriceTierEvent,
+    showCustomerDialog,
+    showNewCustomerDialog,
+    showProductDialog,
+    showCalculator,
+    showHoldDialog,
+  ]);
 
   const totals = useMemo(() => {
     let subtotal = 0;
@@ -422,8 +492,87 @@ function QuickSaleScreen() {
     loyalty,
   ]);
 
-  const receivedAmount = manualReceived ?? totals.total;
-  const change = receivedAmount - totals.total;
+  const canOverridePrice = canAction("sales.override_price");
+  const negotiation = useMemo(
+    () =>
+      negotiateCartFromReceivedAmount(cart, {
+        receivedAmount: paymentMethod !== "credit" ? manualReceived : null,
+        onCredit: paymentMethod === "credit",
+        canOverridePrice,
+        invoiceDiscountMode: discountMode,
+        invoiceDiscountPct,
+        invoiceDiscountYER,
+        ...(chosenReward && loyalty
+          ? {
+              computeInvoiceDiscount: (before: number) =>
+                rewardDiscount(chosenReward, loyalty.program, before),
+            }
+          : {}),
+        taxMode: taxEnabled ? "header" : "none",
+        taxRate,
+      }),
+    [
+      cart,
+      paymentMethod,
+      manualReceived,
+      canOverridePrice,
+      discountMode,
+      invoiceDiscountPct,
+      invoiceDiscountYER,
+      chosenReward,
+      loyalty,
+      taxEnabled,
+      taxRate,
+    ],
+  );
+
+  const displayTotals = useMemo(
+    () =>
+      negotiation.status === "adjusted"
+        ? {
+            subtotal: negotiation.effectiveSubtotal,
+            discount: negotiation.effectiveLineDiscount,
+            invoiceDiscount: negotiation.effectiveInvoiceDiscount,
+            afterInvoiceDiscount: Math.max(
+              0,
+              negotiation.effectiveSubtotal -
+                negotiation.effectiveLineDiscount -
+                negotiation.effectiveInvoiceDiscount,
+            ),
+            tax: negotiation.effectiveTax,
+            total: negotiation.effectiveTotal,
+          }
+        : totals,
+    [negotiation, totals],
+  );
+
+  const effectiveCart = useMemo(
+    () =>
+      negotiation.status === "adjusted"
+        ? cart.map((item, idx) => {
+            const negotiatedLine = negotiation.lines[idx];
+            if (!negotiatedLine) return item;
+            return {
+              ...item,
+              price: negotiatedLine.unitPrice,
+              tier: negotiatedLine.tier,
+              lineDiscountYER: negotiatedLine.lineDiscountYER,
+            };
+          })
+        : cart,
+    [cart, negotiation],
+  );
+
+  const negotiatedTierSummary = useMemo(() => {
+    if (negotiation.status !== "adjusted") return "";
+    return Array.from(new Set(negotiation.lines.map((line) => line.tierLabel))).join(" / ");
+  }, [negotiation]);
+
+  const receivedAmount = manualReceived ?? displayTotals.total;
+  const change = receivedAmount - displayTotals.total;
+  const canSubmitPayment =
+    paymentMethod === "credit" ||
+    (negotiation.status !== "below_min" && receivedAmount + 0.0001 >= displayTotals.total);
 
   function addToCart(product: Product, quantity = 1, priceOverride?: number) {
     const warehouseId = autoWarehouse
@@ -452,8 +601,12 @@ function QuickSaleScreen() {
       );
       return false;
     }
-    const tier: PriceKey = "price";
-    const price = (priceOverride ?? product.price) * warehouseUnitFactor(product, product.unit);
+    const resolvedTier = resolveProductTierPrice(product, activeTier, product.unit);
+    const tier: PriceKey = resolvedTier.tier;
+    const price =
+      priceOverride !== undefined
+        ? priceOverride * warehouseUnitFactor(product, product.unit)
+        : resolvedTier.unitPrice;
     if (price < getMinimumSalePrice(product, product.unit)) {
       toast.error(`لا يمكن أن يقل السعر عن أقل سعر مسجل للصنف ${product.name}`);
       return false;
@@ -464,8 +617,7 @@ function QuickSaleScreen() {
         i.price === price &&
         i.tier === tier &&
         i.warehouseId === warehouseId &&
-        i.unitName === product.unit &&
-        i.tier === tier,
+        i.unitName === product.unit,
     );
     const existing = cart[existingIndex];
     if (existing) {
@@ -616,7 +768,11 @@ function QuickSaleScreen() {
       toast.error("اختر مستودع");
       return;
     }
-    if (paymentMethod !== "credit" && receivedAmount < totals.total) {
+    if (paymentMethod !== "credit" && negotiation.status === "below_min") {
+      toast.error(`المبلغ المستلم أقل من أقل شريحة سعر متاحة (${negotiation.minTotal.toFixed(2)})`);
+      return;
+    }
+    if (paymentMethod !== "credit" && receivedAmount + 0.0001 < displayTotals.total) {
       toast.error("المبلغ المستلم أقل من الإجمالي");
       return;
     }
@@ -625,7 +781,7 @@ function QuickSaleScreen() {
       return;
     }
 
-    if (chosenReward && (!navigator.onLine || totals.invoiceDiscount <= 0)) {
+    if (chosenReward && (!navigator.onLine || displayTotals.invoiceDiscount <= 0)) {
       toast.error("استبدال النقاط يحتاج اتصالًا وخصمًا أكبر من صفر");
       return;
     }
@@ -650,13 +806,13 @@ function QuickSaleScreen() {
         onCredit: paymentMethod === "credit",
         affectsDrawer: paymentMethod === "cash",
         receivedAmountYer: paymentMethod !== "credit" ? receivedAmount : undefined,
-        headerDiscountYer: totals.invoiceDiscount,
-        headerTaxYer: totals.tax,
+        headerDiscountYer: displayTotals.invoiceDiscount,
+        headerTaxYer: displayTotals.tax,
         notes: [notes || `بيع سريع - ${paymentMethod}`, referenceNo ? `مرجع: ${referenceNo}` : ""]
           .filter(Boolean)
           .join(" · "),
         referenceNo: referenceNo.trim() || null,
-        lines: cart.map((item) => ({
+        lines: effectiveCart.map((item) => ({
           productId: item.product.id,
           quantity: item.qty,
           unitPriceYer: item.price,
@@ -697,21 +853,27 @@ function QuickSaleScreen() {
         toast.info("لم يتأكد ترحيل الفاتورة؛ حُفظ طلب المزامنة");
       }
       if (posted === "posted") {
-        const text = [
+        const branding = extractDocumentBranding(settings, "فاتورة مبيعات");
+        const text = buildDocumentShareText(
           `فاتورة مبيعات #${invoiceNumber}`,
-          `العميل: ${selectedCustomer?.name || "نقدي"}`,
-          ...cart.map(
-            (item) =>
-              `${item.product.name} × ${item.qty} = ${formatMoney(item.price * item.qty - item.lineDiscountYER)}`,
-          ),
-          `الخصم: ${formatMoney(totals.invoiceDiscount)}`,
-          `الضريبة: ${formatMoney(totals.tax)}`,
-          `الإجمالي: ${formatMoney(totals.total)}`,
-        ].join("\n");
+          [
+            `العميل: ${selectedCustomer?.name || "نقدي"}`,
+            ...effectiveCart.map(
+              (item) =>
+                `${item.product.name} × ${item.qty} = ${formatMoney(item.price * item.qty - item.lineDiscountYER)}`,
+            ),
+            displayTotals.invoiceDiscount > 0
+              ? `الخصم: ${formatMoney(displayTotals.invoiceDiscount)}`
+              : "",
+            taxEnabled && displayTotals.tax > 0 ? `الضريبة: ${formatMoney(displayTotals.tax)}` : "",
+            `الإجمالي: ${formatMoney(displayTotals.total)}`,
+          ],
+          branding,
+        );
         setLastInvoice({
           number: String(invoiceNumber),
           text,
-          locations: cart.map((item) => ({
+          locations: effectiveCart.map((item) => ({
             full: invoiceLocation(
               item.product,
               item.warehouseId,
@@ -732,12 +894,24 @@ function QuickSaleScreen() {
           pdf: {
             number: String(invoiceNumber),
             date: new Date().toLocaleString("en-GB"),
+            documentTitle: "فاتورة بيع سريع",
             customer: selectedCustomer?.name || "نقدي",
-            businessName: settings?.business_name || settings?.shop_name || "فاتورة مبيعات",
-            address: settings?.address ?? null,
-            phone: settings?.contact_numbers || settings?.phone || null,
-            logoUrl: settings?.logo_url ?? null,
-            items: cart.map((item) => ({
+            businessName: branding.businessName,
+            businessActivity: branding.businessActivity,
+            address: branding.address,
+            phone: branding.phone,
+            logoUrl: branding.logoUrl,
+            marketingSlogan: branding.marketingSlogan,
+            paymentMethod:
+              paymentMethod === "cash"
+                ? "نقدي"
+                : paymentMethod === "card"
+                  ? "بطاقة"
+                  : paymentMethod === "wallet"
+                    ? "محفظة"
+                    : "آجل",
+            notes: notes || null,
+            items: effectiveCart.map((item) => ({
               name: item.product.name,
               unit: item.unitName,
               note: item.note,
@@ -745,10 +919,10 @@ function QuickSaleScreen() {
               unitPrice: item.price,
               total: item.price * item.qty - item.lineDiscountYER,
             })),
-            subtotal: totals.subtotal,
-            discount: totals.discount + totals.invoiceDiscount,
-            tax: totals.tax,
-            total: totals.total,
+            subtotal: displayTotals.subtotal,
+            discount: displayTotals.discount + displayTotals.invoiceDiscount,
+            tax: displayTotals.tax,
+            total: displayTotals.total,
           },
         });
         try {
@@ -759,7 +933,7 @@ function QuickSaleScreen() {
               id: invoice.id,
               number: invoice.number,
               display_number: invoice.number,
-              total_yer: totals.total,
+              total_yer: displayTotals.total,
               document_date: todayISO(tz),
               customer_name: draft.customerName,
               customer_id: draft.customerId,
@@ -790,7 +964,7 @@ function QuickSaleScreen() {
                 id: invoice.id,
                 number: invoice.number,
                 display_number: invoice.number,
-                total_yer: totals.total,
+                total_yer: displayTotals.total,
                 document_date: todayISO(tz),
                 customer_name: draft.customerName,
                 customer_id: draft.customerId,
@@ -857,44 +1031,67 @@ function QuickSaleScreen() {
   }
 
   function printReceipt(invId: string, num: string) {
-    const win = window.open("", "_blank", "width=320,height=600");
+    const win = window.open("", "_blank", "width=340,height=660");
     if (!win) return;
-    win.document.write(`
-      <html dir="rtl"><head><meta charset="UTF-8"><style>
-        body{font-family:monospace,Arial;font-size:11px;padding:8px;margin:0}
-        .c{text-align:center}.b{font-weight:bold}.r{text-align:right}.l{text-align:left}
-        .flex{display:flex;justify-content:space-between;margin:2px 0}
-        hr{border:none;border-top:1px dashed #000;margin:4px 0}
-        .totals{font-size:12px}
-        @media print{body{margin:0;padding:4px}}
-      </style></head><body onload="window.print();setTimeout(()=>window.close(),500)">
-        <div class="c b">فاتورة بيع سريع</div>
-        <div class="c">#${escapeReceiptText(num)}</div>
-        <div class="c">${new Date().toLocaleString("ar-SA")}</div>
-        <div class="c">${escapeReceiptText(selectedCustomer?.name || "نقدي")}</div>
-        <hr>
-        ${cart
-          .map(
-            (i) => `
-          <div class="flex"><span>${escapeReceiptText(i.product.name)} × ${i.qty}</span><span>${(i.price * i.qty).toFixed(2)}</span></div>
-          ${canField("shelf") ? `<div>المستودع / الرف: ${escapeReceiptText(invoiceLocation(i.product, i.warehouseId, warehouses, shelfStock, true, canField("quantity")) ?? "—")}</div>` : ""}
-          ${i.lineDiscountYER > 0 ? `<div class="flex"><span>  خصم ${i.lineDiscountPct}%</span><span>-${i.lineDiscountYER.toFixed(2)}</span></div>` : ""}
-        `,
-          )
-          .join("")}
-        <hr>
-        <div class="flex"><span>المجموع</span><span>${totals.subtotal.toFixed(2)}</span></div>
-        ${totals.discount > 0 ? `<div class="flex text-success"><span>خصم سطور</span><span>-${totals.discount.toFixed(2)}</span></div>` : ""}
-        ${totals.invoiceDiscount > 0 ? `<div class="flex text-success"><span>خصم فاتورة</span><span>-${totals.invoiceDiscount.toFixed(2)}</span></div>` : ""}
-        ${taxEnabled ? `<div class="flex"><span>ضريبة (${taxRate}%)</span><span>${totals.tax.toFixed(2)}</span></div>` : ""}
-        <div class="flex b totals"><span>الإجمالي</span><span>${totals.total.toFixed(2)}</span></div>
-        <hr>
-        <div class="flex"><span>${paymentMethod === "cash" ? "نقدي" : paymentMethod === "card" ? "بطاقة" : paymentMethod === "wallet" ? "محفظة" : "آجل"}</span><span>${paymentMethod === "credit" ? "0" : totals.total.toFixed(2)}</span></div>
-        ${paymentMethod === "cash" ? `<div class="flex"><span>المدفوع للفاتورة</span><span>${totals.total.toFixed(2)}</span></div>` : ""}
-        ${notes ? `<div class="c text-xs">${escapeReceiptText(notes)}</div>` : ""}
-        <hr><div class="c">شكراً لتعاملكم</div>
-      </body></html>
-    `);
+    const branding = extractDocumentBranding(settings, "فاتورة مبيعات");
+    const payLabel =
+      paymentMethod === "cash"
+        ? "نقدي"
+        : paymentMethod === "card"
+          ? "بطاقة"
+          : paymentMethod === "wallet"
+            ? "محفظة"
+            : "آجل";
+    const receiptHtml = renderBrandedThermalReceiptHtml({
+      title: "فاتورة بيع سريع",
+      number: num,
+      customer: selectedCustomer?.name || "نقدي",
+      branding,
+      items: effectiveCart.map((i) => ({
+        name: i.product.name,
+        quantity: i.qty,
+        total: i.price * i.qty,
+        location: canField("shelf")
+          ? (invoiceLocation(
+              i.product,
+              i.warehouseId,
+              warehouses,
+              shelfStock,
+              true,
+              canField("quantity"),
+            ) ?? "—")
+          : null,
+        discountNote:
+          i.lineDiscountYER > 0
+            ? `خصم ${i.lineDiscountPct}%: -${i.lineDiscountYER.toFixed(2)}`
+            : null,
+        note: i.note || null,
+      })),
+      totals: [
+        { label: "المجموع", value: displayTotals.subtotal.toFixed(2) },
+        ...(displayTotals.discount > 0
+          ? [{ label: "خصم السطور", value: `-${displayTotals.discount.toFixed(2)}` }]
+          : []),
+        ...(displayTotals.invoiceDiscount > 0
+          ? [{ label: "خصم الفاتورة", value: `-${displayTotals.invoiceDiscount.toFixed(2)}` }]
+          : []),
+        ...(taxEnabled
+          ? [{ label: `الضريبة (${taxRate}%)`, value: displayTotals.tax.toFixed(2) }]
+          : []),
+        { label: "الإجمالي", value: displayTotals.total.toFixed(2), bold: true },
+      ],
+      paymentLines: [
+        {
+          label: payLabel,
+          value: paymentMethod === "credit" ? "0.00" : displayTotals.total.toFixed(2),
+        },
+        ...(paymentMethod === "cash"
+          ? [{ label: "المدفوع للفاتورة", value: displayTotals.total.toFixed(2) }]
+          : []),
+      ],
+      notes: notes || null,
+    });
+    win.document.write(receiptHtml);
     win.document.close();
   }
 
@@ -1100,6 +1297,21 @@ function QuickSaleScreen() {
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 gap-1.5 rounded-md border-primary/40 bg-secondary px-2.5 text-xs font-semibold text-primary shadow-2xs hover:bg-primary/15"
+                  onClick={() => switchPriceTier("next")}
+                  title="تبديل شريحة السعر من لوحة المفاتيح (F6)"
+                  aria-label={`تبديل شريحة السعر: ${getPriceTierLabel(activeTier)} (F6)`}
+                >
+                  <Tag className="size-3.5" />
+                  <span>الشريحة: {getPriceTierLabel(activeTier)}</span>
+                  <kbd className="rounded border border-primary/30 bg-card px-1 py-0 text-[10px] font-bold text-foreground">
+                    F6
+                  </kbd>
+                </Button>
                 <QuickServiceButton source="quick" disabled={isPosting} />
                 <span className="h-4 w-px bg-border" aria-hidden="true" />
                 <Button
@@ -1192,13 +1404,25 @@ function QuickSaleScreen() {
                   <kbd className="rounded border border-border bg-card px-1 py-0.5 font-sans font-semibold text-foreground">
                     Enter
                   </kbd>{" "}
-                  لإضافة نتيجة واحدة
+                  إضافة نتيجة
+                </span>
+                <span>
+                  <kbd className="rounded border border-border bg-card px-1 py-0.5 font-sans font-semibold text-foreground">
+                    F6
+                  </kbd>{" "}
+                  تبديل الشريحة
                 </span>
                 <span>
                   <kbd className="rounded border border-border bg-card px-1 py-0.5 font-sans font-semibold text-foreground">
                     F8
                   </kbd>{" "}
-                  للمسح السريع
+                  مسح سريع
+                </span>
+                <span>
+                  <kbd className="rounded border border-border bg-card px-1 py-0.5 font-sans font-semibold text-foreground">
+                    F9
+                  </kbd>{" "}
+                  ترحيل بدون طباعة
                 </span>
               </div>
             </div>
@@ -1210,6 +1434,7 @@ function QuickSaleScreen() {
               {orderedProducts.slice(0, 50).map((p) => {
                 const stockVal =
                   canField("quantity") && !autoWarehouse ? qty(p.id, selectedWarehouse) : null;
+                const tierPreviewPrice = resolveProductTierPrice(p, activeTier, p.unit).unitPrice;
                 return (
                   <Button
                     key={p.id}
@@ -1239,7 +1464,7 @@ function QuickSaleScreen() {
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
                       <span dir="ltr" className="text-xs font-bold text-primary tabular-nums">
-                        {formatMoney(p.price)}
+                        {formatMoney(tierPreviewPrice)}
                       </span>
                       <span className="flex size-5 items-center justify-center rounded bg-primary/10 text-primary">
                         <Plus className="size-3" />
@@ -1271,23 +1496,42 @@ function QuickSaleScreen() {
                 </span>
                 <div className="min-w-0">
                   <div className="text-[10px] font-medium text-muted-foreground">العميل</div>
-                  <div className="truncate text-xs font-bold text-foreground">
-                    {selectedCustomer?.name || "عميل نقدي"}
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-foreground">
+                    <span className="truncate">{selectedCustomer?.name || "عميل نقدي"}</span>
+                    {!selectedCustomer && (
+                      <span className="shrink-0 text-[10px] font-medium text-muted-foreground">
+                        (تلقائي)
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-8 shrink-0 rounded-md border-primary/35 bg-secondary px-2.5 text-xs font-semibold text-secondary-foreground shadow-2xs hover:bg-primary/15 hover:text-primary"
-                onClick={() => {
-                  setCustomerQuery("");
-                  setShowCustomerDialog(true);
-                }}
-              >
-                <Contact className="size-3.5" />
-                تغيير العميل
-              </Button>
+              <div className="flex shrink-0 items-center gap-1">
+                {selectedCustomer && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-8 text-muted-foreground hover:text-foreground"
+                    onClick={() => setSelectedCustomer(null)}
+                    aria-label="إزالة العميل"
+                  >
+                    <X className="size-3.5" />
+                  </Button>
+                )}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8 shrink-0 rounded-md border-primary/35 bg-secondary px-2.5 text-xs font-semibold text-secondary-foreground shadow-2xs hover:bg-primary/15 hover:text-primary"
+                  onClick={() => {
+                    setCustomerQuery("");
+                    setShowCustomerDialog(true);
+                  }}
+                >
+                  <Contact className="size-3.5" />
+                  تغيير العميل
+                </Button>
+              </div>
             </div>
 
             {/* Cart Section */}
@@ -1368,119 +1612,129 @@ function QuickSaleScreen() {
                 </div>
               ) : (
                 <div className="divide-y divide-border/70">
-                  {cart.map((item, index) => (
-                    <article
-                      key={item.id}
-                      className="grid items-center gap-3 px-3 py-2.5 transition-colors hover:bg-muted/15 sm:grid-cols-[minmax(0,1fr)_auto_auto]"
-                    >
-                      <div className="flex min-w-0 gap-2.5">
-                        <span className="flex size-6 shrink-0 items-center justify-center rounded bg-muted text-xs font-semibold text-muted-foreground tabular-nums">
-                          {index + 1}
-                        </span>
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                            <h3 className="text-sm font-semibold text-foreground">
-                              {item.product.name}
-                            </h3>
-                            <span className="text-[11px] text-muted-foreground">
-                              {item.product.code} · {item.unitName}
-                            </span>
-                            {item.lineDiscountPct > 0 && (
-                              <span className="text-[11px] font-medium text-success">
-                                خصم {item.lineDiscountPct}%
+                  {cart.map((item, index) => {
+                    const effectiveItem = effectiveCart[index] ?? item;
+                    const isNegotiatedLine =
+                      negotiation.status === "adjusted" &&
+                      (effectiveItem.price !== item.price || effectiveItem.tier !== item.tier);
+                    return (
+                      <article
+                        key={item.id}
+                        className="grid items-center gap-3 px-3 py-2.5 transition-colors hover:bg-muted/15 sm:grid-cols-[minmax(0,1fr)_auto_auto]"
+                      >
+                        <div className="flex min-w-0 gap-2.5">
+                          <span className="flex size-6 shrink-0 items-center justify-center rounded bg-muted text-xs font-semibold text-muted-foreground tabular-nums">
+                            {index + 1}
+                          </span>
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                              <h3 className="text-sm font-semibold text-foreground">
+                                {item.product.name}
+                              </h3>
+                              <span className="text-[11px] text-muted-foreground">
+                                {item.product.code} · {item.unitName}
                               </span>
-                            )}
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                            <span className="inline-flex items-center gap-1">
-                              <span>سعر الوحدة:</span>
-                              {canAction("sales.override_price") ? (
-                                <Input
-                                  type="number"
-                                  step="0.01"
-                                  min={getMinimumSalePrice(item.product, item.unitName)}
-                                  value={item.price}
-                                  onChange={(e) => {
-                                    const n = Number(e.target.value) || 0;
-                                    updateLine(item.id, { price: n });
-                                  }}
-                                  className="h-7 w-20 px-1.5 text-center text-xs font-semibold tabular-nums"
-                                  readOnly={!canAction("sales.override_price")}
-                                />
-                              ) : (
-                                <b dir="ltr" className="text-foreground tabular-nums">
-                                  {item.price.toFixed(2)}
-                                </b>
+                              {effectiveItem.lineDiscountPct > 0 && (
+                                <span className="text-[11px] font-medium text-success">
+                                  خصم {effectiveItem.lineDiscountPct}%
+                                </span>
                               )}
-                              <span>ر.ي</span>
-                            </span>
-                            <SaleLineWarehouse
-                              productName={item.product.name}
-                              productId={item.product.id}
-                              warehouseId={item.warehouseId}
-                              warehouses={warehouses}
-                              qty={qty}
-                              canSeeQuantity={canField("quantity")}
-                              onChange={(warehouseId) => updateLine(item.id, { warehouseId })}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                              <span className="inline-flex items-center gap-1">
+                                <span>سعر الوحدة:</span>
+                                {canAction("sales.override_price") ? (
+                                  <Input
+                                    type="number"
+                                    step="0.01"
+                                    min={getMinimumSalePrice(item.product, item.unitName)}
+                                    value={effectiveItem.price}
+                                    onChange={(e) => {
+                                      const n = Number(e.target.value) || 0;
+                                      updateLine(item.id, { price: n });
+                                    }}
+                                    className="h-7 w-20 px-1.5 text-center text-xs font-semibold tabular-nums"
+                                    readOnly={!canAction("sales.override_price")}
+                                  />
+                                ) : (
+                                  <b dir="ltr" className="text-foreground tabular-nums">
+                                    {effectiveItem.price.toFixed(2)}
+                                  </b>
+                                )}
+                                <span>ر.ي</span>
+                              </span>
+                              <SaleLineWarehouse
+                                productName={item.product.name}
+                                productId={item.product.id}
+                                warehouseId={item.warehouseId}
+                                warehouses={warehouses}
+                                qty={qty}
+                                canSeeQuantity={canField("quantity")}
+                                onChange={(warehouseId) => updateLine(item.id, { warehouseId })}
+                              />
+                            </div>
+
+                            <PriceTierHint
+                              product={item.product}
+                              currentPrice={effectiveItem.price}
+                              activeTier={effectiveItem.tier}
+                              factor={warehouseUnitFactor(item.product, item.unitName)}
+                              adjustedByAmount={isNegotiatedLine}
                             />
                           </div>
-
-                          <PriceTierHint
-                            product={item.product}
-                            currentPrice={item.price}
-                            activeTier={item.tier}
-                            factor={warehouseUnitFactor(item.product, item.unitName)}
-                          />
                         </div>
-                      </div>
 
-                      <div className="flex h-8 w-fit items-center rounded-md border border-border bg-background">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="size-7 rounded-none hover:bg-danger-soft hover:text-destructive"
-                          onClick={() => updateQty(item.id, -1)}
-                          aria-label={`تقليل كمية ${item.product.name}`}
-                          title="تقليل الكمية"
-                        >
-                          <Minus className="size-3.5" />
-                        </Button>
-                        <span className="w-8 text-center text-sm font-bold tabular-nums">
-                          {item.qty}
-                        </span>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="size-7 rounded-none hover:bg-success-soft hover:text-success"
-                          onClick={() => updateQty(item.id, 1)}
-                          aria-label={`زيادة كمية ${item.product.name}`}
-                          title="زيادة الكمية"
-                        >
-                          <Plus className="size-3.5" />
-                        </Button>
-                      </div>
+                        <div className="flex h-8 w-fit items-center rounded-md border border-border bg-background">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="size-7 rounded-none hover:bg-danger-soft hover:text-destructive"
+                            onClick={() => updateQty(item.id, -1)}
+                            aria-label={`تقليل كمية ${item.product.name}`}
+                            title="تقليل الكمية"
+                          >
+                            <Minus className="size-3.5" />
+                          </Button>
+                          <span className="w-8 text-center text-sm font-bold tabular-nums">
+                            {item.qty}
+                          </span>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="size-7 rounded-none hover:bg-success-soft hover:text-success"
+                            onClick={() => updateQty(item.id, 1)}
+                            aria-label={`زيادة كمية ${item.product.name}`}
+                            title="زيادة الكمية"
+                          >
+                            <Plus className="size-3.5" />
+                          </Button>
+                        </div>
 
-                      <div className="flex items-center justify-between gap-2 sm:justify-end">
-                        <div className="text-end">
-                          <div className="text-[10px] text-muted-foreground">إجمالي الصنف</div>
-                          <div dir="ltr" className="text-sm font-bold text-primary tabular-nums">
-                            {(item.price * item.qty - item.lineDiscountYER).toFixed(2)}
+                        <div className="flex items-center justify-between gap-2 sm:justify-end">
+                          <div className="text-end">
+                            <div className="text-[10px] text-muted-foreground">إجمالي الصنف</div>
+                            <div dir="ltr" className="text-sm font-bold text-primary tabular-nums">
+                              {(
+                                effectiveItem.price * effectiveItem.qty -
+                                effectiveItem.lineDiscountYER
+                              ).toFixed(2)}
+                            </div>
                           </div>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => removeItem(item.id)}
+                            className="size-8 text-muted-foreground hover:bg-danger-soft hover:text-destructive"
+                            aria-label={`حذف ${item.product.name}`}
+                            title="حذف الصنف"
+                          >
+                            <Trash2 className="size-3.5" />
+                          </Button>
                         </div>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => removeItem(item.id)}
-                          className="size-8 text-muted-foreground hover:bg-danger-soft hover:text-destructive"
-                          aria-label={`حذف ${item.product.name}`}
-                          title="حذف الصنف"
-                        >
-                          <Trash2 className="size-3.5" />
-                        </Button>
-                      </div>
-                    </article>
-                  ))}
+                      </article>
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -1626,10 +1880,10 @@ function QuickSaleScreen() {
               {/* Start Column: Totals & Optional Tax */}
               <div className="space-y-3">
                 <SalesTotals
-                  subtotal={totals.subtotal}
-                  discount={totals.discount + totals.invoiceDiscount}
-                  tax={totals.tax}
-                  total={totals.total}
+                  subtotal={displayTotals.subtotal}
+                  discount={displayTotals.discount + displayTotals.invoiceDiscount}
+                  tax={displayTotals.tax}
+                  total={displayTotals.total}
                   count={cart.length}
                 />
 
@@ -1766,6 +2020,7 @@ function QuickSaleScreen() {
                       ref={receivedInputRef}
                       type="number"
                       step="0.1"
+                      min={cart.length ? negotiation.minTotal : 0}
                       value={manualReceived ?? ""}
                       onChange={(e) =>
                         setReceivedAmount(e.target.value === "" ? null : e.target.valueAsNumber)
@@ -1776,26 +2031,44 @@ function QuickSaleScreen() {
                         void postSale(false);
                       }}
                       className="h-10 border-primary/35 text-center text-lg font-bold tabular-nums focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20"
-                      placeholder={totals.total.toFixed(2)}
+                      placeholder={displayTotals.total.toFixed(2)}
                       autoComplete="off"
                     />
+                    {cart.length > 0 && negotiation.minTotal < totals.total && (
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                        <span>الحد الأدنى (أقل شريحة سعر):</span>
+                        <span dir="ltr" className="font-semibold text-foreground tabular-nums">
+                          {negotiation.minTotal.toFixed(2)}
+                        </span>
+                      </div>
+                    )}
+                    {negotiation.status === "adjusted" && (
+                      <div className="flex items-center justify-between gap-2 rounded-md bg-info-soft px-2.5 py-1.5 text-xs font-semibold text-info">
+                        <span>احتساب تلقائي حسب المبلغ المستلم</span>
+                        <span>الشريحة: {negotiatedTierSummary}</span>
+                      </div>
+                    )}
                     <div
                       className={cn(
                         "flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs font-semibold",
-                        change >= 0
-                          ? "bg-success-soft text-success"
-                          : "bg-danger-soft text-destructive",
+                        negotiation.status === "below_min" || change < 0
+                          ? "bg-danger-soft text-destructive"
+                          : "bg-success-soft text-success",
                       )}
                     >
                       <span>
-                        {change < 0
-                          ? "المبلغ الناقص"
-                          : paymentMethod === "cash"
-                            ? "الزيادة النقدية كدخل إضافي"
-                            : "الزيادة كدخل إضافي"}
+                        {negotiation.status === "below_min"
+                          ? "المبلغ أقل من أقل شريحة سعر"
+                          : change < 0
+                            ? "المبلغ الناقص"
+                            : paymentMethod === "cash"
+                              ? "الزيادة النقدية كدخل إضافي"
+                              : "الزيادة كدخل إضافي"}
                       </span>
                       <span dir="ltr" className="tabular-nums">
-                        {Math.abs(change).toFixed(2)}
+                        {negotiation.status === "below_min"
+                          ? negotiation.shortfallToMin.toFixed(2)
+                          : Math.abs(change).toFixed(2)}
                       </span>
                     </div>
                   </div>
@@ -1820,11 +2093,7 @@ function QuickSaleScreen() {
                         : "bg-success text-success-foreground hover:bg-success/90",
                     )}
                     onClick={() => postSale()}
-                    disabled={
-                      isPosting ||
-                      cart.length === 0 ||
-                      (paymentMethod !== "credit" && receivedAmount < totals.total)
-                    }
+                    disabled={isPosting || cart.length === 0 || !canSubmitPayment}
                   >
                     <CheckCircle2 className="size-4" />
                     {isPosting
@@ -1837,13 +2106,17 @@ function QuickSaleScreen() {
                     variant="outline"
                     className="h-10 w-full rounded-md border-primary/45 bg-secondary text-xs font-semibold text-primary shadow-2xs hover:bg-primary hover:text-primary-foreground"
                     onClick={() => postSale(false)}
-                    disabled={
-                      isPosting ||
-                      cart.length === 0 ||
-                      (paymentMethod !== "credit" && receivedAmount < totals.total)
-                    }
+                    disabled={isPosting || cart.length === 0 || !canSubmitPayment}
+                    title="ترحيل الفاتورة بدون طباعة (F9)"
+                    aria-keyshortcuts="F9"
                   >
-                    ترحيل الفاتورة بدون طباعة
+                    <span>ترحيل الفاتورة بدون طباعة</span>
+                    <kbd
+                      aria-hidden="true"
+                      className="ms-1 rounded border border-current/25 bg-background/60 px-1 py-0.5 font-mono text-[10px] leading-none"
+                    >
+                      F9
+                    </kbd>
                   </Button>
                 </div>
 
@@ -1907,7 +2180,7 @@ function QuickSaleScreen() {
             <div className="min-w-0">
               <div className="text-[11px] text-muted-foreground">الإجمالي ({cart.length} صنف)</div>
               <div dir="ltr" className="truncate text-start text-base font-bold tabular-nums">
-                {formatMoney(totals.total)}
+                {formatMoney(displayTotals.total)}
               </div>
             </div>
             <Button
@@ -1919,7 +2192,7 @@ function QuickSaleScreen() {
                   : "bg-success text-success-foreground hover:bg-success/90",
               )}
               onClick={() => postSale()}
-              disabled={isPosting || (paymentMethod !== "credit" && receivedAmount < totals.total)}
+              disabled={isPosting || !canSubmitPayment}
             >
               <CheckCircle2 className="size-4" />
               {isPosting

@@ -15,6 +15,7 @@ import { Select } from "@/components/ui/select";
 import { SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { parseFeatureFlags, parseVisibleColumns } from "@/lib/uiTheme";
+import { normalizeUiFontKey, resolveUiFontStacks, UI_FONT_PRESETS } from "@/lib/typography";
 
 import { uniqueChannelName } from "@/lib/realtime";
 export const Route = createFileRoute("/ui_theme")({
@@ -327,18 +328,27 @@ function UiThemePage() {
             <div className="space-y-2">
               <Label>نوع الخط</Label>
               <Select
-                value={setting.font_family}
+                value={normalizeUiFontKey(setting.font_family)}
                 onValueChange={(v) => setSetting({ ...setting, font_family: v })}
               >
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="Tahoma">Tahoma</SelectItem>
-                  <SelectItem value="Arial">Arial</SelectItem>
-                  <SelectItem value="Cairo">Cairo</SelectItem>
+                  {UI_FONT_PRESETS.map((font) => (
+                    <SelectItem key={font.value} value={font.value}>
+                      {font.label}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
+              <p
+                className="rounded-md border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground"
+                style={{ fontFamily: resolveUiFontStacks(setting.font_family).sans }}
+              >
+                معاينة الخط: مؤسسة الأفق التجارية — فاتورة #1042 — الإجمالي{" "}
+                <span className="font-mono font-semibold text-foreground">1,250.00</span>
+              </p>
             </div>
             <div className="space-y-2">
               <Label>حجم الخط</Label>

@@ -26,6 +26,11 @@
     "cross-spawn": "7.1.2"
   },
   "dependencies": {
+    "@fontsource/cairo": "^6.0.0",
+    "@fontsource/ibm-plex-mono": "^6.0.1",
+    "@fontsource/ibm-plex-sans-arabic": "^6.0.0",
+    "@fontsource/readex-pro": "^6.0.1",
+    "@fontsource/tajawal": "^6.0.0",
     "@hookform/resolvers": "^5.2.2",
     "@lovable.dev/ai-gateway": "^0.1.22",
     "@radix-ui/react-accordion": "^1.2.12",

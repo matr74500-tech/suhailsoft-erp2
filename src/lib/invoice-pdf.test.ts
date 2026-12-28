@@ -4,7 +4,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createInvoicePdf } from "./invoice-pdf";
 
 const rendered = vi.hoisted(() => ({ text: [] as string[] }));
-vi.mock("@/assets/fonts/DejaVuSans.ttf?url", () => ({ default: "/font.ttf" }));
+vi.mock("@/assets/fonts/IBMPlexSansArabic-Regular.ttf?url", () => ({
+  default: "/ibm-plex-regular.ttf",
+}));
+vi.mock("@/assets/fonts/IBMPlexSansArabic-Bold.ttf?url", () => ({
+  default: "/ibm-plex-bold.ttf",
+}));
 vi.mock("jspdf", async (importOriginal) => {
   const original = await importOriginal<typeof import("jspdf")>();
   return {
@@ -36,13 +41,19 @@ function readBlob(blob: Blob): Promise<ArrayBuffer> {
 describe("invoice PDF", () => {
   it("embeds an Arabic font and paginates a long invoice", async () => {
     rendered.text.length = 0;
-    const font = await readFile(path.resolve("src/assets/fonts/DejaVuSans.ttf"));
+    const regularFont = await readFile(
+      path.resolve("src/assets/fonts/IBMPlexSansArabic-Regular.ttf"),
+    );
+    const boldFont = await readFile(path.resolve("src/assets/fonts/IBMPlexSansArabic-Bold.ttf"));
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        arrayBuffer: async () =>
-          font.buffer.slice(font.byteOffset, font.byteOffset + font.byteLength),
+      vi.fn().mockImplementation(async (input: string) => {
+        const font = String(input).includes("bold") ? boldFont : regularFont;
+        return {
+          ok: true,
+          arrayBuffer: async () =>
+            font.buffer.slice(font.byteOffset, font.byteOffset + font.byteLength),
+        };
       }),
     );
     const items = Array.from({ length: 80 }, (_, index) => ({
@@ -77,13 +88,19 @@ describe("invoice PDF", () => {
 
   it("does not render the location column when it is not enabled", async () => {
     rendered.text.length = 0;
-    const font = await readFile(path.resolve("src/assets/fonts/DejaVuSans.ttf"));
+    const regularFont = await readFile(
+      path.resolve("src/assets/fonts/IBMPlexSansArabic-Regular.ttf"),
+    );
+    const boldFont = await readFile(path.resolve("src/assets/fonts/IBMPlexSansArabic-Bold.ttf"));
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        arrayBuffer: async () =>
-          font.buffer.slice(font.byteOffset, font.byteOffset + font.byteLength),
+      vi.fn().mockImplementation(async (input: string) => {
+        const font = String(input).includes("bold") ? boldFont : regularFont;
+        return {
+          ok: true,
+          arrayBuffer: async () =>
+            font.buffer.slice(font.byteOffset, font.byteOffset + font.byteLength),
+        };
       }),
     );
     await createInvoicePdf({

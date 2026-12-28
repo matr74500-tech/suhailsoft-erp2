@@ -11,6 +11,10 @@ import {
   PackageCheck,
   PackageX,
   Truck,
+  Lock,
+  ArrowLeftRight,
+  Plus,
+  Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
@@ -21,6 +25,7 @@ import { useAuth } from "@/lib/use-auth";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
+import { postSaleDocument, saveSaleDraft } from "@/lib/sales-documents";
 import { errorMessage } from "@/lib/utils";
 import { catalogPages } from "@/lib/catalog-pages";
 import { quantitiesExceed } from "@/lib/compare-quantities";
@@ -67,6 +72,7 @@ type SupplierReturn = Tables<"supplier_returns">;
 type Condition = "intact" | "damaged" | "other";
 type Disposition = "restock" | "scrap" | "supplier_return";
 type RefundKind = "cash" | "credit";
+type ReturnMode = "invoice" | "no_invoice" | "exchange";
 
 type ReturnLine = {
   salesItemId: string;
@@ -81,6 +87,28 @@ type ReturnLine = {
   condition: Condition;
   disposition: Disposition;
 };
+
+type FreeReturnLine = {
+  id: string;
+  productId: string;
+  name: string;
+  unitName: string;
+  unitPrice: string;
+  returnQty: string;
+  condition: Condition;
+  disposition: Disposition;
+};
+
+type ExchangeLine = {
+  id: string;
+  productId: string;
+  name: string;
+  unitName: string;
+  unitPrice: string;
+  qty: string;
+};
+
+type SimpleCustomer = { id: string; name: string };
 
 const CONDITION_LABELS: Record<Condition, string> = {
   intact: "سليم",
@@ -103,14 +131,24 @@ function fmtDate(value: string | null): string {
 }
 
 function ReturnsPage() {
-  const { canAction, canField, session } = useAuth();
+  const { canAction, canField, canPage, can, session } = useAuth();
+  const isAdmin = can("admin");
+  const canSell = canPage("sales");
   const showShelves = canField("shelf") && canField("quantity");
   const [shelves, setShelves] = useState(new Map<string, string>());
   const { products, warehouses } = useInventory();
+  const [mode, setMode] = useState<ReturnMode>("invoice");
+  const [exchangeWithoutInvoice, setExchangeWithoutInvoice] = useState(false);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [selected, setSelected] = useState<Invoice | null>(null);
   const [warehouseChoice, setWarehouseChoice] = useState("");
   const [lines, setLines] = useState<ReturnLine[]>([]);
+  const [freeLines, setFreeLines] = useState<FreeReturnLine[]>([]);
+  const [freeQuery, setFreeQuery] = useState("");
+  const [exchangeLines, setExchangeLines] = useState<ExchangeLine[]>([]);
+  const [exchangeQuery, setExchangeQuery] = useState("");
+  const [customers, setCustomers] = useState<SimpleCustomer[]>([]);
+  const [selectedCustomerId, setSelectedCustomerId] = useState("");
   const [refundKind, setRefundKind] = useState<RefundKind>("cash");
   const [notes, setNotes] = useState("");
   const [q, setQ] = useState("");
@@ -174,6 +212,24 @@ function ReturnsPage() {
     void refreshInvoices();
     void refreshReturns();
   }, [refreshInvoices, refreshReturns]);
+
+  useEffect(() => {
+    if (mode !== "no_invoice" && !(mode === "exchange" && exchangeWithoutInvoice)) return;
+    if (!isAdmin) return;
+    let active = true;
+    void supabase
+      .from("customers")
+      .select("id, name")
+      .eq("active", true)
+      .order("name")
+      .limit(200)
+      .then(({ data }) => {
+        if (active && data) setCustomers(data);
+      });
+    return () => {
+      active = false;
+    };
+  }, [mode, exchangeWithoutInvoice, isAdmin]);
 
   const prefilledInvoiceRef = useRef<string | null>(null);
   useEffect(() => {
@@ -350,14 +406,27 @@ function ReturnsPage() {
 
   function handleDetected(rawCode: string) {
     if (submittingRef.current) return;
-    const mode = scanMode();
-    if (mode === "handled") return;
-    if (mode === "search") {
+    const scannerMode = scanMode();
+    if (scannerMode === "handled") return;
+    if (scannerMode === "search") {
       toast.info("اختر البند وأدخل الكمية يدويًا");
       return;
     }
     const code = rawCode.trim();
     if (!code) return;
+    if (mode === "no_invoice" || (mode === "exchange" && exchangeWithoutInvoice)) {
+      if (!isAdmin) {
+        toast.error("الإرجاع بدون فاتورة مقتصر على المدير فقط");
+        return;
+      }
+      const foundFree = findByCode(products, code);
+      if (!foundFree) {
+        toast.error("الصنف غير موجود");
+        return;
+      }
+      addFreeProduct(foundFree.id);
+      return;
+    }
     if (!selected) {
       toast.error("اختر فاتورة أولاً قبل مسح الباركود");
       return;
@@ -386,13 +455,111 @@ function ReturnsPage() {
     }
   }
 
+  function addFreeProduct(productId: string) {
+    const prod = productMap.get(productId);
+    if (!prod) return;
+    setFreeLines((prev) => {
+      const existing = prev.find((l) => l.productId === productId);
+      if (existing) {
+        return prev.map((l) =>
+          l.productId === productId
+            ? { ...l, returnQty: String((Number(l.returnQty) || 0) + 1) }
+            : l,
+        );
+      }
+      return [
+        ...prev,
+        {
+          id: crypto.randomUUID(),
+          productId: prod.id,
+          name: prod.name,
+          unitName: prod.unit ?? "حبة",
+          unitPrice: String(Number(prod.price) || 0),
+          returnQty: "1",
+          condition: "intact",
+          disposition: "restock",
+        },
+      ];
+    });
+  }
+
+  function updateFreeLine(id: string, patch: Partial<FreeReturnLine>) {
+    setFreeLines((prev) => prev.map((l) => (l.id === id ? { ...l, ...patch } : l)));
+  }
+
+  function removeFreeLine(id: string) {
+    setFreeLines((prev) => prev.filter((l) => l.id !== id));
+  }
+
+  function addExchangeProduct(productId: string) {
+    const prod = productMap.get(productId);
+    if (!prod) return;
+    setExchangeLines((prev) => {
+      const existing = prev.find((l) => l.productId === productId);
+      if (existing) {
+        return prev.map((l) =>
+          l.productId === productId ? { ...l, qty: String((Number(l.qty) || 0) + 1) } : l,
+        );
+      }
+      return [
+        ...prev,
+        {
+          id: crypto.randomUUID(),
+          productId: prod.id,
+          name: prod.name,
+          unitName: prod.unit ?? "حبة",
+          unitPrice: String(Number(prod.price) || 0),
+          qty: "1",
+        },
+      ];
+    });
+  }
+
+  function updateExchangeLine(id: string, patch: Partial<ExchangeLine>) {
+    setExchangeLines((prev) => prev.map((l) => (l.id === id ? { ...l, ...patch } : l)));
+  }
+
+  function removeExchangeLine(id: string) {
+    setExchangeLines((prev) => prev.filter((l) => l.id !== id));
+  }
+
+  const filteredFreeProducts = useMemo(() => {
+    const term = freeQuery.trim();
+    if (!term) return products.slice(0, 24);
+    return products.filter((p) => matchesSearch([p.name, p.code, p.barcode], term)).slice(0, 30);
+  }, [products, freeQuery]);
+
+  const filteredExchangeProducts = useMemo(() => {
+    const term = exchangeQuery.trim();
+    if (!term) return products.slice(0, 24);
+    return products.filter((p) => matchesSearch([p.name, p.code, p.barcode], term)).slice(0, 30);
+  }, [products, exchangeQuery]);
+
+  const usingFreeReturn = mode === "no_invoice" || (mode === "exchange" && exchangeWithoutInvoice);
   const includedLines = lines.filter((l) => Number(l.returnQty) > 0);
+  const includedFreeLines = freeLines.filter((l) => Number(l.returnQty) > 0);
+  const includedExchangeLines = exchangeLines.filter((l) => Number(l.qty) > 0);
   const hasRepeatedProduct = new Set(lines.map((line) => line.productId)).size < lines.length;
   const sourceWarehouses = new Set(includedLines.map((line) => line.warehouseId).filter(Boolean));
   const returnWarehouse =
-    warehouseChoice || (sourceWarehouses.size === 1 ? ([...sourceWarehouses][0] ?? "") : "");
-  const total = includedLines.reduce((sum, l) => sum + Number(l.returnQty) * l.unitPrice, 0);
-  const overReturn = includedLines.some((l) => Number(l.returnQty) > l.soldQty);
+    warehouseChoice ||
+    (usingFreeReturn
+      ? (warehouses[0]?.id ?? "")
+      : sourceWarehouses.size === 1
+        ? ([...sourceWarehouses][0] ?? "")
+        : "");
+  const total = usingFreeReturn
+    ? includedFreeLines.reduce(
+        (sum, l) => sum + (Number(l.returnQty) || 0) * (Number(l.unitPrice) || 0),
+        0,
+      )
+    : includedLines.reduce((sum, l) => sum + Number(l.returnQty) * l.unitPrice, 0);
+  const exchangeTotal = includedExchangeLines.reduce(
+    (sum, l) => sum + (Number(l.qty) || 0) * (Number(l.unitPrice) || 0),
+    0,
+  );
+  const exchangeDiff = exchangeTotal - total;
+  const overReturn = !usingFreeReturn && includedLines.some((l) => Number(l.returnQty) > l.soldQty);
   const invalidQuantity = lines.some(
     (line) =>
       line.returnQty.trim() !== "" &&
@@ -569,204 +736,1040 @@ function ReturnsPage() {
     }
   };
 
+  const switchMode = (nextMode: ReturnMode) => {
+    if (submittingRef.current) return;
+    if (nextMode === "no_invoice" && !isAdmin) {
+      toast.error("الإرجاع بدون فاتورة مقتصر على المدير فقط");
+      return;
+    }
+    setMode(nextMode);
+    if (nextMode !== "exchange") {
+      setExchangeWithoutInvoice(false);
+    }
+  };
+
   const resetBuilder = () => {
     setSelected(null);
     setWarehouseChoice("");
     setLines([]);
+    setFreeLines([]);
+    setFreeQuery("");
+    setExchangeLines([]);
+    setExchangeQuery("");
+    setSelectedCustomerId("");
     setNotes("");
     setRefundKind("cash");
+    setExchangeWithoutInvoice(false);
+  };
+
+  const submitFreeReturn = async () => {
+    if (submittingRef.current) return;
+    if (!canAction("returns.manage")) {
+      toast.error("ليس لديك صلاحية اعتماد المرتجعات");
+      return;
+    }
+    if (!isAdmin) {
+      toast.error("الإرجاع بدون فاتورة مقتصر على المدير فقط");
+      return;
+    }
+    const invalidFree = freeLines.some(
+      (l) =>
+        (l.returnQty.trim() !== "" &&
+          (!Number.isFinite(Number(l.returnQty)) || Number(l.returnQty) < 0)) ||
+        !Number.isFinite(Number(l.unitPrice)) ||
+        Number(l.unitPrice) < 0,
+    );
+    if (invalidFree) {
+      toast.error("أدخل كمية وسعرًا صالحين غير سالبين");
+      return;
+    }
+    if (!includedFreeLines.length) {
+      toast.error("أضف صنفًا واحدًا على الأقل للمرتجع");
+      return;
+    }
+    if (!returnWarehouse || !warehouses.some((warehouse) => warehouse.id === returnWarehouse)) {
+      toast.error("اختر مستودع المرتجع");
+      return;
+    }
+    const customer = customers.find((c) => c.id === selectedCustomerId) ?? null;
+    if (refundKind === "credit" && !customer) {
+      toast.error("اختر عميلاً لرد القيمة إلى الحساب");
+      return;
+    }
+    const operationId = crypto.randomUUID();
+    const args = {
+      _operation_id: operationId,
+      _invoice_id: null,
+      _customer_id: customer?.id ?? null,
+      _customer_name: customer?.name ?? "عميل نقدي",
+      _warehouse: returnWarehouse,
+      _currency_code: "YER",
+      _rate_to_yer: 1,
+      _refund_kind: refundKind,
+      _payment_method: "نقدي",
+      _notes: ["[بدون فاتورة]", notes.trim()].filter(Boolean).join(" · "),
+      _items: includedFreeLines.map((l) => ({
+        original_line_id: null,
+        product_id: l.productId,
+        quantity: Number(l.returnQty),
+        unit_price_yer: Number(l.unitPrice) || 0,
+        condition: l.condition,
+        disposition: l.disposition,
+      })),
+    };
+    submittingRef.current = true;
+    setBusy(true);
+    const requestingUser = session?.user.id;
+    const isCurrentUser = () => mountedRef.current && currentUserRef.current === requestingUser;
+    try {
+      if (!navigator.onLine) {
+        await enqueueRpc({ id: operationId, name: "post_return_offline", args: args as never });
+        toast.success("تم حفظ المرتجع محليًا وستتم مزامنته عند عودة الاتصال");
+        resetBuilder();
+        return;
+      }
+      const { error } = await supabase.rpc("post_return" as never, args as never);
+      if (!isCurrentUser()) return;
+      if (error) {
+        if (/network|fetch|offline|failed/i.test(error.message)) {
+          await enqueueRpc({ id: operationId, name: "post_return_offline", args: args as never });
+          toast.success("تعذر الاتصال؛ حُفظ المرتجع للمزامنة");
+          resetBuilder();
+          return;
+        }
+        toast.error(`تعذر اعتماد المرتجع: ${error.message}`);
+        return;
+      }
+      toast.success("تم اعتماد المرتجع بدون فاتورة وتحديث المخزون والحسابات");
+      resetBuilder();
+      void refreshReturns();
+    } catch (error) {
+      if (!isCurrentUser()) return;
+      if (isTransientNetworkError(error)) {
+        await enqueueRpc({ id: operationId, name: "post_return_offline", args: args as never });
+        toast.success("انقطع الاتصال؛ حُفظ المرتجع للمزامنة");
+        resetBuilder();
+        return;
+      }
+      toast.error(`تعذر اعتماد المرتجع: ${errorMessage(error)}`);
+    } finally {
+      submittingRef.current = false;
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const submitExchange = async () => {
+    if (submittingRef.current) return;
+    if (!canAction("returns.manage")) {
+      toast.error("ليس لديك صلاحية اعتماد المرتجعات");
+      return;
+    }
+    if (!canSell) {
+      toast.error("يتطلب الاستبدال صلاحية شاشة المبيعات لإنشاء فاتورة الصنف البديل");
+      return;
+    }
+    if (!navigator.onLine) {
+      toast.error("يتطلب الاستبدال اتصالاً بالإنترنت لربط المرتجع بفاتورة الصنف البديل");
+      return;
+    }
+    if (usingFreeReturn && !isAdmin) {
+      toast.error("الإرجاع بدون فاتورة مقتصر على المدير فقط");
+      return;
+    }
+    if (!usingFreeReturn && !selected) {
+      toast.error("اختر فاتورة أولاً لإرجاع أصناف منها");
+      return;
+    }
+    if (usingFreeReturn ? !includedFreeLines.length : !includedLines.length) {
+      toast.error("أدخل صنفًا مرتجعًا واحدًا على الأقل");
+      return;
+    }
+    if (!includedExchangeLines.length) {
+      toast.error("أضف صنفًا بديلاً واحدًا على الأقل للاستبدال");
+      return;
+    }
+    const invalidExchange = exchangeLines.some(
+      (l) =>
+        (l.qty.trim() !== "" && (!Number.isFinite(Number(l.qty)) || Number(l.qty) < 0)) ||
+        !Number.isFinite(Number(l.unitPrice)) ||
+        Number(l.unitPrice) < 0,
+    );
+    if (invalidExchange) {
+      toast.error("تحقق من كميات وأسعار الأصناف البديلة");
+      return;
+    }
+    if (overReturn) {
+      toast.error("كمية المرتجع أكبر من الكمية المباعة");
+      return;
+    }
+    if (!returnWarehouse || !warehouses.some((warehouse) => warehouse.id === returnWarehouse)) {
+      toast.error("اختر مستودع المرتجع والاستبدال");
+      return;
+    }
+    const freeCustomer = customers.find((c) => c.id === selectedCustomerId) ?? null;
+    const customerId = usingFreeReturn
+      ? (freeCustomer?.id ?? null)
+      : (selected?.customer_id ?? null);
+    const customerName = usingFreeReturn
+      ? (freeCustomer?.name ?? "عميل نقدي")
+      : (selected?.customer_name ?? "عميل نقدي");
+    if (refundKind === "credit" && !customerId) {
+      toast.error("اختر عميلاً للعملية الآجلة");
+      return;
+    }
+    const currencyCode = usingFreeReturn ? "YER" : (selected?.currency_code ?? "YER");
+    const rateToYer = usingFreeReturn ? 1 : Number(selected?.exchange_rate_to_yer) || 1;
+    const returnOpId = crypto.randomUUID();
+    const returnArgs = {
+      _operation_id: returnOpId,
+      _invoice_id: usingFreeReturn ? null : selected?.id?.trim(),
+      _customer_id: customerId,
+      _customer_name: customerName,
+      _warehouse: returnWarehouse,
+      _currency_code: currencyCode,
+      _rate_to_yer: rateToYer,
+      _refund_kind: refundKind,
+      _payment_method: "نقدي",
+      _notes: ["[استبدال]", usingFreeReturn ? "[بدون فاتورة]" : "", notes.trim()]
+        .filter(Boolean)
+        .join(" · "),
+      _items: usingFreeReturn
+        ? includedFreeLines.map((l) => ({
+            original_line_id: null,
+            product_id: l.productId,
+            quantity: Number(l.returnQty),
+            unit_price_yer: Number(l.unitPrice) || 0,
+            condition: l.condition,
+            disposition: l.disposition,
+          }))
+        : includedLines.map((l) => ({
+            original_line_id: l.salesItemId,
+            product_id: l.productId,
+            quantity: Number(l.returnQty),
+            unit_price_yer: l.unitPrice,
+            condition: l.condition,
+            disposition: l.disposition,
+          })),
+    };
+
+    submittingRef.current = true;
+    setBusy(true);
+    const requestingUser = session?.user.id;
+    const isCurrentUser = () => mountedRef.current && currentUserRef.current === requestingUser;
+    try {
+      if (!usingFreeReturn && selected) {
+        const exceedsSold = await duplicateReturnExceedsSold(selected.id);
+        if (!isCurrentUser()) return;
+        if (exceedsSold) {
+          toast.error("إجمالي المرتجع مع المرتجعات السابقة يتجاوز كمية الصنف المباعة");
+          return;
+        }
+      }
+      const { data: retIdData, error: retErr } = await supabase.rpc(
+        "post_return" as never,
+        returnArgs as never,
+      );
+      if (!isCurrentUser()) return;
+      if (retErr) {
+        toast.error(`تعذر تسجيل المرتجع للاستبدال: ${retErr.message}`);
+        return;
+      }
+      const postedReturnId = String(retIdData ?? "");
+      try {
+        const draft = await saveSaleDraft({
+          customerId,
+          customerName,
+          warehouseId: returnWarehouse,
+          currencyCode,
+          paymentMethod: refundKind === "credit" ? "آجل" : "نقدي",
+          onCredit: refundKind === "credit",
+          affectsDrawer: refundKind === "cash",
+          notes: [`[استبدال مرتبط بمرتجع ${postedReturnId.slice(0, 8)}]`, notes.trim()]
+            .filter(Boolean)
+            .join(" · "),
+          lines: includedExchangeLines.map((l) => ({
+            productId: l.productId,
+            quantity: Number(l.qty),
+            unitPriceYer: Number(l.unitPrice) || 0,
+            unitName: l.unitName,
+            warehouseId: returnWarehouse,
+          })),
+        });
+        await postSaleDocument(draft.id, undefined, requestingUser);
+        if (!isCurrentUser()) return;
+        const diffMsg =
+          exchangeDiff > 0
+            ? `الفرق المستحق على العميل: ${exchangeDiff.toLocaleString("ar")} ${currencyCode}`
+            : exchangeDiff < 0
+              ? `المبلغ المسترد للعميل: ${Math.abs(exchangeDiff).toLocaleString("ar")} ${currencyCode}`
+              : "استبدال متساوٍ بدون فرق مالي";
+        toast.success(`تم اعتماد الاستبدال بنجاح · ${diffMsg}`);
+        resetBuilder();
+        void refreshReturns();
+        void refreshInvoices();
+      } catch (saleErr) {
+        if (!isCurrentUser()) return;
+        toast.error(
+          `تم تسجيل المرتجع (${postedReturnId.slice(0, 8)}) لكن تعذر ترحيل فاتورة البديل: ${errorMessage(saleErr)}. يرجى إصدار فاتورة البديل من المبيعات.`,
+        );
+        void refreshReturns();
+        void refreshInvoices();
+      }
+    } catch (error) {
+      if (isCurrentUser()) toast.error(`تعذر اعتماد الاستبدال: ${errorMessage(error)}`);
+    } finally {
+      submittingRef.current = false;
+      if (mountedRef.current) setBusy(false);
+    }
   };
 
   return (
     <AppShell title="المرتجعات والمردودات">
       <div className="space-y-4">
-        <div className="flex flex-wrap gap-2 items-center">
-          <div className="relative flex-1 min-w-56">
-            <Search className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-            <Input
-              aria-label="بحث عن فاتورة للمرتجع"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="بحث برقم الفاتورة أو اسم العميل"
-              className="ps-9"
-            />
-          </div>
-          <span className="text-xs text-muted-foreground">
-            {warehouses.length ? `المخازن: ${warehouses.length}` : ""}
-          </span>
+        <div
+          role="tablist"
+          aria-label="نوع عملية المرتجع"
+          className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card p-1.5 shadow-card"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "invoice"}
+            onClick={() => switchMode("invoice")}
+            className={`inline-flex h-10 items-center gap-2 rounded-lg px-3.5 text-sm font-bold transition-colors ${
+              mode === "invoice"
+                ? "bg-primary text-primary-foreground shadow-sm"
+                : "text-foreground/80 hover:bg-muted"
+            }`}
+          >
+            <RotateCcw className="size-4" aria-hidden="true" />
+            مرتجع من فاتورة
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "no_invoice"}
+            disabled={!isAdmin}
+            title={isAdmin ? "إنشاء مرتجع بدون فاتورة (صلاحية المدير)" : "مقتصر على المدير فقط"}
+            onClick={() => switchMode("no_invoice")}
+            className={`inline-flex h-10 items-center gap-2 rounded-lg px-3.5 text-sm font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-55 ${
+              mode === "no_invoice"
+                ? "bg-destructive text-destructive-foreground shadow-sm"
+                : "text-foreground/80 hover:bg-muted"
+            }`}
+          >
+            {isAdmin ? (
+              <Plus className="size-4" aria-hidden="true" />
+            ) : (
+              <Lock className="size-4" aria-hidden="true" />
+            )}
+            مرتجع بدون فاتورة
+            {!isAdmin && <span className="text-[11px] font-medium">(للمدير فقط)</span>}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "exchange"}
+            onClick={() => switchMode("exchange")}
+            className={`inline-flex h-10 items-center gap-2 rounded-lg px-3.5 text-sm font-bold transition-colors ${
+              mode === "exchange"
+                ? "bg-success text-success-foreground shadow-sm"
+                : "text-foreground/80 hover:bg-muted"
+            }`}
+          >
+            <ArrowLeftRight className="size-4" aria-hidden="true" />
+            استبدال أصناف
+          </button>
         </div>
+
+        {mode === "exchange" && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-success/35 bg-success-soft/50 px-4 py-2.5 text-sm">
+            <div className="flex items-center gap-2 font-bold text-foreground">
+              <ArrowLeftRight className="size-4 text-success" aria-hidden="true" />
+              <span>استبدال أصناف: اختر الأصناف المرتجعة ثم أضف الأصناف البديلة</span>
+            </div>
+            {isAdmin && (
+              <Button
+                type="button"
+                variant={exchangeWithoutInvoice ? "destructive" : "outline"}
+                size="sm"
+                onClick={() => {
+                  setExchangeWithoutInvoice((v) => !v);
+                  setSelected(null);
+                  setLines([]);
+                  setFreeLines([]);
+                }}
+              >
+                {exchangeWithoutInvoice ? "العودة لاختيار فاتورة" : "استبدال بدون فاتورة (مدير)"}
+              </Button>
+            )}
+          </div>
+        )}
+
+        {!usingFreeReturn && (
+          <div className="flex flex-wrap gap-2 items-center">
+            <div className="relative flex-1 min-w-56">
+              <Search className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+              <Input
+                aria-label="بحث عن فاتورة للمرتجع"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="بحث برقم الفاتورة أو اسم العميل"
+                className="ps-9"
+              />
+            </div>
+            <span className="text-xs text-muted-foreground">
+              {warehouses.length ? `المخازن: ${warehouses.length}` : ""}
+            </span>
+          </div>
+        )}
         <BarcodeScanner onDetected={handleDetected} />
 
-        <div className="grid lg:grid-cols-2 gap-4">
-          <div className="rounded-xl bg-card shadow-card">
-            <div className="flex items-center gap-2 p-4 border-b font-bold">
-              <RotateCcw className="size-5 text-primary" /> فواتير البيع
-              <span className="mr-auto rounded-full bg-muted px-2 text-sm">
-                {filteredInvoices.length}
-              </span>
-            </div>
-            <div className="divide-y max-h-[60vh] overflow-y-auto">
-              {searchError && (
-                <p role="alert" className="p-3 text-sm text-muted-foreground">
-                  تعذّر البحث في السجل الكامل؛ النتائج المتاحة من آخر الفواتير فقط.
-                </p>
-              )}
-              {(loadingInvoices || searching) && (
-                <div className="p-6 text-center text-sm text-muted-foreground">جارٍ التحميل...</div>
-              )}
-              {filteredInvoices.map((inv) => (
-                <button
-                  key={inv.id}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => selectInvoice(inv)}
-                  className={`flex w-full items-center justify-between gap-2 p-3 text-start text-sm hover:bg-accent ${
-                    selected?.id === inv.id ? "bg-accent" : ""
-                  }`}
-                >
-                  <span>
-                    <span className="font-semibold">#{inv.display_number || inv.number}</span>{" "}
-                    <span className="text-muted-foreground">
-                      — {inv.customer_name ?? "عميل نقدي"}
+        {usingFreeReturn && isAdmin ? (
+          <div className="grid lg:grid-cols-2 gap-4">
+            <div className="rounded-xl bg-card shadow-card">
+              <div className="flex items-center justify-between gap-2 p-4 border-b font-bold">
+                <span className="flex items-center gap-2">
+                  <Plus className="size-5 text-destructive" aria-hidden="true" /> اختيار الأصناف
+                  المرتجعة (بدون فاتورة)
+                </span>
+                <span className="rounded-full bg-danger-soft px-2 py-0.5 text-xs font-bold text-destructive">
+                  صلاحية المدير
+                </span>
+              </div>
+              <div className="p-3 border-b">
+                <div className="relative">
+                  <Search className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+                  <Input
+                    aria-label="بحث عن صنف للمرتجع بدون فاتورة"
+                    value={freeQuery}
+                    onChange={(e) => setFreeQuery(e.target.value)}
+                    placeholder="ابحث باسم الصنف أو الكود أو الباركود…"
+                    className="ps-9"
+                  />
+                </div>
+              </div>
+              <div className="divide-y max-h-[50vh] overflow-y-auto">
+                {filteredFreeProducts.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => addFreeProduct(p.id)}
+                    className="flex w-full items-center justify-between gap-2 p-3 text-start text-sm hover:bg-muted/60"
+                  >
+                    <span className="min-w-0 truncate">
+                      <span className="font-semibold">{p.name}</span>
+                      {p.code ? (
+                        <span className="text-xs text-muted-foreground"> · {p.code}</span>
+                      ) : null}
                     </span>
-                  </span>
-                  <span className="text-muted-foreground">
-                    {fmtDate(inv.posted_at)} · {Number(inv.total_yer).toLocaleString("ar")}{" "}
-                    {inv.currency_code}
-                  </span>
-                </button>
-              ))}
-              {!loadingInvoices && !searching && !filteredInvoices.length && (
-                <div className="p-6 text-center text-sm text-muted-foreground">
-                  {q.trim() ? "لا توجد فاتورة تطابق البحث" : "لا توجد فواتير معتمدة"}
+                    <span className="shrink-0 font-semibold text-primary tabular-nums">
+                      {Number(p.price).toLocaleString("ar")} ر.ي
+                    </span>
+                  </button>
+                ))}
+                {!filteredFreeProducts.length && (
+                  <div className="p-6 text-center text-sm text-muted-foreground">
+                    لا توجد أصناف مطابقة للبحث
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-card shadow-card p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="font-bold text-destructive">
+                    بنود المرتجع بدون فاتورة ({freeLines.length})
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    يُسجّل تحت صلاحية المدير ويُحدّث المخزون والحسابات تلقائيًا
+                  </div>
+                </div>
+                {freeLines.length > 0 && (
+                  <Button variant="ghost" size="sm" onClick={resetBuilder} disabled={busy}>
+                    مسح الكل
+                  </Button>
+                )}
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="text-start text-muted-foreground border-b">
+                      <th className="p-2">الصنف</th>
+                      <th className="p-2">الكمية</th>
+                      <th className="p-2">السعر</th>
+                      <th className="p-2">الحالة</th>
+                      <th className="p-2">المصير</th>
+                      <th className="p-2"></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {freeLines.map((l) => (
+                      <tr key={l.id} className="border-b last:border-0">
+                        <td className="p-2">
+                          <div className="max-w-36 truncate font-medium">{l.name}</div>
+                          <div className="text-xs text-muted-foreground">{l.unitName}</div>
+                        </td>
+                        <td className="p-2">
+                          <Input
+                            type="number"
+                            min={0}
+                            step="any"
+                            aria-label={`كمية ${l.name}`}
+                            value={l.returnQty}
+                            disabled={busy}
+                            onChange={(e) => updateFreeLine(l.id, { returnQty: e.target.value })}
+                            className="w-20"
+                          />
+                        </td>
+                        <td className="p-2">
+                          <Input
+                            type="number"
+                            min={0}
+                            step="any"
+                            aria-label={`سعر ${l.name}`}
+                            value={l.unitPrice}
+                            disabled={busy}
+                            onChange={(e) => updateFreeLine(l.id, { unitPrice: e.target.value })}
+                            className="w-24"
+                          />
+                        </td>
+                        <td className="p-2">
+                          <Select
+                            value={l.condition}
+                            disabled={busy}
+                            onValueChange={(v) =>
+                              updateFreeLine(l.id, { condition: v as Condition })
+                            }
+                          >
+                            <SelectTrigger className="w-24">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {(Object.keys(CONDITION_LABELS) as Condition[]).map((c) => (
+                                <SelectItem key={c} value={c}>
+                                  {CONDITION_LABELS[c]}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </td>
+                        <td className="p-2">
+                          <Select
+                            value={l.disposition}
+                            disabled={busy}
+                            onValueChange={(v) =>
+                              updateFreeLine(l.id, { disposition: v as Disposition })
+                            }
+                          >
+                            <SelectTrigger className="w-32">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {(Object.keys(DISPOSITION_LABELS) as Disposition[]).map((d) => (
+                                <SelectItem key={d} value={d}>
+                                  {DISPOSITION_LABELS[d]}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </td>
+                        <td className="p-2">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`حذف ${l.name}`}
+                            onClick={() => removeFreeLine(l.id)}
+                            disabled={busy}
+                            className="text-destructive hover:bg-danger-soft"
+                          >
+                            <Trash2 className="size-4" />
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                    {!freeLines.length && (
+                      <tr>
+                        <td colSpan={6} className="p-6 text-center text-muted-foreground">
+                          اختر صنفًا من القائمة أو امسح الباركود لإضافته
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex flex-wrap items-end gap-3 pt-2 border-t">
+                <div>
+                  <div className="text-xs text-muted-foreground mb-1">مستودع المرتجع</div>
+                  <Select
+                    value={returnWarehouse}
+                    onValueChange={setWarehouseChoice}
+                    disabled={busy}
+                  >
+                    <SelectTrigger aria-label="مستودع المرتجع" className="w-40">
+                      <SelectValue placeholder="اختر المستودع" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {warehouses.map((warehouse) => (
+                        <SelectItem key={warehouse.id} value={warehouse.id}>
+                          {warehouse.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <div className="text-xs text-muted-foreground mb-1">العميل (اختياري)</div>
+                  <Select
+                    value={selectedCustomerId || "__cash__"}
+                    onValueChange={(v) => setSelectedCustomerId(v === "__cash__" ? "" : v)}
+                    disabled={busy}
+                  >
+                    <SelectTrigger aria-label="عميل المرتجع" className="w-44">
+                      <SelectValue placeholder="عميل نقدي" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__cash__">عميل نقدي</SelectItem>
+                      {customers.map((c) => (
+                        <SelectItem key={c.id} value={c.id}>
+                          {c.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <div className="text-xs text-muted-foreground mb-1">طريقة الرد</div>
+                  <Select
+                    value={refundKind}
+                    disabled={busy}
+                    onValueChange={(v) => setRefundKind(v as RefundKind)}
+                  >
+                    <SelectTrigger className="w-40">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="cash">نقدًا (من الصندوق)</SelectItem>
+                      <SelectItem value="credit" disabled={!selectedCustomerId}>
+                        آجلًا (إلى حساب العميل)
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="flex-1 min-w-44">
+                  <div className="text-xs text-muted-foreground mb-1">سبب الإرجاع / ملاحظات</div>
+                  <Input
+                    value={notes}
+                    disabled={busy}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="اكتب سبب الإرجاع بدون فاتورة"
+                  />
+                </div>
+                <div className="text-sm">
+                  <span className="text-muted-foreground">الإجمالي: </span>
+                  <span className="font-bold tabular-nums">{total.toLocaleString("ar")} YER</span>
+                </div>
+              </div>
+
+              {mode === "no_invoice" && (
+                <Button
+                  onClick={submitFreeReturn}
+                  disabled={busy}
+                  variant="destructive"
+                  className="w-full"
+                >
+                  {busy ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="size-4" />
+                  )}{" "}
+                  اعتماد المرتجع بدون فاتورة
+                </Button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="grid lg:grid-cols-2 gap-4">
+            <div className="rounded-xl bg-card shadow-card">
+              <div className="flex items-center gap-2 p-4 border-b font-bold">
+                <RotateCcw className="size-5 text-primary" /> فواتير البيع
+                <span className="mr-auto rounded-full bg-muted px-2 text-sm">
+                  {filteredInvoices.length}
+                </span>
+              </div>
+              <div className="divide-y max-h-[60vh] overflow-y-auto">
+                {searchError && (
+                  <p role="alert" className="p-3 text-sm text-muted-foreground">
+                    تعذّر البحث في السجل الكامل؛ النتائج المتاحة من آخر الفواتير فقط.
+                  </p>
+                )}
+                {(loadingInvoices || searching) && (
+                  <div className="p-6 text-center text-sm text-muted-foreground">
+                    جارٍ التحميل...
+                  </div>
+                )}
+                {filteredInvoices.map((inv) => (
+                  <button
+                    key={inv.id}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => selectInvoice(inv)}
+                    className={`flex w-full items-center justify-between gap-2 p-3 text-start text-sm hover:bg-accent ${
+                      selected?.id === inv.id ? "bg-accent" : ""
+                    }`}
+                  >
+                    <span>
+                      <span className="font-semibold">#{inv.display_number || inv.number}</span>{" "}
+                      <span className="text-muted-foreground">
+                        — {inv.customer_name ?? "عميل نقدي"}
+                      </span>
+                    </span>
+                    <span className="text-muted-foreground">
+                      {fmtDate(inv.posted_at)} · {Number(inv.total_yer).toLocaleString("ar")}{" "}
+                      {inv.currency_code}
+                    </span>
+                  </button>
+                ))}
+                {!loadingInvoices && !searching && !filteredInvoices.length && (
+                  <div className="p-6 text-center text-sm text-muted-foreground">
+                    {q.trim() ? "لا توجد فاتورة تطابق البحث" : "لا توجد فواتير معتمدة"}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-card shadow-card p-4">
+              {selected ? (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="font-bold">مرتجع الفاتورة #{selected.number}</div>
+                      <div className="text-xs text-muted-foreground">
+                        {selected.customer_name ?? "عميل نقدي"} ·{" "}
+                        {Number(selected.total_yer).toLocaleString("ar")} {selected.currency_code}
+                      </div>
+                    </div>
+                    <Button variant="ghost" size="sm" onClick={resetBuilder} disabled={busy}>
+                      إلغاء
+                    </Button>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    {hasRepeatedProduct && (
+                      <p
+                        role="status"
+                        className="text-sm rounded-md bg-warning-soft text-warning-foreground px-3 py-2 mb-2"
+                      >
+                        يظهر الصنف في أكثر من بند. راجع المرتجعات السابقة، وسجّل كل بند في مرتجع
+                        مستقل بالتتابع حتى لا تتجاوز الكمية المباعة. التحقق عند الاتصال لا يشمل
+                        عمليات متزامنة أو مرتجعات معلّقة للمزامنة.
+                      </p>
+                    )}
+                    {lines.some(
+                      (line) => !line.factor && line.unitName && line.unitName !== "حبة",
+                    ) && (
+                      <p className="text-sm rounded-md bg-warning-soft text-warning-foreground px-3 py-2 mb-2">
+                        قد لا يحوّل الخادم وحدة البيع إلى الوحدة الأساسية عند الإرجاع؛ راجع رصيد
+                        المخزون وتكلفة المرتجع للوحدات الأكبر.
+                      </p>
+                    )}
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="text-start text-muted-foreground border-b">
+                          <th className="p-2">الصنف</th>
+                          <th className="p-2">المباع</th>
+                          <th className="p-2">المرتجع</th>
+                          <th className="p-2">الحالة</th>
+                          <th className="p-2">المصير</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {lines.map((l) => (
+                          <tr key={l.salesItemId} className="border-b last:border-0">
+                            <td className="p-2">
+                              <div className="max-w-40 truncate">{l.name}</div>
+                              <div className="text-xs text-muted-foreground">
+                                {l.unitPrice.toLocaleString("ar")} /{" "}
+                                {l.unitName || "وحدة غير محددة"}
+                              </div>
+                              <div className="text-xs text-muted-foreground">
+                                مستودع البيع:{" "}
+                                {warehouses.find((w) => w.id === l.warehouseId)?.name ?? "—"}
+                              </div>
+                              {showShelves && shelves.get(l.salesItemId) && (
+                                <div className="text-xs text-muted-foreground">
+                                  الرف وقت البيع: {shelves.get(l.salesItemId)}
+                                </div>
+                              )}
+                            </td>
+                            <td className="p-2">{l.soldQty}</td>
+                            <td className="p-2">
+                              <Input
+                                type="number"
+                                min={0}
+                                max={l.soldQty}
+                                value={l.returnQty}
+                                disabled={busy}
+                                onChange={(e) =>
+                                  updateLine(l.salesItemId, { returnQty: e.target.value })
+                                }
+                                className="w-20"
+                              />
+                            </td>
+                            <td className="p-2">
+                              <Select
+                                value={l.condition}
+                                disabled={busy}
+                                onValueChange={(v) =>
+                                  updateLine(l.salesItemId, { condition: v as Condition })
+                                }
+                              >
+                                <SelectTrigger className="w-28">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {(Object.keys(CONDITION_LABELS) as Condition[]).map((c) => (
+                                    <SelectItem key={c} value={c}>
+                                      {CONDITION_LABELS[c]}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </td>
+                            <td className="p-2">
+                              <Select
+                                value={l.disposition}
+                                disabled={busy}
+                                onValueChange={(v) =>
+                                  updateLine(l.salesItemId, { disposition: v as Disposition })
+                                }
+                              >
+                                <SelectTrigger className="w-36">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {(Object.keys(DISPOSITION_LABELS) as Disposition[]).map((d) => (
+                                    <SelectItem key={d} value={d}>
+                                      {DISPOSITION_LABELS[d]}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </td>
+                          </tr>
+                        ))}
+                        {!lines.length && (
+                          <tr>
+                            <td colSpan={5} className="p-4 text-center text-muted-foreground">
+                              لا توجد أصناف في هذه الفاتورة
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="flex flex-wrap items-end gap-3">
+                    <div>
+                      <div className="text-xs text-muted-foreground mb-1">مستودع المرتجع</div>
+                      <Select
+                        value={returnWarehouse}
+                        onValueChange={setWarehouseChoice}
+                        disabled={busy}
+                      >
+                        <SelectTrigger aria-label="مستودع المرتجع" className="w-40">
+                          <SelectValue placeholder="اختر المستودع" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {warehouses.map((warehouse) => (
+                            <SelectItem key={warehouse.id} value={warehouse.id}>
+                              {warehouse.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <p className="text-xs text-muted-foreground mt-1">
+                        تُضاف جميع أصناف المرتجع إلى المستودع المختار.
+                      </p>
+                    </div>
+                    <div>
+                      <div className="text-xs text-muted-foreground mb-1">طريقة الرد</div>
+                      <Select
+                        value={refundKind}
+                        disabled={busy}
+                        onValueChange={(v) => setRefundKind(v as RefundKind)}
+                      >
+                        <SelectTrigger className="w-40">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="cash">نقدًا (من الصندوق)</SelectItem>
+                          <SelectItem value="credit" disabled={!selected.customer_id}>
+                            آجلًا (إلى حساب العميل)
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="flex-1 min-w-40">
+                      <div className="text-xs text-muted-foreground mb-1">ملاحظات</div>
+                      <Input
+                        value={notes}
+                        disabled={busy}
+                        onChange={(e) => setNotes(e.target.value)}
+                        placeholder="سبب الإرجاع / ملاحظات"
+                      />
+                    </div>
+                    <div className="text-sm">
+                      <span className="text-muted-foreground">الإجمالي: </span>
+                      <span className="font-bold">
+                        {total.toLocaleString("ar")} {selected.currency_code}
+                      </span>
+                    </div>
+                  </div>
+
+                  {overReturn && (
+                    <p className="text-xs text-destructive">
+                      كمية المرتجع أكبر من الكمية المباعة لأحد الأصناف
+                    </p>
+                  )}
+
+                  {mode === "invoice" && (
+                    <Button onClick={submit} disabled={busy} className="w-full">
+                      {busy ? (
+                        <Loader2 className="size-4 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="size-4" />
+                      )}{" "}
+                      اعتماد المرتجع
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <div className="p-8 text-center text-sm text-muted-foreground">
+                  اختر فاتورة معتمدة من القائمة لإرجاع أصناف منها
                 </div>
               )}
             </div>
           </div>
+        )}
 
-          <div className="rounded-xl bg-card shadow-card p-4">
-            {selected ? (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <div className="font-bold">مرتجع الفاتورة #{selected.number}</div>
-                    <div className="text-xs text-muted-foreground">
-                      {selected.customer_name ?? "عميل نقدي"} ·{" "}
-                      {Number(selected.total_yer).toLocaleString("ar")} {selected.currency_code}
-                    </div>
+        {mode === "exchange" && (
+          <div className="rounded-xl border border-success/35 bg-card shadow-card p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+              <div className="flex items-center gap-2 font-bold">
+                <ArrowLeftRight className="size-5 text-success" aria-hidden="true" />
+                <span>الخطوة الثانية: الأصناف البديلة وحساب فرق الاستبدال</span>
+              </div>
+              <span className="text-xs text-muted-foreground">
+                يُنشأ المرتجع وفاتورة البيع البديلة مرتبطين تلقائيًا
+              </span>
+            </div>
+
+            <div className="grid lg:grid-cols-2 gap-4">
+              <div className="rounded-lg border border-border overflow-hidden">
+                <div className="p-2.5 border-b bg-muted/30">
+                  <div className="relative">
+                    <Search className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+                    <Input
+                      aria-label="بحث عن صنف بديل للاستبدال"
+                      value={exchangeQuery}
+                      onChange={(e) => setExchangeQuery(e.target.value)}
+                      placeholder="ابحث عن الصنف البديل بالاسم أو الباركود…"
+                      className="ps-9"
+                    />
                   </div>
-                  <Button variant="ghost" size="sm" onClick={resetBuilder} disabled={busy}>
-                    إلغاء
-                  </Button>
                 </div>
-
-                <div className="overflow-x-auto">
-                  {hasRepeatedProduct && (
-                    <p
-                      role="status"
-                      className="text-sm rounded-md bg-warning-soft text-warning-foreground px-3 py-2 mb-2"
+                <div className="divide-y max-h-64 overflow-y-auto">
+                  {filteredExchangeProducts.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => addExchangeProduct(p.id)}
+                      className="flex w-full items-center justify-between gap-2 px-3 py-2 text-start text-sm hover:bg-muted/60"
                     >
-                      يظهر الصنف في أكثر من بند. راجع المرتجعات السابقة، وسجّل كل بند في مرتجع مستقل
-                      بالتتابع حتى لا تتجاوز الكمية المباعة. التحقق عند الاتصال لا يشمل عمليات
-                      متزامنة أو مرتجعات معلّقة للمزامنة.
-                    </p>
+                      <span className="min-w-0 truncate font-medium">{p.name}</span>
+                      <span className="shrink-0 text-xs font-semibold text-success tabular-nums">
+                        + {Number(p.price).toLocaleString("ar")}
+                      </span>
+                    </button>
+                  ))}
+                  {!filteredExchangeProducts.length && (
+                    <div className="p-4 text-center text-sm text-muted-foreground">
+                      لا توجد أصناف مطابقة
+                    </div>
                   )}
-                  {lines.some(
-                    (line) => !line.factor && line.unitName && line.unitName !== "حبة",
-                  ) && (
-                    <p className="text-sm rounded-md bg-warning-soft text-warning-foreground px-3 py-2 mb-2">
-                      قد لا يحوّل الخادم وحدة البيع إلى الوحدة الأساسية عند الإرجاع؛ راجع رصيد
-                      المخزون وتكلفة المرتجع للوحدات الأكبر.
-                    </p>
-                  )}
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <div className="overflow-x-auto rounded-lg border border-border">
                   <table className="w-full text-sm">
                     <thead>
-                      <tr className="text-start text-muted-foreground border-b">
-                        <th className="p-2">الصنف</th>
-                        <th className="p-2">المباع</th>
-                        <th className="p-2">المرتجع</th>
-                        <th className="p-2">الحالة</th>
-                        <th className="p-2">المصير</th>
+                      <tr className="text-start text-muted-foreground border-b bg-muted/30">
+                        <th className="p-2">الصنف البديل</th>
+                        <th className="p-2">الكمية</th>
+                        <th className="p-2">السعر</th>
+                        <th className="p-2"></th>
                       </tr>
                     </thead>
                     <tbody>
-                      {lines.map((l) => (
-                        <tr key={l.salesItemId} className="border-b last:border-0">
+                      {exchangeLines.map((l) => (
+                        <tr key={l.id} className="border-b last:border-0">
                           <td className="p-2">
-                            <div className="max-w-40 truncate">{l.name}</div>
-                            <div className="text-xs text-muted-foreground">
-                              {l.unitPrice.toLocaleString("ar")} / {l.unitName || "وحدة غير محددة"}
-                            </div>
-                            <div className="text-xs text-muted-foreground">
-                              مستودع البيع:{" "}
-                              {warehouses.find((w) => w.id === l.warehouseId)?.name ?? "—"}
-                            </div>
-                            {showShelves && shelves.get(l.salesItemId) && (
-                              <div className="text-xs text-muted-foreground">
-                                الرف وقت البيع: {shelves.get(l.salesItemId)}
-                              </div>
-                            )}
+                            <div className="max-w-36 truncate font-medium">{l.name}</div>
+                            <div className="text-xs text-muted-foreground">{l.unitName}</div>
                           </td>
-                          <td className="p-2">{l.soldQty}</td>
                           <td className="p-2">
                             <Input
                               type="number"
                               min={0}
-                              max={l.soldQty}
-                              value={l.returnQty}
+                              step="any"
+                              aria-label={`كمية البديل ${l.name}`}
+                              value={l.qty}
                               disabled={busy}
-                              onChange={(e) =>
-                                updateLine(l.salesItemId, { returnQty: e.target.value })
-                              }
+                              onChange={(e) => updateExchangeLine(l.id, { qty: e.target.value })}
                               className="w-20"
                             />
                           </td>
                           <td className="p-2">
-                            <Select
-                              value={l.condition}
+                            <Input
+                              type="number"
+                              min={0}
+                              step="any"
+                              aria-label={`سعر البديل ${l.name}`}
+                              value={l.unitPrice}
                               disabled={busy}
-                              onValueChange={(v) =>
-                                updateLine(l.salesItemId, { condition: v as Condition })
+                              onChange={(e) =>
+                                updateExchangeLine(l.id, { unitPrice: e.target.value })
                               }
-                            >
-                              <SelectTrigger className="w-28">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {(Object.keys(CONDITION_LABELS) as Condition[]).map((c) => (
-                                  <SelectItem key={c} value={c}>
-                                    {CONDITION_LABELS[c]}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
+                              className="w-24"
+                            />
                           </td>
                           <td className="p-2">
-                            <Select
-                              value={l.disposition}
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              aria-label={`إزالة البديل ${l.name}`}
+                              onClick={() => removeExchangeLine(l.id)}
                               disabled={busy}
-                              onValueChange={(v) =>
-                                updateLine(l.salesItemId, { disposition: v as Disposition })
-                              }
+                              className="text-destructive hover:bg-danger-soft"
                             >
-                              <SelectTrigger className="w-36">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {(Object.keys(DISPOSITION_LABELS) as Disposition[]).map((d) => (
-                                  <SelectItem key={d} value={d}>
-                                    {DISPOSITION_LABELS[d]}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
+                              <Trash2 className="size-4" />
+                            </Button>
                           </td>
                         </tr>
                       ))}
-                      {!lines.length && (
+                      {!exchangeLines.length && (
                         <tr>
-                          <td colSpan={5} className="p-4 text-center text-muted-foreground">
-                            لا توجد أصناف في هذه الفاتورة
+                          <td colSpan={4} className="p-6 text-center text-muted-foreground">
+                            اختر صنفًا بديلاً واحدًا على الأقل من القائمة
                           </td>
                         </tr>
                       )}
@@ -774,86 +1777,52 @@ function ReturnsPage() {
                   </table>
                 </div>
 
-                <div className="flex flex-wrap items-end gap-3">
+                <div className="grid grid-cols-3 gap-2 rounded-xl border border-border bg-muted/30 p-3 text-center text-sm">
                   <div>
-                    <div className="text-xs text-muted-foreground mb-1">مستودع المرتجع</div>
-                    <Select
-                      value={returnWarehouse}
-                      onValueChange={setWarehouseChoice}
-                      disabled={busy}
-                    >
-                      <SelectTrigger aria-label="مستودع المرتجع" className="w-40">
-                        <SelectValue placeholder="اختر المستودع" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {warehouses.map((warehouse) => (
-                          <SelectItem key={warehouse.id} value={warehouse.id}>
-                            {warehouse.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      تُضاف جميع أصناف المرتجع إلى المستودع المختار.
-                    </p>
+                    <div className="text-xs text-muted-foreground">قيمة المرتجع</div>
+                    <div className="font-bold tabular-nums">{total.toLocaleString("ar")}</div>
                   </div>
                   <div>
-                    <div className="text-xs text-muted-foreground mb-1">طريقة الرد</div>
-                    <Select
-                      value={refundKind}
-                      disabled={busy}
-                      onValueChange={(v) => setRefundKind(v as RefundKind)}
+                    <div className="text-xs text-muted-foreground">قيمة البديل</div>
+                    <div className="font-bold text-success tabular-nums">
+                      {exchangeTotal.toLocaleString("ar")}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-muted-foreground">
+                      {exchangeDiff > 0 ? "يدفع العميل" : exchangeDiff < 0 ? "يُرد للعميل" : "الفرق"}
+                    </div>
+                    <div
+                      className={`font-bold tabular-nums ${
+                        exchangeDiff > 0
+                          ? "text-primary"
+                          : exchangeDiff < 0
+                            ? "text-destructive"
+                            : "text-success"
+                      }`}
                     >
-                      <SelectTrigger className="w-40">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="cash">نقدًا (من الصندوق)</SelectItem>
-                        <SelectItem value="credit" disabled={!selected.customer_id}>
-                          آجلًا (إلى حساب العميل)
-                        </SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="flex-1 min-w-40">
-                    <div className="text-xs text-muted-foreground mb-1">ملاحظات</div>
-                    <Input
-                      value={notes}
-                      disabled={busy}
-                      onChange={(e) => setNotes(e.target.value)}
-                      placeholder="سبب الإرجاع / ملاحظات"
-                    />
-                  </div>
-                  <div className="text-sm">
-                    <span className="text-muted-foreground">الإجمالي: </span>
-                    <span className="font-bold">
-                      {total.toLocaleString("ar")} {selected.currency_code}
-                    </span>
+                      {Math.abs(exchangeDiff).toLocaleString("ar")}
+                    </div>
                   </div>
                 </div>
 
-                {overReturn && (
-                  <p className="text-xs text-destructive">
-                    كمية المرتجع أكبر من الكمية المباعة لأحد الأصناف
-                  </p>
-                )}
-
-                <Button onClick={submit} disabled={busy} className="w-full">
+                <Button
+                  type="button"
+                  onClick={submitExchange}
+                  disabled={busy}
+                  className="w-full bg-success text-success-foreground hover:bg-success/90"
+                >
                   {busy ? (
                     <Loader2 className="size-4 animate-spin" />
                   ) : (
-                    <CheckCircle2 className="size-4" />
+                    <ArrowLeftRight className="size-4" />
                   )}{" "}
-                  اعتماد المرتجع
+                  اعتماد الاستبدال
                 </Button>
               </div>
-            ) : (
-              <div className="p-8 text-center text-sm text-muted-foreground">
-                اختر فاتورة معتمدة من القائمة لإرجاع أصناف منها
-              </div>
-            )}
+            </div>
           </div>
-        </div>
+        )}
 
         <div className="rounded-xl bg-card shadow-card">
           <div className="flex items-center gap-2 p-4 border-b font-bold">

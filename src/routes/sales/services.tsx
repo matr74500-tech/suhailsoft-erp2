@@ -18,6 +18,7 @@ import { Label } from "@/components/ui/label";
 import { useAuth } from "@/lib/use-auth";
 import { formatMoney, formatNumber } from "@/lib/money";
 import { standardizeSearchDigits } from "@/lib/dashboard-search";
+import { GOOGLE_FONTS_STYLESHEET_URL, resolveDocumentFontStacks } from "@/lib/typography";
 import {
   SERVICE_MATERIAL_POLICY,
   SERVICE_PAYMENTS,
@@ -68,9 +69,16 @@ function printText(title: string, lines: string[]) {
     return;
   }
   view.opener = null;
+  const fonts = resolveDocumentFontStacks();
   view.document.title = title;
   view.document.documentElement.dir = "rtl";
   view.document.documentElement.lang = "ar";
+  const link = view.document.createElement("link");
+  link.rel = "stylesheet";
+  link.href = GOOGLE_FONTS_STYLESHEET_URL;
+  const style = view.document.createElement("style");
+  style.textContent = `body{font-family:${fonts.sans};font-size:13px;font-variant-numeric:tabular-nums;line-height:1.65;color:#0f172a;padding:24px;margin:0}h1{font-family:${fonts.display};font-size:20px;font-weight:800;color:#1e3a5f;border-bottom:2px solid #cbd5e1;padding-bottom:8px;margin:0 0 14px}p{margin:6px 0;padding:6px 10px;border-radius:6px;background:#f8fafc;border:1px solid #e2e8f0}`;
+  view.document.head.append(link, style);
   const heading = view.document.createElement("h1");
   heading.textContent = title;
   view.document.body.append(heading);

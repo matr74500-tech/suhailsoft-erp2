@@ -32,7 +32,7 @@ type StatCardProps = {
   icon: React.ComponentType<{ className?: string }>;
   tone?:
     | "bg-success-soft text-success"
-    | "bg-warning-soft text-warning-foreground"
+    | "bg-warning-soft text-warning-foreground dark:text-warning"
     | "bg-info-soft text-info"
     | "bg-secondary text-primary"
     | "bg-destructive/10 text-destructive";
@@ -80,6 +80,7 @@ export function StatCard({
   icon: Icon,
   tone = "bg-secondary text-primary",
   linkTo,
+  delta,
 }: StatCardProps) {
   const { canPage } = useAuth();
   const canOpen = Boolean(linkTo && canPage(pageForPath(linkTo)));
@@ -210,7 +211,7 @@ export function DashboardStats({ kpis }: { kpis: DashboardKPIs }) {
           icon={AlertCircle}
           tone={
             kpis.lowStockCount > 0
-              ? "bg-warning-soft text-warning-foreground"
+              ? "bg-warning-soft text-warning-foreground dark:text-warning"
               : "bg-success-soft text-success"
           }
           linkTo="/alerts"
@@ -251,7 +252,7 @@ export function DashboardStats({ kpis }: { kpis: DashboardKPIs }) {
           icon={Truck}
           tone={
             kpis.pendingReorders > 0
-              ? "bg-warning-soft text-warning-foreground"
+              ? "bg-warning-soft text-warning-foreground dark:text-warning"
               : "bg-success-soft text-success"
           }
           linkTo="/reorders"

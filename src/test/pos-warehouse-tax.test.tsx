@@ -138,25 +138,28 @@ describe("POS warehouse selection and tax", () => {
     vi.unstubAllGlobals();
   });
 
-  const confirmCashCustomer = async () => {
-    fireEvent.click(await screen.findByRole("button", { name: "متابعة كعميل نقدي" }));
-  };
-
   it("offers service entry directly in the sale screen", async () => {
     render(<POSPage />);
     expect(screen.getByRole("button", { name: "تسجيل عمل أو خدمة" })).toBeEnabled();
   });
 
-  it("posts the full invoice total on Enter with no amount entered", async () => {
+  it("posts the full invoice total on Enter with no amount entered as automatic Cash Customer without prompting", async () => {
     render(<POSPage />);
+    expect(screen.getByText("عميل نقدي")).toBeInTheDocument();
+    expect(screen.getByText("(تلقائي)")).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole("list")).getByRole("button", { name: /حليب/ }));
     const amount = screen.getByLabelText("المبلغ المستلم");
     expect(amount).toHaveValue(null);
     fireEvent.keyDown(amount, { key: "Enter" });
-    await confirmCashCustomer();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     await waitFor(() =>
       expect(fixture.save).toHaveBeenCalledWith(
-        expect.objectContaining({ paymentMethod: "cash", receivedAmountYer: 100 }),
+        expect.objectContaining({
+          paymentMethod: "cash",
+          receivedAmountYer: 100,
+          customerId: null,
+          customerName: "نقدي",
+        }),
       ),
     );
     expect(fixture.post).toHaveBeenCalledTimes(1);
@@ -168,7 +171,7 @@ describe("POS warehouse selection and tax", () => {
     fireEvent.change(screen.getByLabelText("المبلغ المستلم"), { target: { value: "120" } });
     expect(screen.getByText(/الزيادة النقدية كدخل إضافي: 20.00/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
-    await confirmCashCustomer();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     await waitFor(() =>
       expect(fixture.save).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -191,7 +194,6 @@ describe("POS warehouse selection and tax", () => {
       fireEvent.click(within(screen.getByRole("list")).getByRole("button", { name: /حليب/ }));
       fireEvent.change(screen.getByLabelText("المبلغ المستلم"), { target: { value: "100" } });
       fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
-      await confirmCashCustomer();
       expect(await screen.findByRole("alert")).toHaveTextContent("sale-1");
       fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
       expect(fixture.save).toHaveBeenCalledTimes(1);
@@ -255,7 +257,6 @@ describe("POS warehouse selection and tax", () => {
     fireEvent.click(screen.getByRole("button", { name: "نقدي" }));
     fireEvent.change(screen.getByLabelText("المبلغ المستلم"), { target: { value: "300" } });
     fireEvent.click(screen.getByRole("button", { name: "إتمام البيع (F5)" }));
-    await confirmCashCustomer();
     await waitFor(() => expect(fixture.save).toHaveBeenCalledTimes(1));
     const draft = fixture.save.mock.calls[0]![0];
     expect(draft.headerTaxYer).toBe(0);
@@ -272,8 +273,12 @@ describe("POS warehouse selection and tax", () => {
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
     expect(write.mock.calls[0]![0]).toContain("الرئيسي / أ");
     expect(write.mock.calls[0]![0]).toContain("الفرعي / رف &lt;ب&gt;");
-    expect(write.mock.calls[0]![0]).toContain("المدفوع للفاتورة<span>275.00</span>");
-    expect(write.mock.calls[0]![0]).not.toContain("المدفوع للفاتورة<span>300.00</span>");
+    expect(write.mock.calls[0]![0]).toContain(
+      '<span>المدفوع للفاتورة</span><span class="num">275.00</span>',
+    );
+    expect(write.mock.calls[0]![0]).not.toContain(
+      '<span>المدفوع للفاتورة</span><span class="num">300.00</span>',
+    );
   });
 
   it("shares the confirmed invoice as PDF or image without exposing restricted shelf data", async () => {
@@ -282,7 +287,6 @@ describe("POS warehouse selection and tax", () => {
     fireEvent.click(within(screen.getByRole("list")).getByRole("button", { name: /حليب/ }));
     fireEvent.change(screen.getByLabelText("المبلغ المستلم"), { target: { value: "100" } });
     fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
-    await confirmCashCustomer();
     const pdf = await screen.findByRole("button", { name: "مشاركة الفاتورة PDF" });
     await waitFor(() => expect(pdf).toBeEnabled());
     fireEvent.click(pdf);
@@ -331,8 +335,26 @@ describe("POS warehouse selection and tax", () => {
     fireEvent.click(screen.getByRole("button", { name: "نقدي" }));
     fireEvent.change(screen.getByLabelText("المبلغ المستلم"), { target: { value: "100" } });
     fireEvent.click(screen.getByRole("button", { name: "إتمام البيع (F5)" }));
-    await confirmCashCustomer();
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
     expect(write.mock.calls[0]![0]).not.toContain("المستودع / الرف");
+  });
+
+  it("posts without printing when pressing F9", async () => {
+    const open = vi.spyOn(window, "open");
+    render(<POSPage />);
+    expect(screen.getByRole("button", { name: "ترحيل بدون طباعة" })).toHaveAttribute(
+      "aria-keyshortcuts",
+      "F9",
+    );
+    fireEvent.click(within(screen.getByRole("list")).getByRole("button", { name: /حليب/ }));
+    const received = screen.getByLabelText("المبلغ المستلم");
+    fireEvent.keyDown(received, { key: "F9" });
+    await waitFor(() =>
+      expect(fixture.save).toHaveBeenCalledWith(
+        expect.objectContaining({ customerId: null, customerName: "نقدي" }),
+      ),
+    );
+    expect(fixture.post).toHaveBeenCalledTimes(1);
+    expect(open).not.toHaveBeenCalled();
   });
 });

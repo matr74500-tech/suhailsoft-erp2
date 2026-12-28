@@ -20,10 +20,11 @@ import { usePrefixedBarcode } from "@/hooks/use-prefixed-barcode";
 import { NewSalesCustomerDialog } from "@/components/NewSalesCustomerDialog";
 import { createInvoicePdf, shareInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
 import { shareInvoiceImage } from "@/lib/invoice-image";
+import { extractDocumentBranding, renderBrandedA4DocumentHtml } from "@/lib/document-branding";
 import { invoiceLocation } from "@/lib/invoice-location";
 import { shelfLocation } from "@/lib/shelf-location";
 import { useSalesCustomers, type SalesCustomer as Customer } from "@/hooks/use-sales-customers";
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, useEffectEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   Barcode,
@@ -70,6 +71,12 @@ import {
   getPriceByKey,
   type PriceKey,
 } from "@/lib/inventory-utils";
+import {
+  cyclePriceTier,
+  getPriceTierLabel,
+  negotiateCartFromReceivedAmount,
+  resolveProductTierPrice,
+} from "@/lib/price-tier";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import {
@@ -252,6 +259,7 @@ function SalesInvoiceScreen() {
   const [invoiceDate, setInvoiceDate] = useDefaultTodayDate();
   const [dueDate, setDueDate] = useState("");
   const [paymentTerms, setPaymentTerms] = useState("cash");
+  const [activeTier, setActiveTier] = useState<PriceKey>("price");
   const [walletOptions, setWalletOptions] = useState<{ id: string; name: string }[]>([]);
   const [splitMode, setSplitMode] = useState(false);
   const [splitPayments, setSplitPayments] = useState<SplitPayment[]>([]);
@@ -349,6 +357,53 @@ function SalesInvoiceScreen() {
       });
   }, []);
 
+  function switchPriceTier(direction: "next" | "prev" = "next") {
+    const nextTier = cyclePriceTier(activeTier, direction);
+    setActiveTier(nextTier);
+    setCart((items) =>
+      items.map((item) => {
+        const resolved = resolveProductTierPrice(item.product, nextTier, item.unitName);
+        return {
+          ...item,
+          tier: resolved.tier,
+          price: resolved.unitPrice,
+          lineDiscountYER: item.lineDiscountPct
+            ? saleLinePercentDiscount(resolved.unitPrice, item.qty, item.lineDiscountPct)
+            : item.lineDiscountYER,
+        };
+      }),
+    );
+    toast.info(`شريحة السعر: ${getPriceTierLabel(nextTier)}`);
+  }
+
+  const switchPriceTierEvent = useEffectEvent(switchPriceTier);
+  const postOnlyEvent = useEffectEvent(() => {
+    if (!isPosting && !isSaving && cart.length > 0 && !(splitMode && !splitBalanced)) {
+      void postInvoice(false);
+    }
+  });
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.target instanceof Element && event.target.closest("[data-service-order-dialog]"))
+        return;
+      if (event.key === "F6") {
+        if (showNewCustomer) return;
+        event.preventDefault();
+        switchPriceTierEvent(event.shiftKey ? "prev" : "next");
+        return;
+      }
+      if (event.key === "F9" && !event.repeat && !event.isComposing) {
+        if (showNewCustomer || document.querySelector('[role="dialog"], [role="alertdialog"]')) {
+          return;
+        }
+        event.preventDefault();
+        postOnlyEvent();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showNewCustomer, switchPriceTierEvent, postOnlyEvent]);
+
   const totals = useMemo(() => {
     const subtotal = cart.reduce((s, i) => s + i.qty * i.price, 0);
     const discount = cart.reduce((s, i) => s + i.lineDiscountYER, 0);
@@ -363,14 +418,67 @@ function SalesInvoiceScreen() {
   const drawer = splitMode
     ? splitPayments.some((p) => p.method === "cash" && p.amount > 0)
     : paymentTerms === "cash";
+  const canOverridePrice = canAction("sales.override_price");
+  const negotiation = useMemo(
+    () =>
+      negotiateCartFromReceivedAmount(cart, {
+        receivedAmount: !splitMode && collected ? receivedAmountYer : null,
+        onCredit: !collected || splitMode,
+        canOverridePrice,
+        taxMode: "header",
+        taxRate,
+      }),
+    [cart, splitMode, collected, receivedAmountYer, canOverridePrice, taxRate],
+  );
+  const displayTotals = useMemo(
+    () =>
+      negotiation.status === "adjusted"
+        ? {
+            subtotal: negotiation.effectiveSubtotal,
+            discount: negotiation.effectiveLineDiscount,
+            taxable: Math.max(0, negotiation.effectiveSubtotal - negotiation.effectiveLineDiscount),
+            tax: negotiation.effectiveTax,
+            total: negotiation.effectiveTotal,
+          }
+        : totals,
+    [negotiation, totals],
+  );
+  const effectiveCart = useMemo(
+    () =>
+      negotiation.status === "adjusted"
+        ? cart.map((item, idx) => {
+            const negotiatedLine = negotiation.lines[idx];
+            if (!negotiatedLine) return item;
+            return {
+              ...item,
+              price: negotiatedLine.unitPrice,
+              tier: negotiatedLine.tier,
+              lineDiscountYER: negotiatedLine.lineDiscountYER,
+            };
+          })
+        : cart,
+    [cart, negotiation],
+  );
+  const negotiatedTierSummary = useMemo(() => {
+    if (negotiation.status !== "adjusted") return "";
+    return Array.from(new Set(negotiation.lines.map((line) => line.tierLabel))).join(" / ");
+  }, [negotiation]);
   const splitTotal = splitPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
-  const splitRemaining = Math.round((totals.total - splitTotal) * 100) / 100;
+  const splitRemaining = Math.round((displayTotals.total - splitTotal) * 100) / 100;
   const splitBalanced =
     splitRemaining <= 0 && splitPayments.every((p) => Number.isFinite(p.amount) && p.amount >= 0);
+  const canSubmitPayment =
+    splitMode ||
+    !collected ||
+    (negotiation.status !== "below_min" &&
+      (receivedAmountYer === null ||
+        (Number.isFinite(receivedAmountYer) && receivedAmountYer + 0.0001 >= displayTotals.total)));
 
   async function addToCart(product: Product) {
     const unitName = product.unit;
-    const price = product.price * warehouseUnitFactor(product, unitName);
+    const resolvedTier = resolveProductTierPrice(product, activeTier, unitName);
+    const price = resolvedTier.unitPrice;
+    const tier = resolvedTier.tier;
     const warehouseId = autoWarehouse
       ? pickWarehouse(product.id, warehouseUnitFactor(product, product.unit))
       : selectedWarehouse;
@@ -397,7 +505,7 @@ function SalesInvoiceScreen() {
         i.price === price &&
         i.warehouseId === warehouseId &&
         i.unitName === product.unit &&
-        i.tier === "price",
+        i.tier === tier,
     );
     if (existing) {
       setCart((c) =>
@@ -420,8 +528,8 @@ function SalesInvoiceScreen() {
           id: crypto.randomUUID(),
           product,
           qty: 1,
-          price: product.price * warehouseUnitFactor(product, unitName),
-          tier: "price",
+          price,
+          tier,
           warehouseId: warehouseId,
           unitName,
           bonusQty: 0,
@@ -441,7 +549,8 @@ function SalesInvoiceScreen() {
     for (const product of batch) {
       if (nextCart.some((item) => item.product.id === product.id)) continue;
       const unitName = product.unit;
-      const price = product.price * warehouseUnitFactor(product, unitName);
+      const resolvedTier = resolveProductTierPrice(product, activeTier, unitName);
+      const price = resolvedTier.unitPrice;
       const requiredStock = warehouseUnitFactor(product, product.unit);
       const warehouseId = autoWarehouse
         ? pickWarehouse(product.id, requiredStock)
@@ -455,7 +564,7 @@ function SalesInvoiceScreen() {
         product,
         qty: 1,
         price,
-        tier: "price",
+        tier: resolvedTier.tier,
         warehouseId,
         unitName,
         bonusQty: 0,
@@ -529,9 +638,9 @@ function SalesInvoiceScreen() {
         splitMode && splitBalanced
           ? splitTotal
           : !splitMode && collected
-            ? (receivedAmountYer ?? totals.total)
+            ? (receivedAmountYer ?? displayTotals.total)
             : undefined,
-      headerTaxYer: totals.tax,
+      headerTaxYer: displayTotals.tax,
       notes: [
         notes,
         selectedRep
@@ -547,7 +656,7 @@ function SalesInvoiceScreen() {
       salesRepName: selectedRep ? (reps.find((rep) => rep.id === selectedRep)?.name ?? null) : null,
       dueDate: dueDate || null,
       documentDate: invoiceDate || null,
-      lines: cart.map((item) => ({
+      lines: effectiveCart.map((item) => ({
         productId: item.product.id,
         quantity: item.qty,
         unitPriceYer: item.price,
@@ -608,17 +717,24 @@ function SalesInvoiceScreen() {
 
   function invoicePreviewData(number: string, documentStatus: string): InvoicePdfData {
     const showLocation = canField("shelf");
+    const branding = extractDocumentBranding(settings, "فاتورة مبيعات");
     return {
       number,
       date: invoiceDate,
+      documentTitle: documentStatus.includes("طلب") ? "طلب عميل / فاتورة" : "فاتورة مبيعات",
       documentStatus,
       customer: selectedCustomer?.name ?? "نقدي",
-      businessName: settings?.business_name || settings?.shop_name || "فاتورة مبيعات",
-      address: settings?.address ?? null,
-      phone: settings?.contact_numbers || settings?.phone || null,
-      logoUrl: settings?.logo_url ?? null,
+      businessName: branding.businessName,
+      businessActivity: branding.businessActivity,
+      address: branding.address,
+      phone: branding.phone,
+      logoUrl: branding.logoUrl,
+      marketingSlogan: branding.marketingSlogan,
+      currency,
+      paymentMethod: paymentTerms === "cash" ? "نقدي" : paymentTerms === "credit" ? "آجل" : "شبكة",
+      notes: notes || null,
       showLocation,
-      items: cart.map((item) => ({
+      items: effectiveCart.map((item) => ({
         name: item.product.name,
         unit: item.unitName,
         bonusQty: item.bonusQty,
@@ -637,10 +753,10 @@ function SalesInvoiceScreen() {
             )
           : null,
       })),
-      subtotal: totals.subtotal,
-      discount: totals.discount,
-      tax: totals.tax,
-      total: totals.total,
+      subtotal: displayTotals.subtotal,
+      discount: displayTotals.discount,
+      tax: displayTotals.tax,
+      total: displayTotals.total,
     };
   }
 
@@ -764,7 +880,16 @@ function SalesInvoiceScreen() {
       toast.error(`أكمل المدفوعات؛ المتبقي ${splitRemaining.toFixed(2)}`);
       return;
     }
-    if (!splitMode && collected && (receivedAmountYer ?? totals.total) < totals.total) {
+    if (!splitMode && collected && negotiation.status === "below_min") {
+      toast.error("المبلغ المستلم أقل من أقل شريحة سعر");
+      return;
+    }
+    if (
+      !splitMode &&
+      collected &&
+      receivedAmountYer !== null &&
+      (!Number.isFinite(receivedAmountYer) || receivedAmountYer + 0.0001 < displayTotals.total)
+    ) {
       toast.error("المبلغ المستلم أقل من إجمالي الفاتورة");
       return;
     }
@@ -780,6 +905,16 @@ function SalesInvoiceScreen() {
         );
         return;
       }
+    }
+    if (!selectedCustomer) {
+      const confirmed = await confirmAction({
+        title: "تنبيه: لم يتم تحديد عميل",
+        description: "لم يتم اختيار عميل لهذه الفاتورة. هل تريد الترحيل كعميل نقدي؟",
+        confirmLabel: "تأكيد والترحيل كعميل نقدي",
+        cancelLabel: "إلغاء وتحديد عميل",
+        variant: "warning",
+      });
+      if (!confirmed) return;
     }
     postingRef.current = true;
     setIsPosting(true);
@@ -814,7 +949,7 @@ function SalesInvoiceScreen() {
       } else {
         toast.success(`تم الترحيل - فاتورة #${invNum}`);
         setLastPostedInvoice({
-          locations: cart.map((item) => ({
+          locations: effectiveCart.map((item) => ({
             full: invoiceLocation(
               item.product,
               item.warehouseId,
@@ -832,28 +967,38 @@ function SalesInvoiceScreen() {
               false,
             ),
           })),
-          pdf: {
-            number: String(invNum),
-            date: invoiceDate,
-            customer: selectedCustomer?.name || "نقدي",
-            businessName: settings?.business_name || settings?.shop_name || "فاتورة مبيعات",
-            address: settings?.address ?? null,
-            phone: settings?.contact_numbers || settings?.phone || null,
-            logoUrl: settings?.logo_url ?? null,
-            items: cart.map((item) => ({
-              name: item.product.name,
-              unit: item.unitName,
-              bonusQty: item.bonusQty,
-              note: item.note,
-              quantity: item.qty,
-              unitPrice: item.price,
-              total: item.price * item.qty - item.lineDiscountYER,
-            })),
-            subtotal: totals.subtotal,
-            discount: totals.discount,
-            tax: totals.tax,
-            total: totals.total,
-          },
+          pdf: (() => {
+            const branding = extractDocumentBranding(settings, "فاتورة مبيعات");
+            return {
+              number: String(invNum),
+              date: invoiceDate,
+              documentTitle: "فاتورة مبيعات",
+              customer: selectedCustomer?.name || "نقدي",
+              businessName: branding.businessName,
+              businessActivity: branding.businessActivity,
+              address: branding.address,
+              phone: branding.phone,
+              logoUrl: branding.logoUrl,
+              marketingSlogan: branding.marketingSlogan,
+              currency,
+              paymentMethod:
+                paymentTerms === "cash" ? "نقدي" : paymentTerms === "credit" ? "آجل" : "شبكة",
+              notes: notes || null,
+              items: effectiveCart.map((item) => ({
+                name: item.product.name,
+                unit: item.unitName,
+                bonusQty: item.bonusQty,
+                note: item.note,
+                quantity: item.qty,
+                unitPrice: item.price,
+                total: item.price * item.qty - item.lineDiscountYER,
+              })),
+              subtotal: displayTotals.subtotal,
+              discount: displayTotals.discount,
+              tax: displayTotals.tax,
+              total: displayTotals.total,
+            };
+          })(),
         });
         if (printAfterPosting) printInvoice(invId, invNum);
         await reload();
@@ -900,82 +1045,85 @@ function SalesInvoiceScreen() {
   }
 
   function printInvoice(invId: string, num: string) {
-    const win = window.open("", "_blank", "width=800,height=1000");
+    const win = window.open("", "_blank", "width=840,height=1020");
     if (!win) {
       toast.error("تعذر فتح نافذة الطباعة؛ السماح بالنوافذ المنبثقة لهذا الموقع");
       return;
     }
-    win.document.write(`
-      <html dir="rtl"><head><meta charset="UTF-8"><style>
-        body{font-family:Arial,sans-serif;font-size:12px;padding:20px;margin:0}
-        .header{display:flex;justify-content:space-between;margin-bottom:20px}
-        .title{font-size:24px;font-weight:bold;color:#1a1a2e}
-        .info{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:20px;font-size:11px}
-        table{width:100%;border-collapse:collapse;margin-bottom:20px;font-size:11px}
-        th,td{border:1px solid #ddd;padding:6px;text-align:right}
-        th{background:#f3f4f6}
-        .totals{width:300px;margin-left:auto;font-size:12px}
-        .totals tr td{padding:4px 8px}
-        .totals .total-row{font-weight:bold;font-size:14px;background:#f3f4f6}
-        @media print{body{padding:0}button{display:none}}
-      </style></head><body>
-        <div class="header">
-          <div><div class="title">فاتورة مبيعات</div><div>#${escapePrint(num)}</div></div>
-          <div style="text-align:left">${new Date().toLocaleString("ar-SA")}</div>
-        </div>
-        <div class="info">
-          <div><b>العميل:</b> ${escapePrint(selectedCustomer?.name || "نقدي")}</div>
-          <div><b>المندوب:</b> ${escapePrint(reps.find((r) => r.id === selectedRep)?.name || "-")}</div>
-          <div><b>المستودع:</b> ${escapePrint(warehouses.find((w) => w.id === selectedWarehouse)?.name || "-")}</div>
-          <div><b>التاريخ:</b> ${escapePrint(invoiceDate)}</div>
-          <div><b>الاستحقاق:</b> ${escapePrint(dueDate || "-")}</div>
-          <div><b>الشروط:</b> ${paymentTerms === "cash" ? "نقدي" : paymentTerms === "credit" ? "آجل" : "شبكة"}</div>
-          <div><b>العملة:</b> ${escapePrint(currency)} (${exchangeRate})</div>
-        </div>
-        <table>
-          <thead><tr><th>#</th><th>الصنف</th><th>المستودع</th>${canField("shelf") ? "<th>الرف</th>" : ""}<th>الوحدة</th><th>الكمية</th><th>السعر</th><th>خصم%</th><th>خصم</th><th>الإجمالي</th></tr></thead>
-          <tbody>
-            ${cart
-              .map(
-                (item, idx) => `
-              <tr>
-                <td>${idx + 1}</td>
-                <td>${escapePrint(item.product.name)}${item.note ? "<br><small>" + escapePrint(item.note) + "</small>" : ""}</td>
-                <td>${escapePrint(warehouses.find((w) => w.id === item.warehouseId)?.name ?? "—")}</td>
-                ${canField("shelf") ? `<td>${escapePrint(shelfLocation(item.product, item.warehouseId, shelfStock, true, canField("quantity")) ?? "—")}</td>` : ""}
-                <td>${escapePrint(item.unitName)}</td>
-                <td>${item.qty}</td>
-                <td>${item.price.toFixed(2)}</td>
-                <td>${item.lineDiscountPct}%</td>
-                <td>${item.lineDiscountYER.toFixed(2)}</td>
-                <td>${(item.price * item.qty - item.lineDiscountYER).toFixed(2)}</td>
-              </tr>
-            `,
-              )
-              .join("")}
-          </tbody>
-        </table>
-        <table class="totals">
-          <tr><td>المجموع</td><td>${totals.subtotal.toFixed(2)}</td></tr>
-          <tr><td>الخصم</td><td>-${totals.discount.toFixed(2)}</td></tr>
-          <tr><td>الضريبة (${taxRate}%)</td><td>${totals.tax.toFixed(2)}</td></tr>
-          <tr class="total-row"><td>الإجمالي</td><td>${totals.total.toFixed(2)}</td></tr>
-        </table>
-        ${
-          splitMode && splitRemaining >= 0
-            ? `<table class="totals"><tr><td colspan="2" class="total-row">الدفع المتعدد</td></tr>${splitPayments
-                .filter((p) => Number(p.amount) > 0)
-                .map(
-                  (p) =>
-                    `<tr><td>${escapePrint(p.method)}</td><td>${(Number(p.amount) || 0).toFixed(2)}</td></tr>`,
-                )
-                .join("")}</table>`
-            : ""
-        }
-        ${notes ? `<div><b>ملاحظات:</b> ${escapePrint(notes)}</div>` : ""}
-        <script>window.onload=()=>{window.print()}</script>
-      </body></html>
-    `);
+    const branding = extractDocumentBranding(settings, "فاتورة مبيعات");
+    const showShelf = canField("shelf");
+    const columns: Array<{ label: string; align?: "right" | "center" | "left" }> = [
+      { label: "#", align: "center" },
+      { label: "الصنف", align: "right" },
+      { label: "المستودع", align: "right" },
+      ...(showShelf ? [{ label: "الرف", align: "center" as const }] : []),
+      { label: "الوحدة", align: "center" },
+      { label: "الكمية", align: "center" },
+      { label: "السعر", align: "left" },
+      { label: "خصم%", align: "center" },
+      { label: "خصم", align: "left" },
+      { label: "الإجمالي", align: "left" },
+    ];
+    const rows = effectiveCart.map((item, idx) => [
+      idx + 1,
+      item.note ? `${item.product.name}\n${item.note}` : item.product.name,
+      warehouses.find((w) => w.id === item.warehouseId)?.name ?? "—",
+      ...(showShelf
+        ? [
+            shelfLocation(item.product, item.warehouseId, shelfStock, true, canField("quantity")) ??
+              "—",
+          ]
+        : []),
+      item.unitName,
+      item.qty,
+      item.price.toFixed(2),
+      `${item.lineDiscountPct}%`,
+      item.lineDiscountYER.toFixed(2),
+      (item.price * item.qty - item.lineDiscountYER).toFixed(2),
+    ]);
+    const splitHtml =
+      splitMode && splitRemaining >= 0
+        ? `<div class="note-box"><strong>الدفع المتعدد:</strong> ${splitPayments
+            .filter((p) => Number(p.amount) > 0)
+            .map((p) => `${escapePrint(p.method)}: ${(Number(p.amount) || 0).toFixed(2)}`)
+            .join(" | ")}</div>`
+        : "";
+    const html = renderBrandedA4DocumentHtml({
+      title: "فاتورة مبيعات",
+      number: num,
+      accent: "navy",
+      branding,
+      metaItems: [
+        { label: "العميل", value: selectedCustomer?.name || "نقدي" },
+        { label: "المندوب", value: reps.find((r) => r.id === selectedRep)?.name || "—" },
+        {
+          label: "المستودع",
+          value: warehouses.find((w) => w.id === selectedWarehouse)?.name || "—",
+        },
+        { label: "تاريخ الفاتورة", value: invoiceDate },
+        { label: "تاريخ الاستحقاق", value: dueDate || "—" },
+        {
+          label: "الشروط والعملة",
+          value: `${paymentTerms === "cash" ? "نقدي" : paymentTerms === "credit" ? "آجل" : "شبكة"} · ${currency} (${exchangeRate})`,
+        },
+      ],
+      columns,
+      rows,
+      totals: [
+        { label: "المجموع", value: `${displayTotals.subtotal.toFixed(2)} ${currency}` },
+        { label: "الخصم", value: `-${displayTotals.discount.toFixed(2)} ${currency}` },
+        { label: `الضريبة (${taxRate}%)`, value: `${displayTotals.tax.toFixed(2)} ${currency}` },
+        {
+          label: "الإجمالي المستحق",
+          value: `${displayTotals.total.toFixed(2)} ${currency}`,
+          highlight: true,
+        },
+      ],
+      extraSectionHtml: splitHtml,
+      notes: notes || null,
+      signatures: ["توقيع المحاسب / البائع", "توقيع المستلم / العميل"],
+    });
+    win.document.write(html);
     win.document.close();
   }
 
@@ -1570,7 +1718,7 @@ function SalesInvoiceScreen() {
                         splitBalanced ? "text-success" : "text-destructive",
                       )}
                     >
-                      المدفوع {splitTotal.toFixed(2)} · الإجمالي {totals.total.toFixed(2)} ·{" "}
+                      المدفوع {splitTotal.toFixed(2)} · الإجمالي {displayTotals.total.toFixed(2)} ·{" "}
                       {splitRemaining < 0 ? "الزيادة كدخل إضافي" : "المتبقي"}{" "}
                       {Math.abs(splitRemaining).toFixed(2)}
                     </div>
@@ -1648,11 +1796,28 @@ function SalesInvoiceScreen() {
                       dir="ltr"
                       className="rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-bold text-primary tabular-nums"
                     >
-                      {formatMoney(totals.total)}
+                      {formatMoney(displayTotals.total)}
                     </span>
                   )}
                 </h2>
-                <span className="text-[11px] text-muted-foreground">المبالغ بالريال اليمني</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => switchPriceTier("next")}
+                    className="h-7 gap-1.5 rounded-md border-primary/40 bg-primary/10 px-2 text-xs font-semibold text-primary hover:bg-primary/20"
+                    title="تبديل شريحة السعر (F6 / Shift+F6)"
+                    aria-label={`تبديل شريحة السعر - الحالية ${getPriceTierLabel(activeTier)}`}
+                  >
+                    <Tag className="size-3.5" />
+                    <span>الشريحة: {getPriceTierLabel(activeTier)}</span>
+                    <kbd className="rounded border border-primary/30 bg-background px-1 font-mono text-[10px]">
+                      F6
+                    </kbd>
+                  </Button>
+                  <span className="text-[11px] text-muted-foreground">المبالغ بالريال اليمني</span>
+                </div>
               </div>
 
               {/* Unified Item Entry Toolbar */}
@@ -1772,185 +1937,198 @@ function SalesInvoiceScreen() {
                         </TableCell>
                       </TableRow>
                     ) : (
-                      cart.map((item, idx) => (
-                        <TableRow
-                          key={item.id}
-                          className="align-top transition-colors even:bg-muted/20 hover:bg-primary/5"
-                        >
-                          <TableCell className="text-center font-medium text-muted-foreground tabular-nums">
-                            {idx + 1}
-                          </TableCell>
-                          <TableCell>
-                            <div className="font-semibold text-foreground">{item.product.name}</div>
-                            <div className="text-[11px] text-muted-foreground">
-                              {item.product.code}
-                            </div>
-                            {item.note && (
-                              <div className="text-[11px] text-muted-foreground">{item.note}</div>
-                            )}
-                          </TableCell>
-                          {canField("shelf") && (
-                            <TableCell className="text-muted-foreground">
-                              {shelfLocation(
-                                item.product,
-                                item.warehouseId,
-                                shelfStock,
-                                true,
-                                canField("quantity"),
-                              ) ?? "—"}
+                      cart.map((item, idx) => {
+                        const effectiveItem = effectiveCart[idx] ?? item;
+                        return (
+                          <TableRow
+                            key={item.id}
+                            className="align-top transition-colors even:bg-muted/20 hover:bg-primary/5"
+                          >
+                            <TableCell className="text-center font-medium text-muted-foreground tabular-nums">
+                              {idx + 1}
                             </TableCell>
-                          )}
-                          <TableCell>
-                            <SaleLineWarehouse
-                              productName={item.product.name}
-                              productId={item.product.id}
-                              warehouseId={item.warehouseId}
-                              warehouses={warehouses}
-                              qty={qty}
-                              canSeeQuantity={canField("quantity")}
-                              onChange={(warehouseId) => updateLine(item.id, { warehouseId })}
-                            />
-                          </TableCell>
-                          <TableCell>
-                            <Select
-                              value={item.unitName}
-                              onValueChange={(v) => {
-                                const basePrice =
-                                  getPriceByKey(item.product, item.tier) ?? item.product.price;
-                                updateLine(item.id, {
-                                  unitName: v,
-                                  price: basePrice * warehouseUnitFactor(item.product, v),
-                                });
-                              }}
-                            >
-                              <SelectTrigger
-                                aria-label={`وحدة الصنف ${item.product.name}`}
-                                className="h-8 w-full text-xs"
-                              >
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value={item.product.unit}>
-                                  {item.product.unit}
-                                </SelectItem>
-                                {units.map((u) => (
-                                  <SelectItem key={u.id} value={u.name}>
-                                    {u.name}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </TableCell>
-                          <TableCell>
-                            <Input
-                              type="number"
-                              min="1"
-                              step="1"
-                              aria-label={`الكمية ${item.product.name}`}
-                              value={item.qty}
-                              onChange={(e) => {
-                                const n = Number(e.target.value) || 1;
-                                updateLine(item.id, { qty: n });
-                              }}
-                              className="h-8 w-full min-w-16 text-center text-xs font-bold tabular-nums"
-                            />
-                          </TableCell>
-                          <TableCell>
-                            <div className="space-y-1">
+                            <TableCell>
+                              <div className="font-semibold text-foreground">
+                                {item.product.name}
+                              </div>
+                              <div className="text-[11px] text-muted-foreground">
+                                {item.product.code}
+                              </div>
+                              {item.note && (
+                                <div className="text-[11px] text-muted-foreground">{item.note}</div>
+                              )}
+                            </TableCell>
+                            {canField("shelf") && (
+                              <TableCell className="text-muted-foreground">
+                                {shelfLocation(
+                                  item.product,
+                                  item.warehouseId,
+                                  shelfStock,
+                                  true,
+                                  canField("quantity"),
+                                ) ?? "—"}
+                              </TableCell>
+                            )}
+                            <TableCell>
+                              <SaleLineWarehouse
+                                productName={item.product.name}
+                                productId={item.product.id}
+                                warehouseId={item.warehouseId}
+                                warehouses={warehouses}
+                                qty={qty}
+                                canSeeQuantity={canField("quantity")}
+                                onChange={(warehouseId) => updateLine(item.id, { warehouseId })}
+                              />
+                            </TableCell>
+                            <TableCell>
                               <Select
-                                value={item.tier}
+                                value={item.unitName}
                                 onValueChange={(v) => {
-                                  const newTier = v as PriceKey;
-                                  const basePrice = getPriceByKey(item.product, newTier);
-                                  if (basePrice == null) return;
+                                  const basePrice =
+                                    getPriceByKey(item.product, item.tier) ?? item.product.price;
                                   updateLine(item.id, {
-                                    tier: newTier,
-                                    price:
-                                      basePrice * warehouseUnitFactor(item.product, item.unitName),
+                                    unitName: v,
+                                    price: basePrice * warehouseUnitFactor(item.product, v),
                                   });
                                 }}
                               >
                                 <SelectTrigger
-                                  aria-label={`شريحة سعر الصنف ${item.product.name}`}
-                                  className="h-7 w-full text-[11px]"
+                                  aria-label={`وحدة الصنف ${item.product.name}`}
+                                  className="h-8 w-full text-xs"
                                 >
                                   <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                  {PRICE_TIERS.map((t) => (
-                                    <SelectItem key={t.key} value={t.key}>
-                                      {t.label}
+                                  <SelectItem value={item.product.unit}>
+                                    {item.product.unit}
+                                  </SelectItem>
+                                  {units.map((u) => (
+                                    <SelectItem key={u.id} value={u.name}>
+                                      {u.name}
                                     </SelectItem>
                                   ))}
                                 </SelectContent>
                               </Select>
+                            </TableCell>
+                            <TableCell>
                               <Input
                                 type="number"
-                                step="0.01"
-                                aria-label={`سعر الوحدة ${item.product.name}`}
-                                value={item.price}
-                                min={getMinimumSalePrice(item.product, item.unitName)}
+                                min="1"
+                                step="1"
+                                aria-label={`الكمية ${item.product.name}`}
+                                value={item.qty}
+                                onChange={(e) => {
+                                  const n = Number(e.target.value) || 1;
+                                  updateLine(item.id, { qty: n });
+                                }}
+                                className="h-8 w-full min-w-16 text-center text-xs font-bold tabular-nums"
+                              />
+                            </TableCell>
+                            <TableCell>
+                              <div className="space-y-1">
+                                <Select
+                                  value={effectiveItem.tier}
+                                  onValueChange={(v) => {
+                                    const newTier = v as PriceKey;
+                                    const resolved = resolveProductTierPrice(
+                                      item.product,
+                                      newTier,
+                                      item.unitName,
+                                    );
+                                    updateLine(item.id, {
+                                      tier: resolved.tier,
+                                      price: resolved.unitPrice,
+                                    });
+                                  }}
+                                >
+                                  <SelectTrigger
+                                    aria-label={`شريحة سعر الصنف ${item.product.name}`}
+                                    className="h-7 w-full text-[11px]"
+                                  >
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {PRICE_TIERS.map((t) => (
+                                      <SelectItem key={t.key} value={t.key}>
+                                        {t.label}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                                <Input
+                                  type="number"
+                                  step="0.01"
+                                  aria-label={`سعر الوحدة ${item.product.name}`}
+                                  value={effectiveItem.price}
+                                  min={getMinimumSalePrice(item.product, item.unitName)}
+                                  onChange={(e) => {
+                                    const n = Number(e.target.value) || 0;
+                                    updateLine(item.id, { price: n });
+                                  }}
+                                  className="h-8 w-full min-w-20 text-center text-xs font-bold tabular-nums"
+                                  readOnly={!canAction("sales.override_price")}
+                                />
+                                {warehouseUnitFactor(item.product, item.unitName) > 1 && (
+                                  <p className="text-[10px] text-muted-foreground tabular-nums">
+                                    {item.unitName}: {effectiveItem.price.toFixed(2)} ·{" "}
+                                    {item.product.unit}:{" "}
+                                    {(
+                                      effectiveItem.price /
+                                      warehouseUnitFactor(item.product, item.unitName)
+                                    ).toFixed(2)}
+                                  </p>
+                                )}
+                                <PriceTierHint
+                                  product={item.product}
+                                  currentPrice={effectiveItem.price}
+                                  activeTier={effectiveItem.tier}
+                                  factor={warehouseUnitFactor(item.product, item.unitName)}
+                                  adjustedByAmount={negotiation.status === "adjusted"}
+                                />
+                              </div>
+                            </TableCell>
+                            <TableCell>
+                              <Input
+                                type="number"
+                                min="0"
+                                max="100"
+                                step="0.1"
+                                aria-label={`نسبة الخصم ${item.product.name}`}
+                                value={item.lineDiscountPct}
                                 onChange={(e) => {
                                   const n = Number(e.target.value) || 0;
-                                  updateLine(item.id, { price: n });
+                                  updateLine(item.id, { lineDiscountPct: n });
                                 }}
-                                className="h-8 w-full min-w-20 text-center text-xs font-bold tabular-nums"
-                                readOnly={!canAction("sales.override_price")}
+                                className="h-8 w-full min-w-16 text-center text-xs font-bold tabular-nums"
                               />
-                              {warehouseUnitFactor(item.product, item.unitName) > 1 && (
-                                <p className="text-[10px] text-muted-foreground tabular-nums">
-                                  {item.unitName}: {item.price.toFixed(2)} · {item.product.unit}:{" "}
-                                  {(
-                                    item.price / warehouseUnitFactor(item.product, item.unitName)
-                                  ).toFixed(2)}
-                                </p>
-                              )}
-                              <PriceTierHint
-                                product={item.product}
-                                currentPrice={item.price}
-                                activeTier={item.tier}
-                                factor={warehouseUnitFactor(item.product, item.unitName)}
-                              />
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            <Input
-                              type="number"
-                              min="0"
-                              max="100"
-                              step="0.1"
-                              aria-label={`نسبة الخصم ${item.product.name}`}
-                              value={item.lineDiscountPct}
-                              onChange={(e) => {
-                                const n = Number(e.target.value) || 0;
-                                updateLine(item.id, { lineDiscountPct: n });
-                              }}
-                              className="h-8 w-full min-w-16 text-center text-xs font-bold tabular-nums"
-                            />
-                          </TableCell>
-                          <TableCell dir="ltr" className="text-end font-medium tabular-nums">
-                            {item.lineDiscountYER.toFixed(2)}
-                          </TableCell>
-                          <TableCell
-                            dir="ltr"
-                            className="text-end font-bold text-primary tabular-nums"
-                          >
-                            {(item.price * item.qty - item.lineDiscountYER).toFixed(2)}
-                          </TableCell>
-                          <TableCell>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => removeLine(item.id)}
-                              className="size-7 text-muted-foreground hover:bg-danger-soft hover:text-destructive"
-                              aria-label={`حذف ${item.product.name}`}
-                              title="حذف الصنف"
+                            </TableCell>
+                            <TableCell dir="ltr" className="text-end font-medium tabular-nums">
+                              {effectiveItem.lineDiscountYER.toFixed(2)}
+                            </TableCell>
+                            <TableCell
+                              dir="ltr"
+                              className="text-end font-bold text-primary tabular-nums"
                             >
-                              <Trash2 className="size-3.5" />
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      ))
+                              {(
+                                effectiveItem.price * item.qty -
+                                effectiveItem.lineDiscountYER
+                              ).toFixed(2)}
+                            </TableCell>
+                            <TableCell>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => removeLine(item.id)}
+                                className="size-7 text-muted-foreground hover:bg-danger-soft hover:text-destructive"
+                                aria-label={`حذف ${item.product.name}`}
+                                title="حذف الصنف"
+                              >
+                                <Trash2 className="size-3.5" />
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })
                     )}
                   </TableBody>
                   <TableFooter>
@@ -1961,20 +2139,22 @@ function SalesInvoiceScreen() {
                       >
                         إجمالي الأصناف قبل الضريبة
                         <span className="ms-2 font-normal text-muted-foreground tabular-nums">
-                          (المجموع: {totals.subtotal.toFixed(2)})
+                          (المجموع: {displayTotals.subtotal.toFixed(2)})
                         </span>
                       </TableCell>
                       <TableCell
                         dir="ltr"
                         className="text-end font-semibold text-success tabular-nums"
                       >
-                        {totals.discount > 0 ? `-${totals.discount.toFixed(2)}` : "0.00"}
+                        {displayTotals.discount > 0
+                          ? `-${displayTotals.discount.toFixed(2)}`
+                          : "0.00"}
                       </TableCell>
                       <TableCell
                         dir="ltr"
                         className="text-end text-sm font-bold text-primary tabular-nums"
                       >
-                        {totals.taxable.toFixed(2)}
+                        {displayTotals.taxable.toFixed(2)}
                       </TableCell>
                       <TableCell></TableCell>
                     </TableRow>
@@ -1987,10 +2167,10 @@ function SalesInvoiceScreen() {
           {/* Sticky Summary & Payment Rail */}
           <aside className="min-w-0 space-y-3.5 rounded-lg border border-border bg-card p-3.5 xl:sticky xl:top-16">
             <SalesTotals
-              subtotal={totals.subtotal}
-              discount={totals.discount}
-              tax={totals.tax}
-              total={totals.total}
+              subtotal={displayTotals.subtotal}
+              discount={displayTotals.discount}
+              tax={displayTotals.tax}
+              total={displayTotals.total}
               count={cart.length}
             />
 
@@ -2020,7 +2200,7 @@ function SalesInvoiceScreen() {
               <p className="text-[11px] text-muted-foreground">
                 الضريبة المحسوبة:{" "}
                 <span dir="ltr" className="font-medium text-foreground tabular-nums">
-                  {formatMoney(totals.tax)}
+                  {formatMoney(displayTotals.tax)}
                 </span>{" "}
                 (على الصافي بعد الخصم)
               </p>
@@ -2055,7 +2235,7 @@ function SalesInvoiceScreen() {
                     {(splitMode
                       ? splitTotal
                       : collected
-                        ? (receivedAmountYer ?? totals.total)
+                        ? (receivedAmountYer ?? displayTotals.total)
                         : 0
                     ).toFixed(2)}
                   </dd>
@@ -2064,17 +2244,29 @@ function SalesInvoiceScreen() {
 
               {!splitMode && collected && (
                 <div className="space-y-1.5 pt-1">
-                  <Label htmlFor="invoice-received-amount" className="text-xs font-medium">
-                    المبلغ المستلم / ر.ي
-                  </Label>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="invoice-received-amount" className="text-xs font-medium">
+                      المبلغ المستلم / ر.ي
+                    </Label>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-6 rounded border-info/40 bg-info-soft px-2 text-[11px] font-semibold text-info hover:bg-info/20"
+                      onClick={() => setReceivedAmountYer(totals.total)}
+                      disabled={!cart.length}
+                    >
+                      المبلغ كاملًا
+                    </Button>
+                  </div>
                   <Input
                     id="invoice-received-amount"
                     type="number"
-                    min={totals.total}
+                    min={cart.length ? negotiation.minTotal : 0}
                     step="0.01"
                     ref={receivedRef}
                     value={receivedAmountYer ?? ""}
-                    placeholder={totals.total.toFixed(2)}
+                    placeholder={displayTotals.total.toFixed(2)}
                     onChange={(event) =>
                       setReceivedAmountYer(
                         event.target.value === "" ? null : event.target.valueAsNumber,
@@ -2088,11 +2280,35 @@ function SalesInvoiceScreen() {
                     }}
                     className="h-10 text-center text-base font-bold tabular-nums"
                   />
-                  {receivedAmountYer !== null && receivedAmountYer > totals.total && (
-                    <p className="text-[11px] text-success">
-                      الزيادة تُسجل دخلًا إضافيًا ولا تظهر في مستند العميل.
-                    </p>
+                  {cart.length > 0 && negotiation.minTotal < totals.total && (
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                      <span>الحد الأدنى (أقل شريحة سعر):</span>
+                      <span dir="ltr" className="font-semibold text-foreground tabular-nums">
+                        {negotiation.minTotal.toFixed(2)}
+                      </span>
+                    </div>
                   )}
+                  {negotiation.status === "adjusted" && (
+                    <div className="flex items-center justify-between gap-2 rounded-md bg-info-soft px-2.5 py-1.5 text-xs font-semibold text-info">
+                      <span>احتساب تلقائي حسب المبلغ المستلم</span>
+                      <span>الشريحة: {negotiatedTierSummary}</span>
+                    </div>
+                  )}
+                  {negotiation.status === "below_min" && (
+                    <div className="flex items-center justify-between gap-2 rounded-md bg-danger-soft px-2.5 py-1.5 text-xs font-semibold text-destructive">
+                      <span>المبلغ أقل من أقل شريحة سعر</span>
+                      <span dir="ltr" className="tabular-nums">
+                        {negotiation.shortfallToMin.toFixed(2)}
+                      </span>
+                    </div>
+                  )}
+                  {negotiation.status !== "below_min" &&
+                    receivedAmountYer !== null &&
+                    receivedAmountYer > displayTotals.total && (
+                      <p className="text-[11px] text-success">
+                        الزيادة تُسجل دخلًا إضافيًا ولا تظهر في مستند العميل.
+                      </p>
+                    )}
                 </div>
               )}
 
@@ -2100,7 +2316,7 @@ function SalesInvoiceScreen() {
                 <div className="flex items-center justify-between gap-2 rounded-md border border-warning/30 bg-warning-soft px-2.5 py-2 text-xs font-semibold text-warning-foreground">
                   <span>المتبقي المستحق</span>
                   <span dir="ltr" className="tabular-nums">
-                    {(splitMode ? splitRemaining : totals.total).toFixed(2)}
+                    {(splitMode ? splitRemaining : displayTotals.total).toFixed(2)}
                   </span>
                 </div>
               )}
@@ -2115,7 +2331,9 @@ function SalesInvoiceScreen() {
                     : "bg-success text-success-foreground hover:bg-success/90",
                 )}
                 onClick={postAndPrint}
-                disabled={isPosting || !cart.length || (splitMode && !splitBalanced)}
+                disabled={
+                  isPosting || !cart.length || !canSubmitPayment || (splitMode && !splitBalanced)
+                }
               >
                 <CheckCircle2 className="size-4" />
                 {isPosting ? "جارٍ الترحيل…" : "ترحيل الفاتورة وطباعة"}
@@ -2124,10 +2342,20 @@ function SalesInvoiceScreen() {
                 variant="outline"
                 className="h-8 w-full rounded-md border-primary/45 bg-secondary text-xs font-semibold text-primary shadow-2xs hover:bg-primary hover:text-primary-foreground"
                 onClick={postOnly}
-                disabled={isPosting || !cart.length || (splitMode && !splitBalanced)}
+                disabled={
+                  isPosting || !cart.length || !canSubmitPayment || (splitMode && !splitBalanced)
+                }
+                title="ترحيل بدون طباعة (F9)"
+                aria-keyshortcuts="F9"
               >
                 <CheckCircle2 className="size-3.5" />
-                ترحيل بدون طباعة
+                <span>ترحيل بدون طباعة</span>
+                <kbd
+                  aria-hidden="true"
+                  className="ms-1 rounded border border-current/25 bg-background/60 px-1 py-0.5 font-mono text-[10px] leading-none"
+                >
+                  F9
+                </kbd>
               </Button>
               <div className="grid grid-cols-2 gap-1.5 pt-0.5">
                 <Button

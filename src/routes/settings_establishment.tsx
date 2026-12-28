@@ -1,7 +1,17 @@
 import { SettingsNav } from "@/components/SettingsNav";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Building2, Loader2, Save } from "lucide-react";
+import {
+  Building2,
+  CheckCircle2,
+  HelpCircle,
+  Image as ImageIcon,
+  Loader2,
+  Save,
+  Sparkles,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { useInventory } from "@/hooks/use-inventory";
@@ -11,6 +21,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  isDataImageUrl,
+  isLocalPublicImageUrl,
+  isRemoteHttpImageUrl,
+  resizeImageToDataUrl,
+} from "@/lib/image-uploader";
 
 export const Route = createFileRoute("/settings_establishment")({
   head: () => ({
@@ -31,9 +47,14 @@ function SettingsEstablishmentPage() {
   const { can, canAction } = useAuth();
   const canWrite = can("admin") && canAction("settings.manage");
   const { reload } = useInventory();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [showLogoHelp, setShowLogoHelp] = useState(false);
+
   const [shopName, setShopName] = useState("");
   const [phone, setPhone] = useState("");
   const [businessName, setBusinessName] = useState("");
@@ -76,6 +97,21 @@ function SettingsEstablishmentPage() {
     void load();
   }, [load]);
 
+  async function handleFilePick(file?: File) {
+    if (!file) return;
+    setUploading(true);
+    try {
+      const dataUrl = await resizeImageToDataUrl(file, 480);
+      setLogoUrl(dataUrl);
+      toast.success("تم اختيار وضبط صورة الشعار بنجاح؛ اضغط حفظ لاعتمادها");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "تعذر تجهيز صورة الشعار");
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
   async function save(e: FormEvent) {
     e.preventDefault();
     if (busy || loadError) return;
@@ -112,13 +148,23 @@ function SettingsEstablishmentPage() {
     void load();
   }
 
+  const logoTypeLabel = isDataImageUrl(logoUrl)
+    ? "صورة مرفوعة مباشرة (محفوظة في النظام)"
+    : isLocalPublicImageUrl(logoUrl)
+      ? "ملف محلي داخل مجلد public"
+      : isRemoteHttpImageUrl(logoUrl)
+        ? "رابط خارجي عبر الإنترنت"
+        : logoUrl.trim()
+          ? "رابط مخصص"
+          : null;
+
   return (
     <AppShell title="بيانات المنشأة والتسويق" roles={["storekeeper"]}>
       <SettingsNav current="/settings_establishment" />
-      <div className="rounded-xl bg-card p-5 shadow-card max-w-2xl space-y-4">
+      <div className="rounded-xl bg-card p-5 shadow-card max-w-2xl space-y-5">
         <div className="flex items-center gap-2">
           <Building2 className="size-5 text-primary" />
-          <h2 className="font-bold">المنشأة والسطر التسويقي</h2>
+          <h2 className="font-bold text-lg">المنشأة والسطر التسويقي</h2>
         </div>
         {loading ? (
           <Loader2 className="size-6 animate-spin text-muted-foreground" />
@@ -130,7 +176,7 @@ function SettingsEstablishmentPage() {
             </Button>
           </div>
         ) : (
-          <form onSubmit={save} className="space-y-4">
+          <form onSubmit={save} className="space-y-5">
             <div className="space-y-2">
               <Label>اسم المحل (مختصر)</Label>
               <Input value={shopName} onChange={(e) => setShopName(e.target.value)} />
@@ -154,14 +200,173 @@ function SettingsEstablishmentPage() {
               <Label>أرقام التواصل</Label>
               <Input value={contactNumbers} onChange={(e) => setContactNumbers(e.target.value)} />
             </div>
-            <div className="space-y-2">
-              <Label>رابط الشعار (URL)</Label>
-              <Input
-                value={logoUrl}
-                onChange={(e) => setLogoUrl(e.target.value)}
-                placeholder="https://..."
-              />
+
+            {/* Logo upload & preview section */}
+            <div className="space-y-3 rounded-lg border p-4 bg-muted/20">
+              <div className="flex items-center justify-between">
+                <Label className="font-semibold text-sm flex items-center gap-1.5">
+                  <ImageIcon className="size-4 text-primary" />
+                  شعار المنشأة (للفواتير والمستندات المطبوعة)
+                </Label>
+                <button
+                  type="button"
+                  onClick={() => setShowLogoHelp((prev) => !prev)}
+                  className="text-xs text-primary hover:underline flex items-center gap-1"
+                >
+                  <HelpCircle className="size-3.5" />
+                  {showLogoHelp ? "إخفاء الدليل" : "من أين أجلب الروابط؟"}
+                </button>
+              </div>
+
+              {/* Logo preview */}
+              <div className="flex flex-wrap items-center gap-4">
+                <div className="size-24 rounded-lg border-2 border-dashed flex items-center justify-center overflow-hidden bg-background p-1.5 shadow-xs">
+                  {logoUrl.trim() ? (
+                    <img
+                      src={logoUrl.trim()}
+                      alt="معاينة الشعار"
+                      referrerPolicy="no-referrer"
+                      className="max-h-full max-w-full object-contain"
+                      onError={() => toast.error("تعذر تحميل صورة الشعار من الرابط المحدد")}
+                    />
+                  ) : (
+                    <span className="text-xs text-muted-foreground text-center px-1">
+                      لا يوجد شعار
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex-1 min-w-[200px] space-y-2">
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                      className="hidden"
+                      onChange={(e) => void handleFilePick(e.target.files?.[0])}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={uploading || busy}
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      {uploading ? (
+                        <Loader2 className="size-4 animate-spin ml-1.5" />
+                      ) : (
+                        <Upload className="size-4 ml-1.5" />
+                      )}
+                      رفع شعار من الجهاز
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => {
+                        setLogoUrl("/sample-store-logo.png");
+                        toast.info("تم تعيين الشعار التجاري الافتراضي؛ اضغط حفظ لتأكيده");
+                      }}
+                    >
+                      <Sparkles className="size-4 ml-1.5 text-amber-500" />
+                      نموذج جاهز
+                    </Button>
+
+                    {logoUrl.trim() && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="text-destructive hover:text-destructive"
+                        onClick={() => {
+                          setLogoUrl("");
+                          toast.info("تمت إزالة الشعار");
+                        }}
+                      >
+                        <Trash2 className="size-4 ml-1.5" />
+                        إزالة
+                      </Button>
+                    )}
+                  </div>
+
+                  {logoTypeLabel && (
+                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <CheckCircle2 className="size-3.5 text-emerald-600" />
+                      <span>{logoTypeLabel}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Direct URL input */}
+              <div className="space-y-1 pt-1">
+                <span className="text-xs text-muted-foreground">أو أدخل رابط الشعار مباشرة:</span>
+                <Input
+                  value={logoUrl}
+                  onChange={(e) => setLogoUrl(e.target.value)}
+                  placeholder="https://... أو /logo.png أو data:image/..."
+                  className="font-mono text-xs"
+                  dir="ltr"
+                />
+              </div>
+
+              {/* Interactive Help & Guide */}
+              {showLogoHelp && (
+                <div className="rounded-md border border-primary/20 bg-primary/5 p-3.5 text-xs leading-relaxed space-y-2 text-foreground">
+                  <p className="font-semibold text-primary">
+                    💡 طرق إضافة الشعار ومصادر روابط الصور:
+                  </p>
+                  <ol className="list-decimal list-inside space-y-1.5 text-muted-foreground">
+                    <li>
+                      <strong className="text-foreground">الرفع المباشر من جهازك (الأسهل):</strong>{" "}
+                      اضغط على زر <em>"رفع شعار من الجهاز"</em> بالأعلى واختر صورة الشعار من حاسوبك
+                      أو هاتفك (PNG أو JPG). يقوم النظام تلقائياً بضغطها وحفظها في قاعدة البيانات دون
+                      الحاجة لأي موقع وسيط.
+                    </li>
+                    <li>
+                      <strong className="text-foreground">وضع ملف محلي داخل المشروع:</strong> إذا
+                      وضعت صورة في مجلد <code className="font-mono">public/</code> بالمشروع (مثل{" "}
+                      <code className="font-mono">public/logo.png</code>)، يمكنك ببساطة كتابة
+                      الرابط: <code className="font-mono">/logo.png</code>.
+                    </li>
+                    <li>
+                      <strong className="text-foreground">
+                        مواقع استضافة الصور المجانية (للحصول على رابط إنترنت مباشر):
+                      </strong>{" "}
+                      يمكنك رفع صورتك على مواقع مجانية مثل{" "}
+                      <a
+                        href="https://postimages.org"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-primary underline"
+                      >
+                        Postimages.org
+                      </a>{" "}
+                      أو{" "}
+                      <a
+                        href="https://imgbb.com"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-primary underline"
+                      >
+                        ImgBB.com
+                      </a>
+                      ، ثم نسخ <strong>"الرابط المباشر (Direct link)"</strong> الذي ينتهي بامتداد
+                      صورة مثل <code className="font-mono">.png</code> أو{" "}
+                      <code className="font-mono">.jpg</code> ولصقه في حقل الرابط.
+                    </li>
+                    <li>
+                      <strong className="text-foreground">من موقعك أو صفحتك:</strong> افتح صورة
+                      شعارك في المتصفح، واضغط عليها بالزر الأيمن للفأرة ثم اختر{" "}
+                      <em>"نسخ عنوان الصورة (Copy image address)"</em>.
+                    </li>
+                  </ol>
+                </div>
+              )}
             </div>
+
             <div className="space-y-2">
               <Label>عبارات تسويقية (سطر لكل عبارة)</Label>
               <Textarea

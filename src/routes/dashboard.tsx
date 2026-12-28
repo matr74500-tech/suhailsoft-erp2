@@ -239,25 +239,20 @@ function DashboardPage() {
               size="sm"
               className="h-8 text-xs whitespace-nowrap gap-1.5"
               onClick={() => {
-                const rows: string[] = [];
-                rows.push("المؤشر,القيمة");
-                rows.push(`المبيعات,${kpis.sales.toLocaleString("en-US")}`);
-                rows.push(`المرتجعات,${kpis.returns.toLocaleString("en-US")}`);
-                rows.push(`صافي المبيعات,${kpis.netSales.toLocaleString("en-US")}`);
-                rows.push(`المقبوضات,${(collections ?? 0).toLocaleString("en-US")}`);
-                rows.push(`النواقص,${kpis.lowStock}`);
-                const blob = new Blob(
-                  [
-                    "\\uFEFF" +
-                      rows.join(
-                        "\
-",
-                      ),
-                  ],
-                  {
-                    type: "text/csv;charset=utf-8;",
-                  },
-                );
+                const activeSales = selectedSales?.totalSales ?? 0;
+                const activeInvoices = selectedSales?.totalInvoices ?? 0;
+                const avgInvoice = selectedSales?.avgInvoiceValue ?? 0;
+                const rows: string[] = [
+                  "المؤشر,القيمة",
+                  `المبيعات,${activeSales.toLocaleString("en-US")}`,
+                  `عدد الفواتير,${activeInvoices.toLocaleString("en-US")}`,
+                  `متوسط الفاتورة,${avgInvoice.toLocaleString("en-US")}`,
+                  `المقبوضات,${(collections ?? 0).toLocaleString("en-US")}`,
+                  `النواقص,${kpis.lowStockCount}`,
+                ];
+                const blob = new Blob(["\uFEFF" + rows.join("\n")], {
+                  type: "text/csv;charset=utf-8;",
+                });
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement("a");
                 a.href = url;
@@ -327,7 +322,7 @@ function DashboardPage() {
               icon={AlertTriangle}
               tone={
                 kpis.lowStockCount > 0
-                  ? "bg-warning-soft text-warning-foreground"
+                  ? "bg-warning-soft text-warning-foreground dark:text-warning"
                   : "bg-success-soft text-success"
               }
             />
@@ -521,7 +516,7 @@ function DashboardPage() {
                 const Icon = iconMap[activity.type] ?? FileText;
                 const toneMap: Record<string, string> = {
                   sale: "bg-success-soft text-success",
-                  return: "bg-warning-soft text-warning-foreground",
+                  return: "bg-warning-soft text-warning-foreground dark:text-warning",
                   receipt: "bg-info-soft text-info",
                   payment: "bg-destructive/10 text-destructive",
                   expense: "bg-secondary text-primary",
@@ -581,7 +576,7 @@ function DashboardPage() {
                   search={shortcut.search ?? {}}
                   title={shortcut.label}
                   icon={Star}
-                  tone="bg-warning-soft text-warning-foreground"
+                  tone="bg-warning-soft text-warning-foreground dark:text-warning"
                 />
               ))}
             </div>
@@ -608,7 +603,7 @@ function DashboardPage() {
             <h2 className="text-sm font-bold text-foreground">الهدف مقابل الإيراد</h2>
             <span className="text-xs text-muted-foreground tabular-nums">
               {salesTarget > 0
-                ? `${Math.min(100, Math.round((kpis.sales / salesTarget) * 100))}%`
+                ? `${Math.min(100, Math.round(((selectedSales?.totalSales ?? 0) / salesTarget) * 100))}%`
                 : "غير محدد"}
             </span>
           </div>
@@ -618,12 +613,12 @@ function DashboardPage() {
                 <div
                   className="h-full rounded-full bg-primary transition-all duration-500"
                   style={{
-                    width: `${Math.min(100, (kpis.sales / salesTarget) * 100)}%`,
+                    width: `${Math.min(100, ((selectedSales?.totalSales ?? 0) / salesTarget) * 100)}%`,
                   }}
                 />
               </div>
               <div className="flex justify-between text-xs text-muted-foreground tabular-nums">
-                <span>الفعلي: {kpis.sales.toLocaleString("en-US")}</span>
+                <span>الفعلي: {(selectedSales?.totalSales ?? 0).toLocaleString("en-US")}</span>
                 <span>الهدف: {salesTarget.toLocaleString("en-US")}</span>
               </div>
             </div>
@@ -708,7 +703,7 @@ function DashboardPage() {
               search={{}}
               title="التقارير المالية"
               icon={FileText}
-              tone="bg-warning-soft text-warning-foreground"
+              tone="bg-warning-soft text-warning-foreground dark:text-warning"
             />
           )}
         </section>

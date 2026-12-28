@@ -7,24 +7,19 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { CommandPalette } from "@/components/CommandPalette";
 import {
   LogOut,
   Loader2,
   ShieldAlert,
+  Home,
   Search,
   Menu,
   X,
   Keyboard,
   ChevronDown,
   Building2,
+  Check,
   PanelRightClose,
   PanelRightOpen,
   LayoutDashboard,
@@ -46,8 +41,6 @@ import { APP_NAV as NAV, ADMIN_ONLY } from "@/components/app-navigation";
 import { fetchBranches, getCurrentBranchId, setCurrentBranchId, type Branch } from "@/lib/branches";
 import {
   SECTIONS,
-  SECTION_DETAILS,
-  isModuleSectionId,
   sectionForPath,
   sectionHubPath,
   accountingSubgroup,
@@ -115,7 +108,7 @@ export function AppShellFn(props: AppShellProps) {
     return window.matchMedia("(min-width: 1024px)").matches;
   });
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [branchMenuOpen, setBranchMenuOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [branchesLoading, setBranchesLoading] = useState(true);
@@ -154,7 +147,7 @@ export function AppShellFn(props: AppShellProps) {
     if (prevPath.current !== location.pathname) {
       prevPath.current = location.pathname;
       setNavOpen(false);
-      setSwitcherOpen(false);
+      setBranchMenuOpen(false);
       setExpandedGroups((current) => [...new Set([...current, sectionForPath(location.pathname)])]);
     }
   }, [location.pathname]);
@@ -180,9 +173,6 @@ export function AppShellFn(props: AppShellProps) {
       if (key === "h") {
         e.preventDefault();
         void navigate({ to: "/" });
-      } else if (key === "m") {
-        e.preventDefault();
-        setSwitcherOpen((open) => !open);
       } else if (key === "b") {
         e.preventDefault();
         setSidebarCollapsed((c) => !c);
@@ -620,26 +610,26 @@ export function AppShellFn(props: AppShellProps) {
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="no-print sticky top-0 z-30 print:hidden">
           <OfflineBanner />
-          <header className="flex min-h-14 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5 md:flex-nowrap md:px-5">
-            {/* Start Zone: Drawer/Collapse + App Switcher ⊞ + Clickable Breadcrumb */}
-            <div className="flex min-w-0 items-center gap-1.5">
+          <header className="flex h-12 items-center justify-between gap-2 border-b border-border/80 bg-card/90 px-2 backdrop-blur-md md:px-4">
+            {/* Start Zone: Drawer/Collapse + Minimal Title/Breadcrumb */}
+            <div className="flex min-w-0 shrink-0 items-center gap-1.5">
               <Button
-                variant="outline"
+                variant="ghost"
                 size="icon"
                 onClick={() => setNavOpen((open) => !open)}
-                className="size-9 shrink-0 rounded-md lg:hidden"
+                className="size-9 shrink-0 rounded-lg text-foreground hover:bg-muted lg:hidden"
                 aria-expanded={navOpen}
                 aria-controls="erp-navigation"
                 aria-label="فتح القائمة"
                 title="فتح القائمة"
               >
-                <Menu className="size-4" />
+                <Menu className="size-5" />
               </Button>
               <Button
                 variant="ghost"
                 size="icon"
                 onClick={() => setSidebarCollapsed((c) => !c)}
-                className="hidden size-8 shrink-0 rounded-md text-muted-foreground hover:text-foreground lg:inline-flex"
+                className="hidden size-9 shrink-0 rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground lg:inline-flex"
                 aria-label={sidebarCollapsed ? "توسيع القائمة الجانبية" : "طي القائمة الجانبية"}
                 title={
                   sidebarCollapsed
@@ -648,86 +638,32 @@ export function AppShellFn(props: AppShellProps) {
                 }
               >
                 {sidebarCollapsed ? (
-                  <PanelRightOpen className="size-4" />
+                  <PanelRightOpen className="size-[18px]" />
                 ) : (
-                  <PanelRightClose className="size-4" />
+                  <PanelRightClose className="size-[18px]" />
                 )}
               </Button>
 
-              {/* App Switcher Popover (Odoo / Global ERP Standard) */}
-              {allowed && groups.length > 0 && (
-                <Popover open={switcherOpen} onOpenChange={setSwitcherOpen}>
-                  <PopoverTrigger asChild>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      aria-label="مبدّل الأقسام"
-                      title="مبدّل الأقسام السريع (Alt+M)"
-                      className="h-8 shrink-0 gap-1.5 whitespace-nowrap rounded-md border-border bg-muted/35 px-2 text-xs font-semibold text-foreground shadow-none hover:bg-muted"
-                    >
-                      <LayoutGrid className="size-3.5 text-primary" aria-hidden="true" />
-                      <span className="hidden sm:inline">الأقسام</span>
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent
-                    align="start"
-                    sideOffset={6}
-                    className="w-[340px] p-3 sm:w-[430px]"
-                  >
-                    <div className="mb-2 flex items-center justify-between border-b border-border pb-2">
-                      <div>
-                        <div className="text-xs font-bold text-foreground">بوابات أقسام النظام</div>
-                        <div className="text-[11px] text-muted-foreground">
-                          انتقال فوري إلى أي وحدة أو قسم رئيسي
-                        </div>
-                      </div>
-                      <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                        Alt+M
-                      </kbd>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      {groups.map((group) => {
-                        const GroupIcon = SECTION_ICONS[group.id];
-                        const isActive = currentSection?.id === group.id;
-                        const detail = isModuleSectionId(group.id)
-                          ? SECTION_DETAILS[group.id]
-                          : null;
-                        return (
-                          <Link
-                            key={group.id}
-                            to={sectionHubPath(group.id) as FileRouteTypes["to"]}
-                            onClick={() => setSwitcherOpen(false)}
-                            className={cn(
-                              "group flex items-center gap-2.5 rounded-lg border p-2 text-start transition-colors",
-                              isActive
-                                ? "border-primary/45 bg-primary/8"
-                                : "border-border bg-card hover:border-primary/35 hover:bg-muted/40",
-                            )}
-                          >
-                            <span
-                              className={cn(
-                                "flex size-8 shrink-0 items-center justify-center rounded-md",
-                                detail ? detail.tone : "bg-secondary text-primary",
-                              )}
-                              aria-hidden="true"
-                            >
-                              <GroupIcon className="size-4" />
-                            </span>
-                            <div className="min-w-0 flex-1">
-                              <div className="truncate text-xs font-bold text-foreground group-hover:text-primary">
-                                {group.label}
-                              </div>
-                              <div className="text-[11px] text-muted-foreground tabular-nums">
-                                {group.items.length} شاشة
-                              </div>
-                            </div>
-                          </Link>
-                        );
-                      })}
-                    </div>
-                  </PopoverContent>
-                </Popover>
-              )}
+              <Button
+                asChild
+                variant="ghost"
+                size="icon"
+                className={cn(
+                  "size-9 shrink-0 rounded-lg transition-colors",
+                  location.pathname === "/"
+                    ? "bg-secondary text-primary hover:bg-secondary/80"
+                    : "text-foreground/80 hover:bg-muted hover:text-primary",
+                )}
+              >
+                <Link
+                  to="/"
+                  aria-label="الرجوع إلى الصفحة الرئيسية"
+                  title="الرجوع إلى الصفحة الرئيسية (Alt+H)"
+                  aria-current={location.pathname === "/" ? "page" : undefined}
+                >
+                  <Home className="size-[18px]" aria-hidden="true" />
+                </Link>
+              </Button>
 
               <nav aria-label="مسار التصفح" className="flex min-w-0 items-baseline gap-1.5 ps-0.5">
                 {location.pathname !== "/" && (
@@ -761,80 +697,94 @@ export function AppShellFn(props: AppShellProps) {
                       </span>
                     </>
                   )}
-                <h1 className="truncate text-sm font-bold text-foreground sm:text-base">
+                <h1 className="truncate text-sm font-bold tracking-tight text-foreground sm:text-[15px]">
                   {pageTitle}
                 </h1>
               </nav>
             </div>
 
-            {/* End Zone: Context & Lookup | Utility Controls */}
-            <div className="flex min-w-0 items-center gap-1.5">
+            {/* End Zone: Sleek Icon-First Search + Prominent Icon Controls */}
+            <div className="flex min-w-0 items-center gap-1">
               {(searchContent || canPage("inventory")) && (
                 <Button
-                  variant="outline"
+                  variant="ghost"
                   onClick={() => setSearchOpen(true)}
                   aria-label={searchLabel}
-                  title={searchLabel}
-                  className="h-8 shrink-0 gap-2 whitespace-nowrap rounded-md border-border bg-muted/40 px-2.5 text-xs font-medium text-muted-foreground shadow-none hover:bg-muted hover:text-foreground sm:w-44 sm:justify-between md:w-52"
+                  title={`${searchLabel} (⌘K)`}
+                  className="size-9 shrink-0 rounded-lg border border-border/80 bg-muted/45 p-0 text-primary shadow-none transition-colors hover:border-primary/45 hover:bg-card hover:text-primary sm:w-auto sm:gap-2 sm:px-2.5 md:min-w-[140px] md:justify-between"
                 >
-                  <span className="flex items-center gap-1.5">
-                    <Search className="size-3.5" />
-                    <span>{searchLabel}</span>
-                  </span>
-                  <kbd className="hidden rounded border border-border bg-card px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline">
+                  <Search className="size-[18px] shrink-0" aria-hidden="true" />
+                  <kbd className="hidden shrink-0 rounded border border-border bg-card px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground sm:inline">
                     ⌘K
                   </kbd>
                 </Button>
               )}
-              {!branchesLoading && branches.length > 0 && (
-                <Select
-                  {...(currentBranch ? { value: currentBranch.id } : {})}
-                  onValueChange={(branchId) => {
-                    setCurrentBranchId(branchId);
-                    const next = branches.find((b) => b.id === branchId);
-                    if (next) {
-                      setCurrentBranch(next);
-                      window.location.reload();
-                    }
-                  }}
-                >
-                  <SelectTrigger
-                    className="h-8 w-32 rounded-md border-border bg-card text-xs font-medium text-foreground shadow-none sm:w-36 lg:w-44"
-                    aria-label="اختيار الفرع الحالي"
-                  >
-                    <Building2 className="size-3.5 shrink-0 text-muted-foreground" />
-                    <SelectValue placeholder={t("branchSelector")} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {branches.map((branch) => (
-                      <SelectItem key={branch.id} value={branch.id}>
-                        {branch.name} ({branch.code})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-
-              <span
-                className="mx-0.5 hidden h-4 w-px bg-border sm:inline-block"
-                aria-hidden="true"
-              />
 
               {allowed && location.pathname === "/" && canPage(pageForPath("/assistant")) && (
                 <AssistantChat key={session.user.id} launcher />
               )}
-              <NotificationBell />
+
+              {!branchesLoading && branches.length > 0 && (
+                <Popover open={branchMenuOpen} onOpenChange={setBranchMenuOpen}>
+                  <PopoverTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-9 shrink-0 rounded-lg text-foreground/80 transition-colors hover:bg-muted hover:text-primary"
+                      aria-label="اختيار الفرع الحالي"
+                      title={currentBranch ? `الفرع: ${currentBranch.name}` : t("branchSelector")}
+                    >
+                      <Building2 className="size-[18px]" aria-hidden="true" />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent align="end" sideOffset={6} className="w-60 p-1.5" dir="rtl">
+                    <div className="px-2.5 py-1.5 text-[11px] font-bold text-muted-foreground">
+                      {t("branchSelector")}
+                    </div>
+                    <div className="space-y-0.5">
+                      {branches.map((branch) => {
+                        const selected = currentBranch?.id === branch.id;
+                        return (
+                          <button
+                            key={branch.id}
+                            type="button"
+                            onClick={() => {
+                              setCurrentBranchId(branch.id);
+                              setCurrentBranch(branch);
+                              setBranchMenuOpen(false);
+                              window.location.reload();
+                            }}
+                            className={cn(
+                              "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-start text-xs transition-colors",
+                              selected
+                                ? "bg-secondary font-bold text-primary"
+                                : "font-medium text-foreground hover:bg-muted",
+                            )}
+                          >
+                            <span className="truncate">
+                              {branch.name} ({branch.code})
+                            </span>
+                            {selected && <Check className="size-3.5 shrink-0 text-primary" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              )}
+
+              <NotificationBell onClick={() => setNotificationsOpen(true)} />
               <LanguageSwitcher />
               <ThemeDensityCustomizer />
               <Button
                 variant="ghost"
                 size="icon"
                 onClick={() => setShortcutsOpen(true)}
-                className="hidden size-8 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground sm:inline-flex"
+                className="hidden size-9 shrink-0 rounded-lg text-foreground/80 transition-colors hover:bg-muted hover:text-primary sm:inline-flex"
                 aria-label="اختصارات لوحة المفاتيح"
                 title="اختصارات لوحة المفاتيح (?)"
               >
-                <Keyboard className="size-4" />
+                <Keyboard className="size-[18px]" />
               </Button>
             </div>
           </header>
@@ -959,7 +909,6 @@ export function AppShellFn(props: AppShellProps) {
                     {[
                       { key: "⌘K", desc: "فتح شريط الأوامر (Command Palette)" },
                       { key: "?", desc: "عرض / إخفاء دليل الاختصارات" },
-                      { key: "Alt+M", desc: "فتح مبدّل الأقسام السريع" },
                       { key: "Alt+H", desc: "الانتقال إلى الصفحة الرئيسية" },
                       { key: "Alt+B", desc: "وضع التركيز / طي القائمة الجانبية" },
                       { key: "Alt+1", desc: "نقطة البيع السريعة (POS)" },
@@ -972,7 +921,9 @@ export function AppShellFn(props: AppShellProps) {
                       { key: "F2", desc: "التركيز على بحث الصنف (POS)" },
                       { key: "F3", desc: "فتح شاشة الدفع (POS)" },
                       { key: "F4", desc: "تعليق الفاتورة (POS)" },
-                      { key: "F5", desc: "ترحيل وطباعة (POS/فاتورة)" },
+                      { key: "F5", desc: "ترحيل وطباعة (POS/البيع السريع)" },
+                      { key: "F6", desc: "تبديل شريحة السعر (المبيعات)" },
+                      { key: "F9", desc: "ترحيل بدون طباعة (شاشات البيع)" },
                       { key: "*", desc: "مضرب الكمية + مسح باركود (POS)" },
                       { key: "Enter", desc: "تأكيد / إضافة للسلة" },
                     ].map((s, i) => (

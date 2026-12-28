@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import type { FileRouteTypes } from "@/routeTree.gen";
 import { searchRecordId } from "@/lib/dashboard-search";
+import { GOOGLE_FONTS_STYLESHEET_URL, resolveDocumentFontStacks } from "@/lib/typography";
 import {
   FileSearch,
   Loader2,
@@ -88,6 +89,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn, errorMessage } from "@/lib/utils";
 import { createDocumentsReviewPdf } from "@/lib/documents-review-pdf";
+import { extractDocumentBranding } from "@/lib/document-branding";
 
 export const Route = createFileRoute("/documents_review")({
   validateSearch: (
@@ -222,7 +224,7 @@ function DocumentsReview({
   initialTab?: DocTab | undefined;
 }) {
   const { canAction, canPage, session } = useAuth();
-  const { products } = useInventory();
+  const { products, settings } = useInventory();
   const user = session?.user;
   const canReadAccounting = canPage("accounting");
   const [tab, setTab] = useState<DocTab>(initialTab ?? "sales");
@@ -609,13 +611,16 @@ function DocumentsReview({
     }
     popup.opener = null;
     const doc = popup.document;
+    const fonts = resolveDocumentFontStacks();
     doc.title = "كشف المستندات المحددة";
     doc.documentElement.dir = "rtl";
     doc.documentElement.lang = "ar";
+    const fontLink = doc.createElement("link");
+    fontLink.rel = "stylesheet";
+    fontLink.href = GOOGLE_FONTS_STYLESHEET_URL;
     const style = doc.createElement("style");
-    style.textContent =
-      "body{font:16px system-ui;padding:24px}table{border-collapse:collapse;width:100%}th,td{text-align:start;border:1px solid #777;padding:8px}tr{break-inside:avoid}";
-    doc.head.append(style);
+    style.textContent = `body{font-family:${fonts.sans};font-size:13px;font-variant-numeric:tabular-nums;color:#0f172a;padding:24px;line-height:1.55}h1{font-family:${fonts.display};font-size:20px;font-weight:800;color:#1e3a5f;margin:0 0 14px}table{border-collapse:collapse;width:100%}th,td{text-align:start;border:1px solid #cbd5e1;padding:8px 10px}th{background:#1e3a5f;color:#fff;font-weight:700}tbody tr:nth-child(even){background:#f8fafc}tr{break-inside:avoid}`;
+    doc.head.append(fontLink, style);
     const heading = doc.createElement("h1");
     heading.textContent = doc.title;
     doc.body.append(heading);
@@ -692,7 +697,12 @@ function DocumentsReview({
       const columns = ALL_COLUMNS[
         tab === "receipts" || tab === "payments" ? "vouchers" : tab
       ].filter((column) => column.key !== "select" && visibleColumns[tab].includes(column.key));
-      const blob = await createDocumentsReviewPdf(labels[tab], columns, currentData);
+      const blob = await createDocumentsReviewPdf(
+        labels[tab],
+        columns,
+        currentData,
+        extractDocumentBranding(settings),
+      );
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
