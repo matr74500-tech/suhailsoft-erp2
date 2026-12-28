@@ -93,7 +93,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: web-build-${{ github.sha }}
-          path: .output
+          path: .output/public
           if-no-files-found: error
           retention-days: 30
 
