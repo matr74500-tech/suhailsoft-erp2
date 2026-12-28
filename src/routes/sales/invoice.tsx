@@ -338,23 +338,33 @@ function SalesInvoiceScreen() {
   }, [inventoryProducts]);
 
   useEffect(() => {
+    let active = true;
     void supabase
       .from("sales_representatives")
       .select("*")
       .eq("active", true)
       .order("name")
-      .then(({ data }) => setReps(data ?? []));
+      .then(({ data }) => {
+        if (active) setReps(data ?? []);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
+    let active = true;
     void supabase
       .from("wallets_" as never)
       .select("id,name")
       .eq("is_active", true)
       .order("name")
       .then(({ data }) => {
-        setWalletOptions((data ?? []) as unknown[] as { id: string; name: string }[]);
+        if (active) setWalletOptions((data ?? []) as unknown[] as { id: string; name: string }[]);
       });
+    return () => {
+      active = false;
+    };
   }, []);
 
   function switchPriceTier(direction: "next" | "prev" = "next") {
@@ -1102,6 +1112,7 @@ function SalesInvoiceScreen() {
         },
         { label: "تاريخ الفاتورة", value: invoiceDate },
         { label: "تاريخ الاستحقاق", value: dueDate || "—" },
+        ...(referenceNo.trim() ? [{ label: "رقم المرجع", value: referenceNo.trim() }] : []),
         {
           label: "الشروط والعملة",
           value: `${paymentTerms === "cash" ? "نقدي" : paymentTerms === "credit" ? "آجل" : "شبكة"} · ${currency} (${exchangeRate})`,

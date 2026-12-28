@@ -162,10 +162,13 @@ test.describe("Basic Navigation", () => {
     await expect(page.locator("h1")).toContainText("تسجيل الدخول");
   });
 
-  test("Navigation menu works", async ({ page }) => {
-    await page.goto("/login");
-    await page.click('button:has-text("ليس لديك حساب؟ أنشئ حساباً")');
-    await expect(page.locator("h1")).toContainText("حساب جديد");
+  test("Unauthenticated protected route redirects to login", async ({ page }) => {
+    await page.goto("/inventory");
+    await page.waitForURL("**/login", { timeout: 15000 });
+    await expect(page.locator("h1")).toContainText("تسجيل الدخول");
+    await expect(page.locator('input[id="u"]')).toBeVisible();
+    await expect(page.locator('input[id="p"]')).toBeVisible();
+    await expect(page.locator('button:has-text("دخول")')).toBeVisible();
   });
 
   test("Dev server health check", async ({ page }) => {

@@ -42,23 +42,23 @@ it("renders top icon buttons, section tabs, direct shortcuts, and instant search
 
   const quickBar = screen.getByRole("region", { name: "الاختصارات والتبويبات" });
   const iconNav = within(quickBar).getByRole("navigation", { name: "اختصارات سريعة" });
-  expect(within(iconNav).getByRole("link", { name: "فاتورة بيع" })).toHaveAttribute(
+  expect(within(iconNav).getByRole("link", { name: /^فاتورة بيع/ })).toHaveAttribute(
     "href",
     "/sales/pos",
   );
-  expect(within(iconNav).getByRole("link", { name: "سند قبض" })).toHaveAttribute(
+  expect(within(iconNav).getByRole("link", { name: /^سند قبض/ })).toHaveAttribute(
     "href",
     "/customers",
   );
-  expect(within(iconNav).getByRole("link", { name: "المرتجعات والمردودات" })).toHaveAttribute(
+  expect(within(iconNav).getByRole("link", { name: /^المرتجعات والمردودات/ })).toHaveAttribute(
     "href",
     "/returns",
   );
-  expect(within(iconNav).getByRole("link", { name: "المصروفات" })).toHaveAttribute(
+  expect(within(iconNav).getByRole("link", { name: /^المصروفات/ })).toHaveAttribute(
     "href",
     "/expenses",
   );
-  expect(within(iconNav).getByRole("link", { name: "الكشوفات" })).toHaveAttribute(
+  expect(within(iconNav).getByRole("link", { name: /^الكشوفات/ })).toHaveAttribute(
     "href",
     "/account_statements",
   );

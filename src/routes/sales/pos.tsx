@@ -448,17 +448,19 @@ function POSScreen() {
       ? splitBalanced
       : negotiation.status !== "below_min" && receivedAmount + 0.0001 >= displayTotals.total);
 
-  async function loadWallets() {
-    const { data } = await supabase
+  useEffect(() => {
+    let active = true;
+    void supabase
       .from("wallets_" as never)
       .select("id,name")
       .eq("is_active", true)
-      .order("name");
-    setWalletOptions((data ?? []) as unknown[] as { id: string; name: string }[]);
-  }
-
-  useEffect(() => {
-    void loadWallets();
+      .order("name")
+      .then(({ data }) => {
+        if (active) setWalletOptions((data ?? []) as unknown[] as { id: string; name: string }[]);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   function addToCart(product: Product, quantity = 1, priceOverride?: number) {

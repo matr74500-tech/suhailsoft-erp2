@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 
@@ -139,6 +139,9 @@ describe("price tier keyboard switching and lower-bound negotiation across sales
 
   it("switches price tiers with F6 / Shift+F6 and negotiates received amount >= lowest tier in QuickSalePage", async () => {
     render(<QuickSalePage />);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     await waitFor(() => expect(screen.getByText("الرئيسي")).toBeInTheDocument());
 
     const search = screen.getByPlaceholderText(/ابحث بالاسم/i) as HTMLInputElement;
@@ -213,6 +216,9 @@ describe("price tier keyboard switching and lower-bound negotiation across sales
 
   it("switches price tiers with F6 and sells by classified tier in POSPage", async () => {
     render(<POSPage />);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     const productList = screen.getByRole("list");
     const productButton = within(productList).getByRole("button", { name: /شاي ممتاز/ });
     fireEvent.click(productButton);
@@ -259,6 +265,9 @@ describe("price tier keyboard switching and lower-bound negotiation across sales
 
   it("switches price tiers with F6 and negotiates received amount in SalesInvoicePage", async () => {
     render(<SalesInvoicePage />);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     const search = screen.getByPlaceholderText(/ابحث باسم الصنف/i);
     fireEvent.change(search, { target: { value: "555" } });
     fireEvent.keyDown(search, { key: "Enter" });

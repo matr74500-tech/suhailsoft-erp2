@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 
 const fixtures = vi.hoisted(() => ({
@@ -135,8 +135,15 @@ import { Route } from "@/routes/sales/quick";
 const QuickSalePage = Route.options.component!;
 import { saleTotalYer, SalePostingOutcomeUnknownError } from "@/lib/sales-documents";
 
+async function flushMountEffects() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
 async function openPage() {
   render(<QuickSalePage />);
+  await flushMountEffects();
   await waitFor(() => expect(screen.getByText("الرئيسي")).toBeInTheDocument());
   return screen.getByPlaceholderText(/ابحث بالاسم/i) as HTMLInputElement;
 }
@@ -153,6 +160,11 @@ describe("quick sale product search", () => {
     fixtures.post.mockReset().mockResolvedValue("posted");
     fixtures.sharePdf.mockReset().mockResolvedValue("downloaded");
     fixtures.shareImage.mockReset().mockResolvedValue("downloaded");
+  });
+
+  afterEach(async () => {
+    await flushMountEffects();
+    cleanup();
   });
 
   it("matches Arabic spelling and adds the only match with Enter", async () => {
@@ -193,6 +205,8 @@ describe("quick sale product search", () => {
     await waitFor(() => expect(received).toHaveFocus());
     fireEvent.keyDown(received, { key: "Enter" });
     expect(received.value).toBe("500");
+    await waitFor(() => expect(fixtures.post).toHaveBeenCalledTimes(1));
+    await screen.findByRole("link", { name: /مشاركة الفاتورة #42/ });
   });
 
   it.each([false, true])(
@@ -208,6 +222,7 @@ describe("quick sale product search", () => {
       await waitFor(() => expect(fixtures.post).toHaveBeenCalledTimes(1));
       const draft = fixtures.save.mock.calls[0]?.[0];
       expect(draft.receivedAmountYer).toBe(manual ? 500 : saleTotalYer(draft.lines));
+      await flushMountEffects();
     },
   );
 
@@ -236,6 +251,7 @@ describe("quick sale product search", () => {
     expect(fixtures.save).toHaveBeenCalledWith(
       expect.objectContaining({ receivedAmountYer: 120, affectsDrawer: false }),
     );
+    await flushMountEffects();
   });
 
   it("does not add an ambiguous result or clear the query", async () => {
@@ -314,6 +330,11 @@ describe("quick sale checkout", () => {
     fixtures.shareImage.mockReset().mockResolvedValue("downloaded");
   });
 
+  afterEach(async () => {
+    await flushMountEffects();
+    cleanup();
+  });
+
   it("uses the saved priority, switches when its balance is reserved, and preserves a manual line override", async () => {
     const key = "sale-warehouse-preference:v1:test";
     fixtures.warehouses.push({ id: "priority", name: "الأولوية" }, { id: "manual", name: "يدوي" });
@@ -324,6 +345,7 @@ describe("quick sale checkout", () => {
           <QuickSalePage />
         </>,
       );
+      await flushMountEffects();
       fireEvent.click(screen.getByRole("button", { name: "رفع أولوية الأولوية" }));
       fireEvent.click(screen.getByRole("checkbox", { name: "اختيار المستودع تلقائيًا حسب الرصيد" }));
       const product = within(screen.getByLabelText("نتائج بحث الأصناف")).getByRole("button", {
@@ -349,19 +371,21 @@ describe("quick sale checkout", () => {
           }),
         ),
       );
+      await flushMountEffects();
     } finally {
       cleanup();
       localStorage.removeItem(key);
     }
   });
 
-  it("keeps manual selection when the account cannot read quantities", () => {
+  it("keeps manual selection when the account cannot read quantities", async () => {
     const key = "sale-warehouse-preference:v1:test";
     fixtures.canQuantity = false;
     fixtures.warehouses.push({ id: "priority", name: "الأولوية" });
     localStorage.setItem(key, JSON.stringify({ automatic: true, priority: ["priority"] }));
     try {
       render(<QuickSalePage />);
+      await flushMountEffects();
       fireEvent.click(
         within(screen.getByLabelText("نتائج بحث الأصناف")).getByRole("button", {
           name: /علبة حليب/,
@@ -383,6 +407,7 @@ describe("quick sale checkout", () => {
         }),
     );
     const page = render(<QuickSalePage />);
+    await flushMountEffects();
     await screen.findByText("الرئيسي");
     fireEvent.click(
       within(screen.getByLabelText("نتائج بحث الأصناف")).getByRole("button", { name: /علبة حليب/ }),
@@ -411,6 +436,7 @@ describe("quick sale checkout", () => {
     localStorage.removeItem(key);
     try {
       const page = render(<QuickSalePage />);
+      await flushMountEffects();
       await screen.findByText("الرئيسي");
       fireEvent.click(
         within(screen.getByLabelText("نتائج بحث الأصناف")).getByRole("button", {
@@ -422,11 +448,15 @@ describe("quick sale checkout", () => {
       await waitFor(() => expect(fixtures.post).toHaveBeenCalledTimes(1));
       fixtures.userId = "other-user";
       page.rerender(<QuickSalePage />);
-      fail(new SalePostingOutcomeUnknownError("invoice-1", new Error("queue failed")));
+      await flushMountEffects();
+      await act(async () => {
+        fail(new SalePostingOutcomeUnknownError("invoice-1", new Error("queue failed")));
+      });
       await waitFor(() => expect(localStorage.getItem(key)).toContain("invoice-1"));
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       fixtures.userId = "test";
       page.rerender(<QuickSalePage />);
+      await flushMountEffects();
       expect(await screen.findByRole("alert")).toHaveTextContent("invoice-1");
     } finally {
       cleanup();
@@ -447,6 +477,7 @@ describe("quick sale checkout", () => {
     localStorage.removeItem(key);
     try {
       const page = render(<QuickSalePage />);
+      await flushMountEffects();
       await screen.findByText("الرئيسي");
       fireEvent.click(
         within(screen.getByLabelText("نتائج بحث الأصناف")).getByRole("button", {
@@ -457,9 +488,12 @@ describe("quick sale checkout", () => {
       fireEvent.click(screen.getByRole("button", { name: "ترحيل الفاتورة بدون طباعة" }));
       await waitFor(() => expect(fixtures.post).toHaveBeenCalledTimes(1));
       page.unmount();
-      fail(new SalePostingOutcomeUnknownError("invoice-1", new Error("queue failed")));
+      await act(async () => {
+        fail(new SalePostingOutcomeUnknownError("invoice-1", new Error("queue failed")));
+      });
       await waitFor(() => expect(localStorage.getItem(key)).toContain("invoice-1"));
       render(<QuickSalePage />);
+      await flushMountEffects();
       expect(await screen.findByRole("alert")).toHaveTextContent("invoice-1");
     } finally {
       cleanup();
@@ -487,6 +521,7 @@ describe("quick sale checkout", () => {
       expect(fixtures.save).toHaveBeenCalledTimes(1);
       cleanup();
       render(<QuickSalePage />);
+      await flushMountEffects();
       expect(screen.getByRole("alert")).toHaveTextContent("invoice-1");
       fireEvent.click(screen.getByRole("button", { name: "تحققت من حالة الفاتورة" }));
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -673,6 +708,7 @@ describe("quick sale checkout", () => {
       expect.objectContaining({ productId: "milk", warehouseId: "w2", quantity: 1 }),
       expect.objectContaining({ productId: "milk", warehouseId: "w1", quantity: 1 }),
     ]);
+    await flushMountEffects();
   });
 
   it("defaults to no tax, posts without printing, then offers the invoice on WhatsApp", async () => {
@@ -826,6 +862,7 @@ describe("quick sale checkout", () => {
     expect(screen.getByRole("checkbox", { name: "إضافة ضريبة اختيارية" })).not.toBeChecked();
     cleanup();
     render(<QuickSalePage />);
+    await flushMountEffects();
     fireEvent.click(screen.getByRole("button", { name: "الفواتير المعلقة (1)" }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "استرجاع" }));
@@ -879,6 +916,7 @@ describe("quick sale checkout", () => {
         expect.objectContaining({ customerId: null, customerName: "نقدي" }),
       );
       expect(open).not.toHaveBeenCalled();
+      await flushMountEffects();
     } finally {
       open.mockRestore();
     }

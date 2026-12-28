@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 
@@ -134,17 +134,25 @@ describe("POS warehouse selection and tax", () => {
     Element.prototype.releasePointerCapture = vi.fn();
   });
   afterEach(() => {
+    cleanup();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
-  it("offers service entry directly in the sale screen", async () => {
+  async function renderPos() {
     render(<POSPage />);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  it("offers service entry directly in the sale screen", async () => {
+    await renderPos();
     expect(screen.getByRole("button", { name: "تسجيل عمل أو خدمة" })).toBeEnabled();
   });
 
   it("posts the full invoice total on Enter with no amount entered as automatic Cash Customer without prompting", async () => {
-    render(<POSPage />);
+    await renderPos();
     expect(screen.getByText("عميل نقدي")).toBeInTheDocument();
     expect(screen.getByText("(تلقائي)")).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole("list")).getByRole("button", { name: /حليب/ }));
@@ -166,7 +174,7 @@ describe("POS warehouse selection and tax", () => {
   });
 
   it("shows and posts excess cash as additional income", async () => {
-    render(<POSPage />);
+    await renderPos();
     fireEvent.click(within(screen.getByRole("list")).getByRole("button", { name: /حليب/ }));
     fireEvent.change(screen.getByLabelText("المبلغ المستلم"), { target: { value: "120" } });
     expect(screen.getByText(/الزيادة النقدية كدخل إضافي: 20.00/)).toBeInTheDocument();
@@ -190,7 +198,7 @@ describe("POS warehouse selection and tax", () => {
       new SalePostingOutcomeUnknownError("sale-1", new Error("queue failed")),
     );
     try {
-      render(<POSPage />);
+      await renderPos();
       fireEvent.click(within(screen.getByRole("list")).getByRole("button", { name: /حليب/ }));
       fireEvent.change(screen.getByLabelText("المبلغ المستلم"), { target: { value: "100" } });
       fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
@@ -204,7 +212,7 @@ describe("POS warehouse selection and tax", () => {
   });
 
   it("opens the new customer form and selects the confirmed customer", async () => {
-    render(<POSPage />);
+    await renderPos();
     fireEvent.click(screen.getByRole("button", { name: "اختر عميل (F1)" }));
     fireEvent.click(await screen.findByRole("button", { name: "عميل جديد" }));
     fireEvent.change(await screen.findByLabelText("اسم العميل"), {
@@ -225,7 +233,7 @@ describe("POS warehouse selection and tax", () => {
   });
 
   it("focuses the amount after a scan and accepts another prefixed scan", async () => {
-    render(<POSPage />);
+    await renderPos();
     const barcode = screen.getByPlaceholderText(/ابحث بالاسم/);
     fireEvent.change(barcode, { target: { value: "111" } });
     fireEvent.keyDown(barcode, { key: "Enter" });
@@ -244,7 +252,7 @@ describe("POS warehouse selection and tax", () => {
     vi.spyOn(window, "open").mockReturnValue({
       document: { write, close: vi.fn() },
     } as unknown as Window);
-    render(<POSPage />);
+    await renderPos();
     const productList = screen.getByRole("list");
     fireEvent.click(within(productList).getByRole("button", { name: /حليب/ }));
     fireEvent.change(screen.getByLabelText("ضريبة (%)"), { target: { value: "10" } });
@@ -283,7 +291,7 @@ describe("POS warehouse selection and tax", () => {
 
   it("shares the confirmed invoice as PDF or image without exposing restricted shelf data", async () => {
     fixture.canShelf = false;
-    render(<POSPage />);
+    await renderPos();
     fireEvent.click(within(screen.getByRole("list")).getByRole("button", { name: /حليب/ }));
     fireEvent.change(screen.getByLabelText("المبلغ المستلم"), { target: { value: "100" } });
     fireEvent.click(screen.getByRole("button", { name: "ترحيل بدون طباعة" }));
@@ -309,7 +317,7 @@ describe("POS warehouse selection and tax", () => {
 
   it("queues the same tax only once when offline", async () => {
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-    render(<POSPage />);
+    await renderPos();
     const product = within(screen.getByRole("list")).getByRole("button", { name: /حليب/ });
     fireEvent.click(product);
     fireEvent.change(screen.getByLabelText("ضريبة (%)"), { target: { value: "10" } });
@@ -330,7 +338,7 @@ describe("POS warehouse selection and tax", () => {
     vi.spyOn(window, "open").mockReturnValue({
       document: { write, close: vi.fn() },
     } as unknown as Window);
-    render(<POSPage />);
+    await renderPos();
     fireEvent.click(within(screen.getByRole("list")).getByRole("button", { name: /حليب/ }));
     fireEvent.click(screen.getByRole("button", { name: "نقدي" }));
     fireEvent.change(screen.getByLabelText("المبلغ المستلم"), { target: { value: "100" } });
@@ -341,7 +349,7 @@ describe("POS warehouse selection and tax", () => {
 
   it("posts without printing when pressing F9", async () => {
     const open = vi.spyOn(window, "open");
-    render(<POSPage />);
+    await renderPos();
     expect(screen.getByRole("button", { name: "ترحيل بدون طباعة" })).toHaveAttribute(
       "aria-keyshortcuts",
       "F9",
