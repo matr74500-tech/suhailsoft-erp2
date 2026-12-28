@@ -56,7 +56,7 @@
 - `drizzle/migrations/0041_general_ledger.sql` (مراجعة `employee_permissions` أولًا).
 - `drizzle/migrations/0056_harden_rls_products_units.sql` (لم يُشغّل مباشرةً؛ طُبّق جزء `products` فقط، واستُبدل جزء `units` بترحيل `0058`).
 - `db/manual-migrations/20261219_sales_payment_compatibility.sql` (يتعارض مع `0053`–`0055`).
-- `supabase/migrations/20261217155220_post_return_conversion_factor.sql` (غير صالح للتشغيل المنفرد).
-- `supabase/migrations/20261217164704_journal_unit_cost_triggers.sql` (أخطاء صياغة `\$\$` وتوقيع متعارض مع `0031`).
-- `supabase/migrations/20261218150000_post_return_sale_conversion_factor.sql` (أخطاء صياغة متعددة).
+- `db/archived-supabase-migrations/20261217155220_post_return_conversion_factor.sql` (مؤرشف خارج `supabase/migrations/` — غير صالح للتشغيل المنفرد).
+- `db/archived-supabase-migrations/20261217164704_journal_unit_cost_triggers.sql` (مؤرشف خارج `supabase/migrations/` — أخطاء صياغة `\$\$` وتوقيع متعارض مع `0031`).
+- `db/archived-supabase-migrations/20261218150000_post_return_sale_conversion_factor.sql` (مؤرشف خارج `supabase/migrations/` — أخطاء صياغة متعددة).
 - `drizzle/migrations/meta/_journal.json`: متوقف عند `idx: 33` (27 ملفًا غير مسجّل فيه — لم يُعدّل يدويًا لتجنّب تلفيق بصمات).
