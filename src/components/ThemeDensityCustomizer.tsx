@@ -5,7 +5,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
-export type ThemeColor = "blue" | "emerald" | "violet" | "slate";
+export type ThemeColor = "blue" | "emerald" | "violet" | "teal";
 export type TableDensity = "comfortable" | "compact";
 
 interface UiPreferences {
@@ -18,9 +18,26 @@ const PREF_KEY = "erp_ui_prefs_v1";
 function loadUiPreferences(): UiPreferences {
   try {
     const raw = localStorage.getItem(PREF_KEY);
-    if (raw) return JSON.parse(raw) as UiPreferences;
+    if (raw) {
+      const saved = JSON.parse(raw) as {
+        themeColor?: ThemeColor | "slate";
+        density?: TableDensity;
+      };
+      const themeColor =
+        saved.themeColor === "slate"
+          ? "teal"
+          : saved.themeColor === "emerald" ||
+              saved.themeColor === "violet" ||
+              saved.themeColor === "teal"
+            ? saved.themeColor
+            : "blue";
+      return {
+        themeColor,
+        density: saved.density === "compact" ? "compact" : "comfortable",
+      };
+    }
   } catch {
-    // fallback
+    // Keep the default appearance if saved preferences are unavailable or invalid.
   }
   return { themeColor: "blue", density: "comfortable" };
 }
@@ -47,7 +64,7 @@ export function ThemeDensityCustomizer() {
     { id: "blue", label: "أزرق ملكي", colorClass: "bg-blue-600" },
     { id: "emerald", label: "أخضر زمردي", colorClass: "bg-emerald-600" },
     { id: "violet", label: "بنفسجي إداري", colorClass: "bg-violet-600" },
-    { id: "slate", label: "رمادي فاخر", colorClass: "bg-slate-700" },
+    { id: "teal", label: "تركواز فاخر", colorClass: "bg-teal-700" },
   ];
 
   return (

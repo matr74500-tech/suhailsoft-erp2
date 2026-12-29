@@ -340,6 +340,126 @@ html[data-show-avatars="false"] img[data-avatar] {
   --gold-soft-rgb: var(--warning-soft-rgb);
 }
 
+:root[data-theme-color="emerald"] {
+  --primary: #087f5b;
+  --primary-rgb: 8, 127, 91;
+  --primary-foreground: #ffffff;
+  --primary-foreground-rgb: 255, 255, 255;
+  --secondary: #e1f4ec;
+  --secondary-rgb: 225, 244, 236;
+  --secondary-foreground: #075b43;
+  --secondary-foreground-rgb: 7, 91, 67;
+  --accent: #c5ebd9;
+  --accent-rgb: 197, 235, 217;
+  --accent-foreground: #064631;
+  --accent-foreground-rgb: 6, 70, 49;
+  --ring: var(--primary);
+  --ring-rgb: var(--primary-rgb);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--secondary);
+  --sidebar-accent-foreground: var(--primary);
+}
+
+:root[data-theme-color="violet"] {
+  --primary: #6845b8;
+  --primary-rgb: 104, 69, 184;
+  --primary-foreground: #ffffff;
+  --primary-foreground-rgb: 255, 255, 255;
+  --secondary: #eee8fb;
+  --secondary-rgb: 238, 232, 251;
+  --secondary-foreground: #4b3489;
+  --secondary-foreground-rgb: 75, 52, 137;
+  --accent: #e3d8f8;
+  --accent-rgb: 227, 216, 248;
+  --accent-foreground: #39266d;
+  --accent-foreground-rgb: 57, 38, 109;
+  --ring: var(--primary);
+  --ring-rgb: var(--primary-rgb);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--secondary);
+  --sidebar-accent-foreground: var(--primary);
+}
+
+:root[data-theme-color="teal"] {
+  --primary: #087e8b;
+  --primary-rgb: 8, 126, 139;
+  --primary-foreground: #ffffff;
+  --primary-foreground-rgb: 255, 255, 255;
+  --secondary: #dff3f3;
+  --secondary-rgb: 223, 243, 243;
+  --secondary-foreground: #07545b;
+  --secondary-foreground-rgb: 7, 84, 91;
+  --accent: #c5e9e7;
+  --accent-rgb: 197, 233, 231;
+  --accent-foreground: #064347;
+  --accent-foreground-rgb: 6, 67, 71;
+  --ring: var(--primary);
+  --ring-rgb: var(--primary-rgb);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--secondary);
+  --sidebar-accent-foreground: var(--primary);
+}
+
+.dark[data-theme-color="emerald"] {
+  --primary: #50c99a;
+  --primary-rgb: 80, 201, 154;
+  --primary-foreground: #06271d;
+  --primary-foreground-rgb: 6, 39, 29;
+  --secondary: #183a30;
+  --secondary-rgb: 24, 58, 48;
+  --secondary-foreground: #b7ead4;
+  --secondary-foreground-rgb: 183, 234, 212;
+  --accent: #174535;
+  --accent-rgb: 23, 69, 53;
+  --accent-foreground: #c1f0dc;
+  --accent-foreground-rgb: 193, 240, 220;
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--secondary);
+  --sidebar-accent-foreground: var(--secondary-foreground);
+}
+
+.dark[data-theme-color="violet"] {
+  --primary: #b39af4;
+  --primary-rgb: 179, 154, 244;
+  --primary-foreground: #211536;
+  --primary-foreground-rgb: 33, 21, 54;
+  --secondary: #34284d;
+  --secondary-rgb: 52, 40, 77;
+  --secondary-foreground: #d8cafa;
+  --secondary-foreground-rgb: 216, 202, 250;
+  --accent: #44305f;
+  --accent-rgb: 68, 48, 95;
+  --accent-foreground: #e5d7ff;
+  --accent-foreground-rgb: 229, 215, 255;
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--secondary);
+  --sidebar-accent-foreground: var(--secondary-foreground);
+}
+
+.dark[data-theme-color="teal"] {
+  --primary: #54c4cf;
+  --primary-rgb: 84, 196, 207;
+  --primary-foreground: #09272a;
+  --primary-foreground-rgb: 9, 39, 42;
+  --secondary: #19383b;
+  --secondary-rgb: 25, 56, 59;
+  --secondary-foreground: #b5e5e8;
+  --secondary-foreground-rgb: 181, 229, 232;
+  --accent: #1d474a;
+  --accent-rgb: 29, 71, 74;
+  --accent-foreground: #c1eff1;
+  --accent-foreground-rgb: 193, 239, 241;
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--secondary);
+  --sidebar-accent-foreground: var(--secondary-foreground);
+}
+
 @layer base {
   :where(button, input, select, textarea) {
     font-family: inherit;
@@ -428,6 +548,12 @@ html[data-show-avatars="false"] img[data-avatar] {
     scrollbar-gutter: stable;
   }
 }
+
+html[data-table-density="compact"] .app-workspace :where(th, td) {
+  padding-block: 0.375rem;
+  line-height: 1.35;
+}
+
 @media (max-width: 640px) {
   .app-workspace {
     padding: 0.75rem;
