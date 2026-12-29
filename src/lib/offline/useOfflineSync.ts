@@ -7,7 +7,9 @@ import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 
 export function useOfflineSync() {
-  const [online, setOnline] = useState(true);
+  const [online, setOnline] = useState(() =>
+    typeof navigator === "undefined" ? true : navigator.onLine,
+  );
   const [pendingCount, setPendingCount] = useState(0);
   const [syncError, setSyncError] = useState("");
   const [storageError, setStorageError] = useState("");
@@ -91,6 +93,9 @@ export function useOfflineSync() {
         clearFailures((await getRpcQueue()).map((item) => item.id));
         setSyncError(rpcRes.errors[0] ?? ("errors" in res ? (res.errors[0] ?? "") : ""));
         setPendingCount(getQueue().length + rpcRes.remaining);
+        if (rpcRes.synced > 0 || res.synced > 0) {
+          window.dispatchEvent(new Event(RPC_QUEUE_CHANGED));
+        }
         await update();
       })().catch(reportError);
     window.addEventListener("offline", update);

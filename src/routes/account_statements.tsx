@@ -16,6 +16,9 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
+import { ContactPickerButton } from "@/components/ContactPickerButton";
+import { DocumentAttachmentsPanel } from "@/components/DocumentAttachmentsPanel";
+import { savePendingAttachments, type PendingAttachment } from "@/lib/document-attachments";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -135,7 +138,7 @@ function safeStr(v: unknown): string {
 }
 
 function AccountStatementsPage() {
-  const { canAction } = useAuth();
+  const { canAction, session } = useAuth();
   const tz = useSystemTimezone();
   const { settings, currencies } = useInventory();
 
@@ -183,6 +186,7 @@ function AccountStatementsPage() {
   const [vCurr, setVCurr] = useState("YER");
   const [vMethod, setVMethod] = useState("نقدي");
   const [vNotes, setVNotes] = useState("");
+  const [vAttachments, setVAttachments] = useState<PendingAttachment[]>([]);
   const [vPayee, setVPayee] = useState("");
   const [vAffectsDrawer, setVAffectsDrawer] = useState(true);
 
@@ -581,6 +585,7 @@ function AccountStatementsPage() {
     setVCurr("YER");
     setVMethod("نقدي");
     setVNotes("");
+    setVAttachments([]);
     setVPayee("");
     setVAffectsDrawer(true);
     setSelectedCustomerId(c.id);
@@ -593,6 +598,7 @@ function AccountStatementsPage() {
     setVCurr("YER");
     setVMethod("نقدي");
     setVNotes("");
+    setVAttachments([]);
     setVPayee(s.name);
     setVAffectsDrawer(true);
     setSelectedSupplierId(s.id);
@@ -649,6 +655,10 @@ function AccountStatementsPage() {
           name: "post_voucher_offline",
           args: { _operation_id: postOp, _id: opId },
         });
+        if (session?.user.id && vAttachments.length > 0) {
+          await savePendingAttachments(session.user.id, "voucher", opId, vAttachments);
+          setVAttachments([]);
+        }
         toast.success("تم حفظ السند وترحيله محليًا وسيُزامن لاحقًا");
         setVoucherOpen(false);
         return;
@@ -662,6 +672,10 @@ function AccountStatementsPage() {
         _id: voucherId,
       } as never);
       if (postErr) throw postErr;
+      if (session?.user.id && vAttachments.length > 0) {
+        await savePendingAttachments(session.user.id, "voucher", voucherId, vAttachments);
+        setVAttachments([]);
+      }
       toast.success("تم حفظ وترحيل السند وتحديث الرصيد");
       setVoucherOpen(false);
       await loadBase();
@@ -1777,6 +1791,13 @@ function AccountStatementsPage() {
               <Label>ملاحظات</Label>
               <Input value={vNotes} onChange={(e) => setVNotes(e.target.value)} />
             </div>
+            <DocumentAttachmentsPanel
+              entityType="voucher"
+              pending={vAttachments}
+              onPendingChange={setVAttachments}
+              title="صورة السند / إيصال التحويل (اختياري)"
+              compact
+            />
             <label className="flex items-center gap-2 text-sm">
               <input
                 type="checkbox"
@@ -1815,8 +1836,24 @@ function AccountStatementsPage() {
                 />
               </div>
               <div className="space-y-1">
-                <Label>الهاتف</Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label>الهاتف</Label>
+                  <ContactPickerButton
+                    label="جهات الاتصال"
+                    onPick={(picked) =>
+                      setEditingCustomer({
+                        ...editingCustomer,
+                        phone: picked.phone,
+                        ...(picked.name && !editingCustomer.name.trim()
+                          ? { name: picked.name }
+                          : {}),
+                      })
+                    }
+                  />
+                </div>
                 <Input
+                  type="tel"
+                  dir="ltr"
                   value={editingCustomer.phone}
                   onChange={(e) =>
                     setEditingCustomer({ ...editingCustomer, phone: e.target.value })
@@ -1824,8 +1861,18 @@ function AccountStatementsPage() {
                 />
               </div>
               <div className="space-y-1">
-                <Label>هاتف ثانوي</Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label>هاتف ثانوي</Label>
+                  <ContactPickerButton
+                    label="جهات الاتصال"
+                    onPick={(picked) =>
+                      setEditingCustomer({ ...editingCustomer, secondaryPhone: picked.phone })
+                    }
+                  />
+                </div>
                 <Input
+                  type="tel"
+                  dir="ltr"
                   value={editingCustomer.secondaryPhone}
                   onChange={(e) =>
                     setEditingCustomer({ ...editingCustomer, secondaryPhone: e.target.value })
@@ -1897,8 +1944,24 @@ function AccountStatementsPage() {
                 />
               </div>
               <div className="space-y-1">
-                <Label>الهاتف</Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label>الهاتف</Label>
+                  <ContactPickerButton
+                    label="جهات الاتصال"
+                    onPick={(picked) =>
+                      setEditingSupplier({
+                        ...editingSupplier,
+                        phone: picked.phone,
+                        ...(picked.name && !editingSupplier.name.trim()
+                          ? { name: picked.name }
+                          : {}),
+                      })
+                    }
+                  />
+                </div>
                 <Input
+                  type="tel"
+                  dir="ltr"
                   value={editingSupplier.phone}
                   onChange={(e) =>
                     setEditingSupplier({ ...editingSupplier, phone: e.target.value })

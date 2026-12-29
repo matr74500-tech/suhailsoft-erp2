@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowUpLeft, BookOpen, Copy, Eye, RotateCcw } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { DocumentAttachmentsPanel } from "@/components/DocumentAttachmentsPanel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,6 +21,14 @@ import { formatMoney } from "@/lib/money";
 import { useAuth } from "@/lib/use-auth";
 import { useDefaultTodayDate } from "@/lib/dates";
 import { toast } from "sonner";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 
 type AccountOption = {
   id: string;
@@ -70,7 +79,8 @@ export const Route = createFileRoute("/accounting/journal-entry")({
 type Line = { account_id: string; debit: number; credit: number; description: string };
 
 function JournalEntryPage() {
-  const { canPage } = useAuth();
+  const { canPage, session } = useAuth();
+  const userId = session?.user.id ?? null;
   const canReadAccounting = canPage("accounting");
   const [date, setDate] = useDefaultTodayDate();
   const [description, setDescription] = useState("");
@@ -84,29 +94,78 @@ function JournalEntryPage() {
   const [inspectedLines, setInspectedLines] = useState<InspectedJournalLine[]>([]);
   const [inspectorLoading, setInspectorLoading] = useState(false);
 
+  const loadAccounts = useCallback(async () => {
+    if (!canReadAccounting) return;
+    const cacheKey = "accounting-posting-accounts";
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<AccountOption[]>(userId, cacheKey);
+      if (cached) setAccounts(cached);
+    };
+    if (isBrowserOffline()) {
+      await loadCached();
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from("accounts")
+        .select("id,code,name_ar,is_group,is_active")
+        .eq("is_group", false)
+        .order("code");
+      if (error) {
+        if (isOfflineNetworkError(error)) await loadCached();
+        return;
+      }
+      const next = data ?? [];
+      setAccounts(next);
+      void writeOfflineSnapshot(userId, cacheKey, next);
+    } catch (cause) {
+      if (isOfflineNetworkError(cause)) await loadCached();
+    }
+  }, [canReadAccounting, userId]);
+
   const loadRecent = useCallback(async () => {
     if (!canReadAccounting) return;
+    const cacheKey = "accounting-recent-manual-journals";
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<RecentJournal[]>(userId, cacheKey);
+      if (cached) setRecentEntries(cached);
+    };
     setLoadingRecent(true);
-    const { data, error } = await supabase
-      .from("journal_entries")
-      .select("id,entry_number,entry_date,description,status,total_debit_base,total_credit_base")
-      .eq("entry_type", "manual")
-      .order("created_at", { ascending: false })
-      .limit(15);
-    setLoadingRecent(false);
-    if (!error) setRecentEntries(data ?? []);
-  }, [canReadAccounting]);
+    if (isBrowserOffline()) {
+      await loadCached();
+      setLoadingRecent(false);
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from("journal_entries")
+        .select("id,entry_number,entry_date,description,status,total_debit_base,total_credit_base")
+        .eq("entry_type", "manual")
+        .order("created_at", { ascending: false })
+        .limit(15);
+      setLoadingRecent(false);
+      if (error) {
+        if (isOfflineNetworkError(error)) await loadCached();
+        return;
+      }
+      const next = data ?? [];
+      setRecentEntries(next);
+      void writeOfflineSnapshot(userId, cacheKey, next);
+    } catch (cause) {
+      setLoadingRecent(false);
+      if (isOfflineNetworkError(cause)) await loadCached();
+    }
+  }, [canReadAccounting, userId]);
 
   useEffect(() => {
-    if (!canReadAccounting) return;
-    void supabase
-      .from("accounts")
-      .select("id,code,name_ar,is_group,is_active")
-      .eq("is_group", false)
-      .order("code")
-      .then(({ data }) => setAccounts(data ?? []));
+    void loadAccounts();
     void loadRecent();
-  }, [canReadAccounting, loadRecent]);
+  }, [loadAccounts, loadRecent]);
+
+  useOnlineReload(() => {
+    void loadAccounts();
+    void loadRecent();
+  });
 
   useEffect(() => {
     if (!inspectedEntry || !canReadAccounting) {
@@ -114,38 +173,62 @@ function JournalEntryPage() {
       return;
     }
     let active = true;
+    const cacheKey = `accounting-journal-lines:${inspectedEntry.id}`;
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<InspectedJournalLine[]>(userId, cacheKey);
+      if (!active || !cached) return;
+      setInspectedLines(cached);
+    };
     setInspectorLoading(true);
     setInspectedLines([]);
-    void supabase
-      .from("journal_lines")
-      .select("id,line_no,account_id,description,debit_base,credit_base,accounts(code,name_ar)")
-      .eq("journal_entry_id", inspectedEntry.id)
-      .order("line_no")
-      .then(({ data }) => {
+    if (isBrowserOffline()) {
+      void loadCached().finally(() => {
+        if (active) setInspectorLoading(false);
+      });
+      return () => {
+        active = false;
+      };
+    }
+    void (async () => {
+      try {
+        const { data, error } = await supabase
+          .from("journal_lines")
+          .select("id,line_no,account_id,description,debit_base,credit_base,accounts(code,name_ar)")
+          .eq("journal_entry_id", inspectedEntry.id)
+          .order("line_no");
         if (!active) return;
         setInspectorLoading(false);
-        setInspectedLines(
-          (data ?? []).map((line) => {
-            const account = line.accounts as unknown as {
-              code?: string;
-              name_ar?: string;
-            } | null;
-            return {
-              id: line.id,
-              accountId: line.account_id,
-              accountCode: account?.code ?? "—",
-              accountName: account?.name_ar ?? "حساب",
-              debit: Number(line.debit_base || 0),
-              credit: Number(line.credit_base || 0),
-              description: line.description,
-            };
-          }),
-        );
-      });
+        if (error) {
+          if (isOfflineNetworkError(error)) await loadCached();
+          return;
+        }
+        const nextLines = (data ?? []).map((line) => {
+          const account = line.accounts as unknown as {
+            code?: string;
+            name_ar?: string;
+          } | null;
+          return {
+            id: line.id,
+            accountId: line.account_id,
+            accountCode: account?.code ?? "—",
+            accountName: account?.name_ar ?? "حساب",
+            debit: Number(line.debit_base || 0),
+            credit: Number(line.credit_base || 0),
+            description: line.description,
+          };
+        });
+        setInspectedLines(nextLines);
+        void writeOfflineSnapshot(userId, cacheKey, nextLines);
+      } catch (cause) {
+        if (!active) return;
+        setInspectorLoading(false);
+        if (isOfflineNetworkError(cause)) await loadCached();
+      }
+    })();
     return () => {
       active = false;
     };
-  }, [inspectedEntry, canReadAccounting]);
+  }, [inspectedEntry, canReadAccounting, userId]);
 
   const totalDebit = lines.reduce((s, l) => s + (l.debit || 0), 0);
   const totalCredit = lines.reduce((s, l) => s + (l.credit || 0), 0);
@@ -177,6 +260,10 @@ function JournalEntryPage() {
   }
 
   async function save(draft: boolean) {
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage(draft ? "حفظ القيد اليومي" : "ترحيل القيد اليومي"));
+      return;
+    }
     const { data: fy } = await supabase
       .from("fiscal_years")
       .select("id")
@@ -525,6 +612,12 @@ function JournalEntryPage() {
                   </Link>
                 </Button>
               </div>
+
+              <DocumentAttachmentsPanel
+                entityType="journal_entry"
+                entityId={inspectedEntry.id}
+                compact
+              />
             </div>
           )}
         </SheetContent>

@@ -29,7 +29,7 @@ export function useSalesCustomers() {
       request?.abort();
       request = new AbortController();
       const { signal } = request;
-      const offline = !navigator.onLine;
+      let offline = !navigator.onLine;
       let customers: SalesCustomer[] | null = null;
       try {
         if (offline) {
@@ -49,10 +49,14 @@ export function useSalesCustomers() {
           if (!error) {
             customers = data ?? [];
             void savePrivateSnapshot(id, CACHE_KEY, customers);
+          } else {
+            customers = await getPrivateSnapshot<SalesCustomer[]>(id, CACHE_KEY);
+            offline = true;
           }
         }
       } catch {
-        // An unavailable lookup has no confirmed results.
+        customers = await getPrivateSnapshot<SalesCustomer[]>(id, CACHE_KEY).catch(() => null);
+        offline = true;
       }
       if (active && !signal.aborted) setLookup({ userId: id, customers, offline });
     }

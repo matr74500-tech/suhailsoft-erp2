@@ -7,6 +7,13 @@ import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/use-auth";
 import { supabase } from "@/integrations/supabase/client";
 import { updateOwnPassword, updateOwnProfile } from "@/lib/users.functions";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readUserLocalCache,
+  writeUserLocalCache,
+} from "@/lib/offline/page-cache";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -49,26 +56,52 @@ function ProfilePage() {
   );
 
   useEffect(() => {
+    const userId = session?.user.id;
+    if (!userId) return;
+    const cached = readUserLocalCache<string>(userId, "profile-full-name");
+    if (cached !== null) setFullName(cached);
     const load = async () => {
-      if (!session?.user.id) return;
-      const { data } = await supabase
-        .from("profiles")
-        .select("full_name")
-        .eq("id", session.user.id)
-        .maybeSingle();
-      setFullName(data?.full_name ?? "");
+      if (isBrowserOffline()) return;
+      try {
+        const { data, error } = await supabase
+          .from("profiles")
+          .select("full_name")
+          .eq("id", userId)
+          .maybeSingle();
+        if (!error) {
+          const next = data?.full_name ?? "";
+          setFullName(next);
+          writeUserLocalCache(userId, "profile-full-name", next);
+        }
+      } catch {
+        // Keep cached full name offline.
+      }
     };
-    load();
-  }, [session]);
+    void load();
+    const onOnline = () => void load();
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [session?.user.id]);
 
   async function onSaveProfile(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("تحديث البيانات الشخصية"));
+      return;
+    }
     setBusy(true);
     try {
       await updateProfile({ data: { fullName } });
+      writeUserLocalCache(session?.user.id, "profile-full-name", fullName);
       toast.success("تم تحديث البيانات الشخصية");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "تعذر التحديث");
+      toast.error(
+        isOfflineNetworkError(err)
+          ? offlineActionMessage("تحديث البيانات الشخصية")
+          : err instanceof Error
+            ? err.message
+            : "تعذر التحديث",
+      );
     } finally {
       setBusy(false);
     }
@@ -76,6 +109,10 @@ function ProfilePage() {
 
   async function onChangePassword(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("تغيير كلمة المرور"));
+      return;
+    }
     if (!newPassword || newPassword.length < 6) {
       toast.error("كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل");
       return;
@@ -94,7 +131,13 @@ function ProfilePage() {
       setNewPassword("");
       setConfirmPassword("");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "تعذر تغيير كلمة المرور");
+      toast.error(
+        isOfflineNetworkError(err)
+          ? offlineActionMessage("تغيير كلمة المرور")
+          : err instanceof Error
+            ? err.message
+            : "تعذر تغيير كلمة المرور",
+      );
     } finally {
       setBusy(false);
     }

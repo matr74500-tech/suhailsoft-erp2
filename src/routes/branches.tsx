@@ -88,9 +88,11 @@ function BranchesPage() {
   }, []);
 
   useEffect(() => {
-    if (canManageBranches) {
-      void loadBranches();
-    }
+    if (!canManageBranches) return;
+    void loadBranches();
+    const handleOnline = () => void loadBranches();
+    window.addEventListener("online", handleOnline);
+    return () => window.removeEventListener("online", handleOnline);
   }, [loadBranches, canManageBranches]);
 
   const handleCreate = async (e: React.FormEvent) => {

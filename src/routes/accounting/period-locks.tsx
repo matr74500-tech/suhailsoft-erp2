@@ -1,11 +1,21 @@
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
 import { createFileRoute } from "@tanstack/react-router";
+import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { Badge } from "@/components/ui/badge";
 import { useTranslation } from "@/lib/i18n";
+import { useAuth } from "@/lib/use-auth";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 
 export const Route = createFileRoute("/accounting/period-locks")({
   head: () => ({
@@ -29,32 +39,88 @@ export const Route = createFileRoute("/accounting/period-locks")({
 
 function PeriodLocksPage() {
   const { t } = useTranslation();
+  const { session } = useAuth();
+  const userId = session?.user.id ?? null;
   const [years, setYears] = useState<Tables<"fiscal_years">[]>([]);
   const [periods, setPeriods] = useState<Tables<"fiscal_periods">[]>([]);
   const [selectedYear, setSelectedYear] = useState("");
 
-  useEffect(() => {
-    supabase
-      .from("fiscal_years")
-      .select("*")
-      .order("start_date", { ascending: false })
-      .then(({ data }) => setYears(data ?? []));
-  }, []);
+  const loadYears = useCallback(async () => {
+    const cacheKey = "accounting-period-locks-years";
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<Tables<"fiscal_years">[]>(userId, cacheKey);
+      if (cached) setYears(cached);
+    };
+    if (isBrowserOffline()) {
+      await loadCached();
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from("fiscal_years")
+        .select("*")
+        .order("start_date", { ascending: false });
+      if (error) {
+        if (isOfflineNetworkError(error)) await loadCached();
+        return;
+      }
+      const next = data ?? [];
+      setYears(next);
+      void writeOfflineSnapshot(userId, cacheKey, next);
+    } catch (cause) {
+      if (isOfflineNetworkError(cause)) await loadCached();
+    }
+  }, [userId]);
 
-  useEffect(() => {
-    if (selectedYear) {
-      supabase
+  const loadPeriods = useCallback(async () => {
+    if (!selectedYear) return;
+    const cacheKey = `accounting-period-locks:${selectedYear}`;
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<Tables<"fiscal_periods">[]>(userId, cacheKey);
+      if (cached) setPeriods(cached);
+    };
+    if (isBrowserOffline()) {
+      await loadCached();
+      return;
+    }
+    try {
+      const { data, error } = await supabase
         .from("fiscal_periods")
         .select("*")
         .eq("fiscal_year_id", selectedYear)
-        .order("period_number")
-        .then(({ data }) => setPeriods(data ?? []));
+        .order("period_number");
+      if (error) {
+        if (isOfflineNetworkError(error)) await loadCached();
+        return;
+      }
+      const next = data ?? [];
+      setPeriods(next);
+      void writeOfflineSnapshot(userId, cacheKey, next);
+    } catch (cause) {
+      if (isOfflineNetworkError(cause)) await loadCached();
     }
-  }, [selectedYear]);
+  }, [selectedYear, userId]);
+
+  useEffect(() => {
+    void loadYears();
+  }, [loadYears]);
+
+  useEffect(() => {
+    void loadPeriods();
+  }, [loadPeriods]);
+
+  useOnlineReload(() => {
+    void loadYears();
+    void loadPeriods();
+  });
 
   async function toggle(period: Tables<"fiscal_periods">) {
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("تغيير حالة إقفال الفترة المالية"));
+      return;
+    }
     const newStatus = period.status === "open" ? "temporarily_closed" : "open";
-    await supabase
+    const { error } = await supabase
       .from("fiscal_periods")
       .update({
         status: newStatus,
@@ -63,7 +129,13 @@ function PeriodLocksPage() {
           newStatus !== "open" ? ((await supabase.auth.getUser()).data.user?.id ?? null) : null,
       })
       .eq("id", period.id);
-    setPeriods(periods.map((p) => (p.id === period.id ? { ...p, status: newStatus } : p)));
+    if (error) {
+      toast.error(`تعذر تحديث حالة الفترة: ${error.message}`);
+      return;
+    }
+    const next = periods.map((p) => (p.id === period.id ? { ...p, status: newStatus } : p));
+    setPeriods(next);
+    void writeOfflineSnapshot(userId, `accounting-period-locks:${selectedYear}`, next);
   }
 
   return (

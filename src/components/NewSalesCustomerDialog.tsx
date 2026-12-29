@@ -4,6 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { isTransientNetworkError } from "@/lib/offline/rpc-queue";
 import { useAuth } from "@/lib/use-auth";
 import type { SalesCustomer } from "@/hooks/use-sales-customers";
+import { ContactPickerButton } from "@/components/ContactPickerButton";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -208,7 +209,16 @@ export function NewSalesCustomerDialog({
             />
           </div>
           <div className="space-y-2">
-            <Label htmlFor="sale-new-customer-phone">رقم الهاتف</Label>
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="sale-new-customer-phone">رقم الهاتف</Label>
+              <ContactPickerButton
+                disabled={busy || uncertain}
+                onPick={(picked) => {
+                  setPhone(picked.phone);
+                  if (picked.name && !name.trim()) setName(picked.name);
+                }}
+              />
+            </div>
             <Input
               id="sale-new-customer-phone"
               type="tel"

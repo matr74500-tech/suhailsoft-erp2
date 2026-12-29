@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -18,6 +18,15 @@ import {
 import { formatSystemDate } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { useTranslation } from "@/lib/i18n";
+import { useAuth } from "@/lib/use-auth";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 
 import type { BankAccount, ReconciliationLine } from "@/lib/accounting-types";
 
@@ -40,6 +49,8 @@ export const Route = createFileRoute("/accounting/bank-reconciliation")({
 
 function BankReconPage() {
   const { t } = useTranslation();
+  const { session } = useAuth();
+  const userId = session?.user.id ?? null;
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
   const [accountId, setAccountId] = useState("");
   const [statementDate, setStatementDate] = useState("");
@@ -48,29 +59,74 @@ function BankReconPage() {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    void Promise.all([
-      supabase
-        .from("accounts")
-        .select("id,code,name_ar")
-        .eq("account_type", "asset")
-        .ilike("sub_type", "%bank%"),
-      supabase
-        .from("accounts")
-        .select("id,code,name_ar")
-        .eq("account_type", "asset")
-        .ilike("sub_type", "%cash%"),
-    ]).then(([bankRes, cashRes]) => {
+  const loadAccounts = useCallback(async () => {
+    const cacheKey = "accounting-bank-accounts";
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<BankAccount[]>(userId, cacheKey);
+      if (cached) setAccounts(cached);
+    };
+    if (isBrowserOffline()) {
+      await loadCached();
+      return;
+    }
+    try {
+      const [bankRes, cashRes] = await Promise.all([
+        supabase
+          .from("accounts")
+          .select("id,code,name_ar")
+          .eq("account_type", "asset")
+          .ilike("sub_type", "%bank%"),
+        supabase
+          .from("accounts")
+          .select("id,code,name_ar")
+          .eq("account_type", "asset")
+          .ilike("sub_type", "%cash%"),
+      ]);
       if (bankRes.error || cashRes.error) {
+        if (isOfflineNetworkError(bankRes.error) || isOfflineNetworkError(cashRes.error)) {
+          await loadCached();
+          return;
+        }
         toast.error("تعذر تحميل الحسابات البنكية والصناديق");
         return;
       }
-      setAccounts([...(bankRes.data ?? []), ...(cashRes.data ?? [])]);
-    });
-  }, []);
+      const next = [...(bankRes.data ?? []), ...(cashRes.data ?? [])];
+      setAccounts(next);
+      void writeOfflineSnapshot(userId, cacheKey, next);
+    } catch (cause) {
+      if (isOfflineNetworkError(cause)) await loadCached();
+      else toast.error("تعذر تحميل الحسابات البنكية والصناديق");
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    void loadAccounts();
+  }, [loadAccounts]);
+
+  useOnlineReload(() => {
+    void loadAccounts();
+  });
 
   async function load() {
     if (!accountId) return;
+    const cacheKey = `accounting-bank-recon:${accountId}`;
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<{
+        statementDate: string;
+        statementBalance: string;
+        rows: ReconciliationLine[];
+      }>(userId, cacheKey);
+      if (!cached) return false;
+      setStatementDate(cached.statementDate);
+      setStatementBalance(cached.statementBalance);
+      setRows(cached.rows);
+      return true;
+    };
+    if (isBrowserOffline()) {
+      const found = await loadCached();
+      if (!found) toast.info("لا يوجد اتصال بالإنترنت ولا توجد بيانات محفوظة لهذا الحساب");
+      return;
+    }
     setLoading(true);
     try {
       const [recRes, linesRes] = await Promise.all([
@@ -86,22 +142,37 @@ function BankReconPage() {
           .eq("account_id", accountId),
       ]);
       if (recRes.error || linesRes.error) {
+        if (isOfflineNetworkError(recRes.error) || isOfflineNetworkError(linesRes.error)) {
+          await loadCached();
+          return;
+        }
         toast.error("تعذر تحميل بيانات التسوية");
         return;
       }
+      const nextDate = recRes.data?.[0]?.statement_date ?? statementDate;
+      const nextBalance = recRes.data?.[0]
+        ? String(recRes.data[0].statement_balance)
+        : statementBalance;
       if (recRes.data?.[0]) {
-        setStatementDate(recRes.data[0].statement_date);
-        setStatementBalance(String(recRes.data[0].statement_balance));
+        setStatementDate(nextDate);
+        setStatementBalance(nextBalance);
       }
-      setRows(
-        (linesRes.data ?? []).map((l) => ({
-          date: l.journal_entries.entry_date,
-          ref: l.journal_entries.entry_number ?? null,
-          desc: l.description ?? null,
-          debit: l.debit_base ?? 0,
-          credit: l.credit_base ?? 0,
-        })),
-      );
+      const nextRows = (linesRes.data ?? []).map((l) => ({
+        date: l.journal_entries.entry_date,
+        ref: l.journal_entries.entry_number ?? null,
+        desc: l.description ?? null,
+        debit: l.debit_base ?? 0,
+        credit: l.credit_base ?? 0,
+      }));
+      setRows(nextRows);
+      void writeOfflineSnapshot(userId, cacheKey, {
+        statementDate: nextDate,
+        statementBalance: nextBalance,
+        rows: nextRows,
+      });
+    } catch (cause) {
+      if (isOfflineNetworkError(cause) && (await loadCached())) return;
+      toast.error("تعذر تحميل بيانات التسوية");
     } finally {
       setLoading(false);
     }
@@ -110,6 +181,10 @@ function BankReconPage() {
   async function save() {
     if (!accountId || !statementDate) {
       toast.error("اختر الحساب وتاريخ الكشف أولًا");
+      return;
+    }
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("حفظ التسوية البنكية"));
       return;
     }
     setSaving(true);

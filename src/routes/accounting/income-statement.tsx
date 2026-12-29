@@ -10,6 +10,13 @@ import { fetchPeriodIncome } from "@/lib/income-summary";
 import { todayISO, useSystemTimezone } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { useTranslation } from "@/lib/i18n";
+import { useAuth } from "@/lib/use-auth";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  readOfflineSnapshot,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 
 export const Route = createFileRoute("/accounting/income-statement")({
   head: () => ({
@@ -38,21 +45,46 @@ function IncomeStatementPage() {
   );
   const [failed, setFailed] = useState(false);
 
+  const { session } = useAuth();
+  const userId = session?.user.id;
   useEffect(() => {
     let active = true;
-    setSummary(null);
-    setFailed(false);
-    void fetchPeriodIncome(from, to)
-      .then((data) => {
-        if (active) setSummary(data);
-      })
-      .catch(() => {
-        if (active) setFailed(true);
-      });
+    const cacheKey = `accounting-income:${from}:${to}`;
+    const load = async () => {
+      const cached = await readOfflineSnapshot<Awaited<ReturnType<typeof fetchPeriodIncome>>>(
+        userId,
+        cacheKey,
+      );
+      if (!active) return;
+      if (cached) {
+        setSummary(cached);
+        setFailed(false);
+      } else {
+        setSummary(null);
+        setFailed(false);
+      }
+      if (isBrowserOffline()) {
+        if (!cached) setFailed(true);
+        return;
+      }
+      try {
+        const data = await fetchPeriodIncome(from, to);
+        if (!active) return;
+        setSummary(data);
+        setFailed(false);
+        void writeOfflineSnapshot(userId, cacheKey, data);
+      } catch (err) {
+        if (active && (!cached || !isOfflineNetworkError(err))) setFailed(true);
+      }
+    };
+    void load();
+    const onOnline = () => void load();
+    window.addEventListener("online", onOnline);
     return () => {
       active = false;
+      window.removeEventListener("online", onOnline);
     };
-  }, [from, to]);
+  }, [from, to, userId]);
 
   const revenue = summary?.revenue ?? [];
   const expenses = summary?.expenses ?? [];

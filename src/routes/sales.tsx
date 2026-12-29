@@ -36,7 +36,6 @@ import {
   QrCode,
   AlertTriangle,
   UserPlus,
-  Contact,
   Tag,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -63,7 +62,7 @@ import {
   negotiateCartFromReceivedAmount,
   resolveProductTierPrice,
 } from "@/lib/price-tier";
-import { isContactPickerSupported, pickPhoneContact } from "@/lib/contacts";
+import { ContactPickerButton } from "@/components/ContactPickerButton";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
@@ -1346,24 +1345,6 @@ function SalesScreen() {
       setPendingCustomerOp({ operationId: crypto.randomUUID(), customerId: crypto.randomUUID() });
     }
     setCustomerDialogOpen(true);
-  };
-
-  const importCustomerContact = async () => {
-    if (!isContactPickerSupported()) {
-      toast.error("استيراد جهات الاتصال غير مدعوم في هذا المتصفح");
-      return;
-    }
-    const picked = await pickPhoneContact();
-    if (!picked?.phone) {
-      toast.error("لم يتم اختيار رقم هاتف صالح");
-      return;
-    }
-    setNewCustomer((prev) => ({
-      ...prev,
-      phone: picked.phone,
-      ...(picked.name && !prev.name.trim() ? { name: picked.name } : {}),
-    }));
-    toast.success("تم استيراد بيانات جهة الاتصال");
   };
 
   const saveNewCustomer = async (e: FormEvent) => {
@@ -2851,17 +2832,16 @@ function SalesScreen() {
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <Label htmlFor="new-customer-phone">الهاتف</Label>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-8"
-                  onClick={importCustomerContact}
-                  disabled={!isContactPickerSupported()}
-                >
-                  <Contact className="size-4 me-1" />
-                  استيراد
-                </Button>
+                <ContactPickerButton
+                  label="استيراد"
+                  onPick={(picked) =>
+                    setNewCustomer((prev) => ({
+                      ...prev,
+                      phone: picked.phone,
+                      ...(picked.name && !prev.name.trim() ? { name: picked.name } : {}),
+                    }))
+                  }
+                />
               </div>
               <Input
                 id="new-customer-phone"
@@ -2873,8 +2853,19 @@ function SalesScreen() {
               />
             </div>
             <div className="space-y-2">
-              <Label>الاسم الثانوي</Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="new-customer-secondary-phone">هاتف ثانوي</Label>
+                <ContactPickerButton
+                  label="استيراد"
+                  onPick={(picked) =>
+                    setNewCustomer((prev) => ({ ...prev, secondary_phone: picked.phone }))
+                  }
+                />
+              </div>
               <Input
+                id="new-customer-secondary-phone"
+                type="tel"
+                dir="ltr"
                 value={newCustomer.secondary_phone}
                 onChange={(e) =>
                   setNewCustomer({ ...newCustomer, secondary_phone: e.target.value })

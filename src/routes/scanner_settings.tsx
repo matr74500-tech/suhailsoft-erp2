@@ -16,6 +16,14 @@ import { Checkbox } from "@/components/ui/checkbox";
 
 import { scannerPages, isScannerPage } from "@/hooks/use-scanner-settings";
 import { uniqueChannelName } from "@/lib/realtime";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 export const Route = createFileRoute("/scanner_settings")({
   head: () => ({
     meta: [
@@ -50,7 +58,8 @@ const SCANNER_ACTIONS: { value: string; label: string }[] = [
 ];
 
 function ScannerSettingsPage() {
-  const { canAction } = useAuth();
+  const { canAction, session } = useAuth();
+  const userId = session?.user.id ?? null;
   const [settings, setSettings] = useState<ScannerSetting[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
@@ -60,13 +69,46 @@ function ScannerSettingsPage() {
   const canEdit = canAction("settings.manage");
 
   const loadData = useCallback(async () => {
-    const { data, error } = await supabase.from("scanner_settings").select("*").order("page_path");
-    if (!error) {
-      setSettings(data ?? []);
+    const cacheKey = "scanner-settings";
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<ScannerSetting[]>(userId, cacheKey);
+      if (!cached) return false;
+      setSettings(cached);
       setLoadError(null);
-    } else setLoadError(error.message);
+      return true;
+    };
+    if (isBrowserOffline()) {
+      const found = await loadCached();
+      if (!found) setLoadError("لا يوجد اتصال بالإنترنت ولا توجد نسخة محفوظة لإعدادات الماسح.");
+      setLoading(false);
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from("scanner_settings")
+        .select("*")
+        .order("page_path");
+      if (error) {
+        if (isOfflineNetworkError(error) && (await loadCached())) {
+          setLoading(false);
+          return;
+        }
+        setLoadError(error.message);
+      } else {
+        const next = data ?? [];
+        setSettings(next);
+        setLoadError(null);
+        void writeOfflineSnapshot(userId, cacheKey, next);
+      }
+    } catch (cause) {
+      if (isOfflineNetworkError(cause) && (await loadCached())) {
+        setLoading(false);
+        return;
+      }
+      setLoadError("تعذر تحميل إعدادات الماسح.");
+    }
     setLoading(false);
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
     void loadData();
@@ -81,9 +123,17 @@ function ScannerSettingsPage() {
     return () => void supabase.removeChannel(channel);
   }, [loadData]);
 
+  useOnlineReload(() => {
+    void loadData();
+  });
+
   async function saveSetting(s: ScannerSetting) {
     if (!canAction("settings.manage")) {
       toast.error("ليس لديك صلاحية إدارة الإعدادات");
+      return;
+    }
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("حفظ إعدادات الماسح"));
       return;
     }
     if (saving.current) return;

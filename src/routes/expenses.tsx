@@ -3,9 +3,20 @@ import { catalogPages } from "@/lib/catalog-pages";
 import { FinancePageHeader } from "@/components/FinanceWorkspace";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Plus, RotateCcw, Filter, CreditCard, Calendar, Loader2, Trash2 } from "lucide-react";
+import {
+  Plus,
+  RotateCcw,
+  Filter,
+  CreditCard,
+  Calendar,
+  Loader2,
+  Trash2,
+  Paperclip,
+} from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
+import { DocumentAttachmentsPanel } from "@/components/DocumentAttachmentsPanel";
+import { savePendingAttachments, type PendingAttachment } from "@/lib/document-attachments";
 import { DateRangePresets } from "@/components/DateRangePresets";
 import { SavedFilterViews } from "@/components/SavedFilterViews";
 import { useAuth } from "@/lib/use-auth";
@@ -103,6 +114,8 @@ function ExpensesPage() {
   const [rateToYer, setRateToYer] = useState<number>(1);
   const [expenseDate, setExpenseDate] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<string>("نقدي");
+  const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
+  const [attachExpense, setAttachExpense] = useState<Expense | null>(null);
 
   // Filter state
   const [filterType, setFilterType] = useState<string>("all");
@@ -237,6 +250,9 @@ function ExpensesPage() {
           args: { ...args, _operation_id: operationId },
         });
         toast.success("تم حفظ المصروف محليًا للمزامنة عند عودة الاتصال");
+        if (session?.user.id && pendingAttachments.length > 0) {
+          await savePendingAttachments(session.user.id, "expense", operationId, pendingAttachments);
+        }
         resetForm();
         setOpenForm(false);
         setBusy(false);
@@ -250,11 +266,33 @@ function ExpensesPage() {
             name: "record_general_expense_offline",
             args: { ...args, _operation_id: operationId },
           });
+          if (session?.user.id && pendingAttachments.length > 0) {
+            await savePendingAttachments(
+              session.user.id,
+              "expense",
+              operationId,
+              pendingAttachments,
+            );
+          }
           toast.success("تعذر الاتصال؛ حُفظ المصروف للمزامنة");
         } else {
           toast.error(`تعذر تسجيل المصروف: ${error.message}`);
         }
       } else {
+        if (session?.user.id && pendingAttachments.length > 0) {
+          const { data: latest } = await supabase
+            .from("general_expenses")
+            .select("id")
+            .order("created_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          await savePendingAttachments(
+            session.user.id,
+            "expense",
+            latest?.id ?? operationId,
+            pendingAttachments,
+          );
+        }
         toast.success("تم تسجيل المصروف وإنشاء حركة الصندوق المقابلة");
         resetForm();
         setOpenForm(false);
@@ -282,6 +320,7 @@ function ExpensesPage() {
     setAmount("");
     setPaymentMethod("نقدي");
     setExpenseDate("");
+    setPendingAttachments([]);
   }
 
   async function deleteExpense(id: string) {
@@ -453,6 +492,8 @@ function ExpensesPage() {
           expenseCategories={EXPENSE_CATEGORIES}
           paymentMethods={PAYMENT_METHODS}
           canSave={canAction("expenses.manage")}
+          pendingAttachments={pendingAttachments}
+          onPendingAttachmentsChange={setPendingAttachments}
         />
 
         {/* Expenses list */}
@@ -512,6 +553,15 @@ function ExpensesPage() {
                     <Button
                       variant="ghost"
                       size="icon"
+                      onClick={() => setAttachExpense(exp)}
+                      aria-label="صور ومرفقات المصروف"
+                      title="صور ومرفقات المصروف"
+                    >
+                      <Paperclip className="size-4" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
                       onClick={() => deleteExpense(exp.id)}
                       disabled={!canAction("expenses.manage")}
                       aria-label="حذف المصروف"
@@ -525,6 +575,19 @@ function ExpensesPage() {
           )}
         </div>
       </div>
+      <Dialog open={Boolean(attachExpense)} onOpenChange={(o) => !o && setAttachExpense(null)}>
+        <DialogContent dir="rtl">
+          <DialogHeader>
+            <DialogTitle>
+              صور ومرفقات المصروف{" "}
+              {attachExpense ? `— ${attachExpense.description || attachExpense.category}` : ""}
+            </DialogTitle>
+          </DialogHeader>
+          {attachExpense && (
+            <DocumentAttachmentsPanel entityType="expense" entityId={attachExpense.id} compact />
+          )}
+        </DialogContent>
+      </Dialog>
       {confirmDialog}
     </AppShell>
   );
@@ -556,6 +619,8 @@ function DialogForm({
   expenseCategories,
   paymentMethods,
   canSave,
+  pendingAttachments,
+  onPendingAttachmentsChange,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
@@ -582,6 +647,8 @@ function DialogForm({
   expenseCategories: { value: string; label: string }[];
   paymentMethods: string[];
   canSave: boolean;
+  pendingAttachments: PendingAttachment[];
+  onPendingAttachmentsChange: (next: PendingAttachment[]) => void;
 }) {
   useEffect(() => {
     if (!open) return;
@@ -711,6 +778,13 @@ function DialogForm({
               onChange={(e) => setExpenseDate(e.target.value)}
             />
           </div>
+          <DocumentAttachmentsPanel
+            entityType="expense"
+            pending={pendingAttachments}
+            onPendingChange={onPendingAttachmentsChange}
+            title="صورة الفاتورة / الإيصال (اختياري)"
+            compact
+          />
           <div className="flex justify-end">
             <Button type="submit" disabled={busy || !canSave}>
               {busy ? (

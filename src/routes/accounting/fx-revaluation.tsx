@@ -7,8 +7,9 @@ type FxRevaluationResult = {
   diff: number;
 };
 
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
 import { createFileRoute } from "@tanstack/react-router";
+import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,6 +17,15 @@ import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { todayISO, useSystemTimezone } from "@/lib/dates";
+import { useAuth } from "@/lib/use-auth";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 
 export const Route = createFileRoute("/accounting/fx-revaluation")({
   head: () => ({
@@ -38,19 +48,50 @@ export const Route = createFileRoute("/accounting/fx-revaluation")({
 });
 
 function FxRevaluationPage() {
+  const { session } = useAuth();
+  const userId = session?.user.id ?? null;
   const [currencies, setCurrencies] = useState<Tables<"currencies">[]>([]);
   const [rates, setRates] = useState<Record<string, string>>({});
   const [results, setResults] = useState<FxRevaluationResult[]>([]);
   const tz = useSystemTimezone();
 
+  const loadCurrencies = useCallback(async () => {
+    const cacheKey = "accounting-fx-currencies";
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<Tables<"currencies">[]>(userId, cacheKey);
+      if (cached) setCurrencies(cached);
+    };
+    if (isBrowserOffline()) {
+      await loadCached();
+      return;
+    }
+    try {
+      const { data, error } = await supabase.from("currencies").select("*");
+      if (error) {
+        if (isOfflineNetworkError(error)) await loadCached();
+        return;
+      }
+      const next = data ?? [];
+      setCurrencies(next);
+      void writeOfflineSnapshot(userId, cacheKey, next);
+    } catch (cause) {
+      if (isOfflineNetworkError(cause)) await loadCached();
+    }
+  }, [userId]);
+
   useEffect(() => {
-    supabase
-      .from("currencies")
-      .select("*")
-      .then(({ data }) => setCurrencies(data ?? []));
-  }, []);
+    void loadCurrencies();
+  }, [loadCurrencies]);
+
+  useOnlineReload(() => {
+    void loadCurrencies();
+  });
 
   async function revalue() {
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("احتساب فروقات العملات"));
+      return;
+    }
     const { data: balances } = await supabase.from("v_trial_balance").select("*");
     const { data: journalBalances } = await supabase
       .from("journal_lines")
@@ -85,6 +126,10 @@ function FxRevaluationPage() {
 
   async function post() {
     if (!results.length) return;
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("ترحيل قيود إعادة التقييم"));
+      return;
+    }
     const { data: fy } = await supabase
       .from("fiscal_years")
       .select("id")

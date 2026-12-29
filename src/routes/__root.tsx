@@ -21,6 +21,8 @@ import { Toaster } from "@/components/ui/sonner";
 import { useUiTheme } from "@/hooks/use-ui-theme";
 import { I18nProvider } from "@/lib/i18n-provider";
 import { SystemTimezoneBootstrap } from "@/lib/dates";
+import { BROWSER_THEME_COLORS, THEME_BOOTSTRAP_SCRIPT } from "@/lib/appearance-prefs";
+import { OfflinePreloadManager } from "@/components/OfflinePreloadManager";
 
 function NotFoundComponent() {
   return (
@@ -88,7 +90,17 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "author", content: "نظام المخزون الذكي" },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
-      { name: "theme-color", content: "#0f172a" },
+      { name: "color-scheme", content: "light dark" },
+      {
+        name: "theme-color",
+        content: BROWSER_THEME_COLORS.light,
+        media: "(prefers-color-scheme: light)",
+      },
+      {
+        name: "theme-color",
+        content: BROWSER_THEME_COLORS.dark,
+        media: "(prefers-color-scheme: dark)",
+      },
       { name: "format-detection", content: "telephone=no" },
       { name: "mobile-web-app-capable", content: "yes" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
@@ -110,9 +122,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 function RootShell({ children }: { children: ReactNode }) {
   return (
-    <html lang="ar" dir="rtl">
+    <html lang="ar" dir="rtl" suppressHydrationWarning>
       <head>
         <HeadContent />
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOTSTRAP_SCRIPT }} />
       </head>
       <body>
         {children}
@@ -134,6 +147,7 @@ function RootComponent() {
         <LocalizedWorkspace>
           <InventoryProvider>
             <SystemTimezoneBootstrap />
+            <OfflinePreloadManager />
             <Outlet />
             <Toaster position="top-center" richColors />
           </InventoryProvider>

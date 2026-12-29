@@ -26,7 +26,6 @@ import {
   CreditCard,
   Receipt,
   Send,
-  Contact,
   Eye,
   ArrowUpLeft,
   FileSpreadsheet,
@@ -56,7 +55,9 @@ import type { Tables } from "@/integrations/supabase/types";
 import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
 import { getPrivateSnapshot, savePrivateSnapshot } from "@/lib/offline/inventory-cache";
 import { formatMoney } from "@/lib/money";
-import { isContactPickerSupported, pickPhoneContact } from "@/lib/contacts";
+import { ContactPickerButton } from "@/components/ContactPickerButton";
+import { DocumentAttachmentsPanel } from "@/components/DocumentAttachmentsPanel";
+import { savePendingAttachments, type PendingAttachment } from "@/lib/document-attachments";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -285,6 +286,7 @@ function CustomerDirectory({
   const [vMethod, setVMethod] = useState("نقدي YER");
   const [walletOptions, setWalletOptions] = useState<{ id: string; name: string }[]>([]);
   const [vNotes, setVNotes] = useState("");
+  const [vAttachments, setVAttachments] = useState<PendingAttachment[]>([]);
 
   useEffect(() => {
     void supabase
@@ -299,54 +301,97 @@ function CustomerDirectory({
 
   useEffect(() => {
     let active = true;
+    const isMissingRelationOrRpc = (
+      err: { code?: string; message?: string } | null | undefined,
+    ) => {
+      if (!err) return false;
+      const code = String(err.code ?? "");
+      if (code === "PGRST202" || code === "PGRST205" || code === "42883" || code === "42P01") {
+        return true;
+      }
+      return /could not find the (function|table)|does not exist/i.test(err.message ?? "");
+    };
     const loadFinancialData = async () => {
       const userId = session?.user.id;
-      if (!navigator.onLine) {
-        if (userId) {
-          const [cachedCustomers, cachedVouchers, cachedPlans] = await Promise.all([
-            getPrivateSnapshot<Customer[]>(userId, "customers"),
-            getPrivateSnapshot<Voucher[]>(userId, "vouchers"),
-            getPrivateSnapshot<PaymentPlan[]>(userId, "payment-plans"),
-          ]);
-          if (active) {
-            if (cachedCustomers) setCustomers(cachedCustomers);
-            if (cachedVouchers) setVouchers(cachedVouchers);
-            if (cachedPlans) setPlans(cachedPlans);
+      let cachedCustomers: Customer[] | null = null;
+      let cachedVouchers: Voucher[] | null = null;
+      let cachedPlans: PaymentPlan[] | null = null;
+      if (userId) {
+        [cachedCustomers, cachedVouchers, cachedPlans] = await Promise.all([
+          getPrivateSnapshot<Customer[]>(userId, "customers"),
+          getPrivateSnapshot<Voucher[]>(userId, "vouchers"),
+          getPrivateSnapshot<PaymentPlan[]>(userId, "payment-plans"),
+        ]);
+        if (!active) return;
+        if (cachedCustomers) setCustomers(cachedCustomers);
+        if (cachedVouchers) setVouchers(cachedVouchers);
+        if (cachedPlans) setPlans(cachedPlans);
+      }
+      if (!navigator.onLine) return;
+
+      try {
+        const { error: statusError } = await supabase.rpc("refresh_payment_plan_statuses");
+        if (
+          statusError &&
+          !isTransientNetworkError(statusError) &&
+          !isMissingRelationOrRpc(statusError) &&
+          String(statusError.code ?? "") !== "42501"
+        ) {
+          if (!cachedPlans?.length) {
+            toast.error(`تعذر تحديث حالات خطط السداد: ${statusError.message}`);
           }
         }
-        return;
+      } catch {
+        // Skip silent status refresh when offline or on flaky connections.
       }
-      const { error: statusError } = await supabase.rpc("refresh_payment_plan_statuses");
-      if (statusError) toast.error(`تعذر تحديث حالات خطط السداد: ${statusError.message}`);
-      const [customerResult, voucherResult, planResult] = await Promise.all([
-        supabase.from("customers").select("*").eq("active", true).order("name"),
-        supabase.from("vouchers").select("*").order("created_at", { ascending: false }),
-        supabase
-          .from("customer_payment_plans")
-          .select("*")
-          .order("created_at", { ascending: false }),
-      ]);
-      if (!active) return;
-      if (customerResult.error) toast.error(`تعذر تحميل العملاء: ${customerResult.error.message}`);
-      else {
-        const mapped = (customerResult.data ?? []).map(mapCustomer);
-        setCustomers(mapped);
-        if (userId) await savePrivateSnapshot(userId, "customers", mapped);
-      }
-      if (voucherResult.error) toast.error(`تعذر تحميل السندات: ${voucherResult.error.message}`);
-      else {
-        const mapped = (voucherResult.data ?? []).map(mapVoucher);
-        setVouchers(mapped);
-        if (userId) await savePrivateSnapshot(userId, "vouchers", mapped);
-      }
-      if (planResult.error) toast.error(`تعذر تحميل خطط السداد: ${planResult.error.message}`);
-      else {
-        const mapped = (planResult.data ?? []).map(mapPaymentPlan);
-        setPlans(mapped);
-        if (userId) await savePrivateSnapshot(userId, "payment-plans", mapped);
+
+      try {
+        const [customerResult, voucherResult, planResult] = await Promise.all([
+          supabase.from("customers").select("*").eq("active", true).order("name"),
+          supabase.from("vouchers").select("*").order("created_at", { ascending: false }),
+          supabase
+            .from("customer_payment_plans")
+            .select("*")
+            .order("created_at", { ascending: false }),
+        ]);
+        if (!active) return;
+        if (customerResult.error) {
+          if (!isTransientNetworkError(customerResult.error) || !cachedCustomers?.length) {
+            toast.error(`تعذر تحميل العملاء: ${customerResult.error.message}`);
+          }
+        } else {
+          const mapped = (customerResult.data ?? []).map(mapCustomer);
+          setCustomers(mapped);
+          if (userId) await savePrivateSnapshot(userId, "customers", mapped);
+        }
+        if (voucherResult.error) {
+          if (!isTransientNetworkError(voucherResult.error) || !cachedVouchers?.length) {
+            toast.error(`تعذر تحميل السندات: ${voucherResult.error.message}`);
+          }
+        } else {
+          const mapped = (voucherResult.data ?? []).map(mapVoucher);
+          setVouchers(mapped);
+          if (userId) await savePrivateSnapshot(userId, "vouchers", mapped);
+        }
+        if (planResult.error) {
+          if (
+            !isMissingRelationOrRpc(planResult.error) &&
+            (!isTransientNetworkError(planResult.error) || !cachedPlans?.length)
+          ) {
+            toast.error(`تعذر تحميل خطط السداد: ${planResult.error.message}`);
+          }
+        } else {
+          const mapped = (planResult.data ?? []).map(mapPaymentPlan);
+          setPlans(mapped);
+          if (userId) await savePrivateSnapshot(userId, "payment-plans", mapped);
+        }
+      } catch {
+        // Keep hydrated IndexedDB snapshots when network calls throw.
       }
     };
     void loadFinancialData();
+    const handleOnline = () => void loadFinancialData();
+    window.addEventListener("online", handleOnline);
     const channel = supabase
       .channel(uniqueChannelName("customer-financial-data"))
       .on(
@@ -367,6 +412,7 @@ function CustomerDirectory({
       .subscribe();
     return () => {
       active = false;
+      window.removeEventListener("online", handleOnline);
       void supabase.removeChannel(channel);
     };
   }, [session?.user.id]);
@@ -394,21 +440,6 @@ function CustomerDirectory({
       setPendingCustomerOp({ operationId: crypto.randomUUID(), customerId: crypto.randomUUID() });
     }
     setOpenAdd(true);
-  };
-
-  const importCustomerContact = async () => {
-    if (!isContactPickerSupported()) {
-      toast.error("استيراد جهات الاتصال غير مدعوم في هذا المتصفح");
-      return;
-    }
-    const picked = await pickPhoneContact();
-    if (!picked?.phone) {
-      toast.error("لم يتم اختيار رقم هاتف صالح");
-      return;
-    }
-    setPhone(picked.phone);
-    if (picked.name && !name.trim()) setName(picked.name);
-    toast.success("تم استيراد بيانات جهة الاتصال");
   };
 
   const saveCustomer = async (e: FormEvent) => {
@@ -605,11 +636,15 @@ function CustomerDirectory({
           args: { _operation_id: postOperationId, _id: voucherIdStable },
         });
       }
+      if (session?.user.id && vAttachments.length > 0) {
+        await savePendingAttachments(session.user.id, "voucher", voucherIdStable, vAttachments);
+      }
       toast.success("تم حفظ السند محليًا للمزامنة عند عودة الاتصال");
       setVAmount("");
       setVNotes("");
       setVPayee("");
       setVCustId("");
+      setVAttachments([]);
       setOpenVoucher(false);
       return;
     }
@@ -664,12 +699,21 @@ function CustomerDirectory({
       toast.error(`تم حفظ السند لكن تعذر تحديث القائمة: ${loadError.message}`);
       return;
     }
+    if (session?.user.id && vAttachments.length > 0) {
+      await savePendingAttachments(
+        session.user.id,
+        "voucher",
+        String(voucherId ?? voucherIdStable),
+        vAttachments,
+      );
+    }
     setVouchers((items) => [mapVoucher(data), ...items.filter((item) => item.id !== data.id)]);
     toast.success(post ? "تم حفظ السند وترحيله ومزامنة رصيد العميل" : "تم حفظ السند كمسودة");
     setVAmount("");
     setVNotes("");
     setVPayee("");
     setVCustId("");
+    setVAttachments([]);
     setOpenVoucher(false);
   };
 
@@ -687,29 +731,56 @@ function CustomerDirectory({
       _installments_count: Number(pCount) || 3,
       _due_date: pDate,
     };
-    if (!navigator.onLine) {
+    const optimisticPlan: PaymentPlan = {
+      id: operationId,
+      customerId: pCustId,
+      totalAmount: Number(pAmount),
+      installmentsCount: Number(pCount) || 3,
+      dueDate: pDate,
+      status: "active",
+    };
+    const queuePlanOffline = async (message: string) => {
       await enqueueRpc({ id: operationId, name: "save_payment_plan", args });
-      toast.success("تم حفظ خطة السداد محليًا وستتم مزامنتها عند عودة الاتصال");
+      setPlans((items) => {
+        const next = [optimisticPlan, ...items];
+        if (session?.user.id) void savePrivateSnapshot(session.user.id, "payment-plans", next);
+        return next;
+      });
+      toast.success(message);
       setPAmount("");
       setOpenPlan(false);
+    };
+    if (!navigator.onLine) {
+      await queuePlanOffline("تم حفظ خطة السداد محليًا وستتم مزامنتها عند عودة الاتصال");
       return;
     }
-    const { data, error } = await supabase.rpc("save_payment_plan", args);
-    if (error || !data) {
-      if (error && /network|fetch|offline|failed/i.test(error.message)) {
-        await enqueueRpc({ id: operationId, name: "save_payment_plan", args });
-        toast.success("تعذر الاتصال؛ تم حفظ الخطة محليًا وستتم مزامنتها تلقائيًا");
-        setPAmount("");
-        setOpenPlan(false);
+    try {
+      const { data, error } = await supabase.rpc("save_payment_plan", args);
+      if (error || !data) {
+        if (error && isTransientNetworkError(error)) {
+          await queuePlanOffline("تعذر الاتصال؛ تم حفظ الخطة محليًا وستتم مزامنتها تلقائيًا");
+          return;
+        }
+        toast.error(`تعذر إنشاء خطة السداد: ${error?.message || "استجابة غير صالحة"}`);
         return;
       }
-      toast.error(`تعذر إنشاء خطة السداد: ${error?.message || "استجابة غير صالحة"}`);
-      return;
+      setPlans((items) => {
+        const next = [mapPaymentPlan(data), ...items];
+        if (session?.user.id) void savePrivateSnapshot(session.user.id, "payment-plans", next);
+        return next;
+      });
+      toast.success("تم إنشاء خطة السداد بنجاح");
+      setPAmount("");
+      setOpenPlan(false);
+    } catch (error) {
+      if (isTransientNetworkError(error)) {
+        await queuePlanOffline("تعذر الاتصال؛ تم حفظ الخطة محليًا وستتم مزامنتها تلقائيًا");
+        return;
+      }
+      toast.error(
+        `تعذر إنشاء خطة السداد: ${error instanceof Error ? error.message : "خطأ غير متوقع"}`,
+      );
     }
-    setPlans((items) => [mapPaymentPlan(data), ...items]);
-    toast.success("تم إنشاء خطة السداد بنجاح");
-    setPAmount("");
-    setOpenPlan(false);
   };
 
   const updatePlanStatus = async (planId: string, status: "active" | "completed" | "cancelled") => {
@@ -717,16 +788,36 @@ function CustomerDirectory({
       toast.error("ليس لديك صلاحية تعديل خطط السداد");
       return;
     }
-    const { data, error } = await supabase.rpc("update_payment_plan_status", {
-      _id: planId,
-      _status: status,
-    });
-    if (error || !data) {
-      toast.error(`تعذر تحديث الخطة: ${error?.message || "استجابة غير صالحة"}`);
+    if (!navigator.onLine) {
+      toast.error("تعديل حالة خطة السداد يتطلب الاتصال بالإنترنت");
       return;
     }
-    setPlans((items) => items.map((item) => (item.id === planId ? mapPaymentPlan(data) : item)));
-    toast.success(status === "completed" ? "تم إكمال خطة السداد" : "تم إلغاء خطة السداد");
+    try {
+      const { data, error } = await supabase.rpc("update_payment_plan_status", {
+        _id: planId,
+        _status: status,
+      });
+      if (error || !data) {
+        if (error && isTransientNetworkError(error)) {
+          toast.error("تعذر الاتصال لتحديث حالة خطة السداد؛ حاول عند عودة الشبكة");
+          return;
+        }
+        toast.error(`تعذر تحديث الخطة: ${error?.message || "استجابة غير صالحة"}`);
+        return;
+      }
+      setPlans((items) => {
+        const next = items.map((item) => (item.id === planId ? mapPaymentPlan(data) : item));
+        if (session?.user.id) void savePrivateSnapshot(session.user.id, "payment-plans", next);
+        return next;
+      });
+      toast.success(status === "completed" ? "تم إكمال خطة السداد" : "تم إلغاء خطة السداد");
+    } catch (error) {
+      if (isTransientNetworkError(error)) {
+        toast.error("تعذر الاتصال لتحديث حالة خطة السداد؛ حاول عند عودة الشبكة");
+        return;
+      }
+      toast.error(`تعذر تحديث الخطة: ${error instanceof Error ? error.message : "خطأ غير متوقع"}`);
+    }
   };
 
   const deleteCust = async (id: string, custName: string) => {
@@ -1468,17 +1559,13 @@ function CustomerDirectory({
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <Label>رقم الهاتف الأساسي *</Label>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-7 px-2 text-xs"
-                    onClick={importCustomerContact}
-                    disabled={!isContactPickerSupported()}
-                  >
-                    <Contact className="size-3 me-1" />
-                    استيراد
-                  </Button>
+                  <ContactPickerButton
+                    label="استيراد"
+                    onPick={(picked) => {
+                      setPhone(picked.phone);
+                      if (picked.name && !name.trim()) setName(picked.name);
+                    }}
+                  />
                 </div>
                 <Input
                   value={phone}
@@ -1488,7 +1575,15 @@ function CustomerDirectory({
                 />
               </div>
               <div className="space-y-1">
-                <Label>رقم هاتف ثانوي</Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label>رقم هاتف ثانوي</Label>
+                  <ContactPickerButton
+                    label="استيراد"
+                    onPick={(picked) => {
+                      setSecPhone(picked.phone);
+                    }}
+                  />
+                </div>
                 <Input
                   value={secPhone}
                   onChange={(e) => setSecPhone(e.target.value)}
@@ -1686,6 +1781,13 @@ function CustomerDirectory({
                 placeholder="البيان التفصيلي"
               />
             </div>
+            <DocumentAttachmentsPanel
+              entityType="voucher"
+              pending={vAttachments}
+              onPendingChange={setVAttachments}
+              title="صورة السند / إيصال التحويل (اختياري)"
+              compact
+            />
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setOpenVoucher(false)}>
                 إلغاء

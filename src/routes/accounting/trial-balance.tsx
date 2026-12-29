@@ -11,6 +11,13 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
 import { formatMoney } from "@/lib/money";
 import { useTranslation } from "@/lib/i18n";
+import { useAuth } from "@/lib/use-auth";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  readOfflineSnapshot,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 
 export const Route = createFileRoute("/accounting/trial-balance")({
   head: () => ({
@@ -37,33 +44,57 @@ function TrialBalancePage() {
   const [attempt, setAttempt] = useState(0);
   const [query, setQuery] = useState("");
   const [withMovement, setWithMovement] = useState(false);
+  const { session } = useAuth();
+  const userId = session?.user.id;
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    setFailed(false);
-    void catalogPages(
-      (first, last) =>
-        supabase
-          .from("v_trial_balance")
-          .select("*", { count: "exact" })
-          .order("code")
-          .order("account_id")
-          .range(first, last),
-      (row) => row.account_id ?? "",
-    )
-      .then(({ data }) => {
-        if (active) setRows(data);
-      })
-      .catch(() => {
-        if (active) setFailed(true);
-      })
-      .finally(() => {
+    const load = async () => {
+      const cached = await readOfflineSnapshot<
+        Database["public"]["Views"]["v_trial_balance"]["Row"][]
+      >(userId, "accounting-trial-balance");
+      if (!active) return;
+      if (cached) {
+        setRows(cached);
+        setFailed(false);
+        setLoading(false);
+      } else {
+        setLoading(true);
+        setFailed(false);
+      }
+      if (isBrowserOffline()) {
+        if (!cached) setFailed(true);
+        setLoading(false);
+        return;
+      }
+      try {
+        const { data } = await catalogPages(
+          (first, last) =>
+            supabase
+              .from("v_trial_balance")
+              .select("*", { count: "exact" })
+              .order("code")
+              .order("account_id")
+              .range(first, last),
+          (row) => row.account_id ?? "",
+        );
+        if (!active) return;
+        setRows(data);
+        setFailed(false);
+        void writeOfflineSnapshot(userId, "accounting-trial-balance", data);
+      } catch (err) {
+        if (active && (!cached || !isOfflineNetworkError(err))) setFailed(true);
+      } finally {
         if (active) setLoading(false);
-      });
+      }
+    };
+    void load();
+    const onOnline = () => void load();
+    window.addEventListener("online", onOnline);
     return () => {
       active = false;
+      window.removeEventListener("online", onOnline);
     };
-  }, [attempt]);
+  }, [attempt, userId]);
   const visible = rows.filter(
     (row) =>
       matchesSearch([row.code, row.name_ar], query) &&

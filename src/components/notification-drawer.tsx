@@ -136,7 +136,7 @@ export function NotificationDrawer({
   if (loading) {
     return (
       <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetContent className="w-[420px]">
+        <SheetContent className="w-full max-w-[100vw] sm:max-w-[420px]">
           <SheetHeader>
             <SheetTitle>التنبيهات</SheetTitle>
             <SheetDescription>جاري تحميل التنبيهات…</SheetDescription>
@@ -148,7 +148,7 @@ export function NotificationDrawer({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-[440px] max-h-[85dvh] flex flex-col">
+      <SheetContent className="flex h-full max-h-[100dvh] w-full max-w-[100vw] flex-col sm:max-w-[440px]">
         <SheetHeader className="pb-3">
           <div className="flex items-center justify-between">
             <div>
@@ -189,7 +189,7 @@ export function NotificationDrawer({
 
         <Separator className="my-3" />
 
-        <SheetContent className="flex-1 overflow-y-auto p-0">
+        <div className="flex-1 overflow-y-auto overscroll-contain p-0">
           {notifications.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 text-center text-muted-foreground">
               <Bell className="size-12 mb-3 opacity-50" />
@@ -244,7 +244,7 @@ export function NotificationDrawer({
               })}
             </div>
           )}
-        </SheetContent>
+        </div>
 
         <SheetFooter className="pt-3">
           <Button variant="outline" onClick={() => onOpenChange(false)}>

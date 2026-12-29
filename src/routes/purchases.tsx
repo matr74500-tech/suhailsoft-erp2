@@ -25,9 +25,11 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
+import { DocumentAttachmentsPanel } from "@/components/DocumentAttachmentsPanel";
 import { UnifiedSearchInput } from "@/components/UnifiedSearchInput";
 import { BatchLinesImporterDialog } from "@/components/purchases/BatchLinesImporterDialog";
 import { BarcodeLabelModal, type BarcodePrintableItem } from "@/components/BarcodeLabelModal";
+import { savePendingAttachments, type PendingAttachment } from "@/lib/document-attachments";
 import { useInventory, type Product } from "@/hooks/use-inventory";
 import { matchesSearch } from "@/lib/arabic";
 import { findByCode, num, readSheet, str, toBaseQty } from "@/lib/inventory-utils";
@@ -119,7 +121,8 @@ type Line = {
 
 function PurchasesPage() {
   const { invoiceId, productId, supplierName, poId } = Route.useSearch();
-  const { canAction, canField, canPage } = useAuth();
+  const { canAction, canField, canPage, session } = useAuth();
+  const userId = session?.user.id ?? null;
   const canReadAccounting = canPage("accounting");
   const canManageSupplierReturn = canAction("purchases.post");
   const { products, warehouses } = useInventory();
@@ -163,6 +166,7 @@ function PurchasesPage() {
   const [showImporter, setShowImporter] = useState(false);
   const [showBarcodeLabels, setShowBarcodeLabels] = useState(false);
   const [labelsToPrint, setLabelsToPrint] = useState<BarcodePrintableItem[]>([]);
+  const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
   const postingRef = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const prefilledProductRef = useRef<string | null>(null);
@@ -541,6 +545,20 @@ ${priceChanges.join("\n")}`);
         { id: operationId, name: "post_purchase_offline", args },
         () => supabase.rpc("post_purchase_offline", args),
       );
+      if (userId && pendingAttachments.length > 0) {
+        let targetId: string = operationId;
+        if (result !== "queued") {
+          const { data: created } = await supabase
+            .from("purchase_invoices")
+            .select("id")
+            .order("created_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (created?.id) targetId = created.id;
+        }
+        await savePendingAttachments(userId, "purchase_invoice", targetId, pendingAttachments);
+        setPendingAttachments([]);
+      }
       setLines([]);
       setSupplier("");
       if (result === "queued") {
@@ -877,6 +895,14 @@ ${priceChanges.join("\n")}`);
           )}
         </Card>
 
+        <DocumentAttachmentsPanel
+          entityType="purchase_invoice"
+          pending={pendingAttachments}
+          onPendingChange={setPendingAttachments}
+          title="صور فاتورة المشتريات / إيصال المورد (اختياري)"
+          compact
+        />
+
         {/* Action bar */}
         <div className="flex flex-wrap items-center gap-4 sm:justify-end">
           <div className="flex-1">
@@ -1166,6 +1192,12 @@ ${priceChanges.join("\n")}`);
                   )}
                 </div>
               )}
+
+              <DocumentAttachmentsPanel
+                entityType="purchase_invoice"
+                entityId={inspectedPurchase.id}
+                compact
+              />
 
               <div className="flex flex-wrap gap-2 border-t border-border pt-3">
                 <Button

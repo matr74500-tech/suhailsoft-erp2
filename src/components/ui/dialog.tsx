@@ -36,7 +36,6 @@ const DialogContent = React.forwardRef<
   <DialogPortal>
     <DialogOverlay />
     <DialogPrimitive.Content
-      dir="rtl"
       ref={ref}
       className={cn(
         "fixed left-[50%] top-[50%] z-(--layer-dialog) app-dialog grid w-[calc(100vw-2rem)] max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border border-border bg-card text-card-foreground p-4 shadow-elevated duration-100 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 rounded-xl sm:p-5 max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain",
@@ -45,7 +44,7 @@ const DialogContent = React.forwardRef<
       {...props}
     >
       {children}
-      <DialogPrimitive.Close className="absolute left-3 top-3 rounded-md p-2 min-h-10 min-w-10 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted ring-offset-background cursor-pointer transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none">
+      <DialogPrimitive.Close className="absolute end-3 top-3 flex min-h-10 min-w-10 cursor-pointer items-center justify-center rounded-md p-2 text-muted-foreground ring-offset-background transition-colors hover:bg-muted hover:text-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none">
         <X className="h-4 w-4" />
         <span className="sr-only">إغلاق</span>
       </DialogPrimitive.Close>
@@ -56,7 +55,7 @@ DialogContent.displayName = DialogPrimitive.Content.displayName;
 
 const DialogHeader = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
-    className={cn("flex flex-col gap-2 text-start pl-12 pb-3 border-b border-border", className)}
+    className={cn("flex flex-col gap-2 border-b border-border pb-3 pe-12 text-start", className)}
     {...props}
   />
 );

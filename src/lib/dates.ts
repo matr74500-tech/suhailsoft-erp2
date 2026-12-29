@@ -23,6 +23,8 @@ export function setSystemTimezone(next: SystemTimezone | null) {
 export async function loadSystemTimezoneSetting(): Promise<SystemTimezone | null> {
   inflight ??= (async () => {
     try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (!sessionData?.session) return;
       const { data, error } = await supabase
         .from("system_timezone")
         .select("*")

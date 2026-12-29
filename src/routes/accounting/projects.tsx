@@ -1,5 +1,6 @@
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
 import { createFileRoute } from "@tanstack/react-router";
+import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +9,15 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { formatSystemDate } from "@/lib/dates";
 import { useTranslation } from "@/lib/i18n";
+import { useAuth } from "@/lib/use-auth";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 import {
   Dialog,
   DialogContent,
@@ -32,6 +42,8 @@ export const Route = createFileRoute("/accounting/projects")({
 
 function ProjectsPage() {
   const { t } = useTranslation();
+  const { session } = useAuth();
+  const userId = session?.user.id ?? null;
   const [projects, setProjects] = useState<Tables<"projects">[]>([]);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({
@@ -43,23 +55,52 @@ function ProjectsPage() {
   });
   const [editing, setEditing] = useState<Tables<"projects"> | null>(null);
 
+  const loadProjects = useCallback(async () => {
+    const cacheKey = "accounting-projects";
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<Tables<"projects">[]>(userId, cacheKey);
+      if (cached) setProjects(cached);
+    };
+    if (isBrowserOffline()) {
+      await loadCached();
+      return;
+    }
+    try {
+      const { data, error } = await supabase.from("projects").select("*").order("code");
+      if (error) {
+        if (isOfflineNetworkError(error)) await loadCached();
+        return;
+      }
+      const next = data ?? [];
+      setProjects(next);
+      void writeOfflineSnapshot(userId, cacheKey, next);
+    } catch (cause) {
+      if (isOfflineNetworkError(cause)) await loadCached();
+    }
+  }, [userId]);
+
   useEffect(() => {
-    supabase
-      .from("projects")
-      .select("*")
-      .order("code")
-      .then(({ data }) => setProjects(data ?? []));
-  }, []);
+    void loadProjects();
+  }, [loadProjects]);
+
+  useOnlineReload(() => {
+    void loadProjects();
+  });
 
   async function save() {
-    if (editing) await supabase.from("projects").update(form).eq("id", editing.id);
-    else await supabase.from("projects").insert(form);
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("حفظ المشروع"));
+      return;
+    }
+    const { error } = editing
+      ? await supabase.from("projects").update(form).eq("id", editing.id)
+      : await supabase.from("projects").insert(form);
+    if (error) {
+      toast.error(`تعذر حفظ المشروع: ${error.message}`);
+      return;
+    }
     setOpen(false);
-    supabase
-      .from("projects")
-      .select("*")
-      .order("code")
-      .then(({ data }) => setProjects(data ?? []));
+    void loadProjects();
   }
 
   function edit(p: Tables<"projects">) {
@@ -75,8 +116,18 @@ function ProjectsPage() {
   }
 
   async function del(id: string) {
-    await supabase.from("projects").delete().eq("id", id);
-    setProjects(projects.filter((p) => p.id !== id));
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("حذف المشروع"));
+      return;
+    }
+    const { error } = await supabase.from("projects").delete().eq("id", id);
+    if (error) {
+      toast.error(`تعذر حذف المشروع: ${error.message}`);
+      return;
+    }
+    const next = projects.filter((p) => p.id !== id);
+    setProjects(next);
+    void writeOfflineSnapshot(userId, "accounting-projects", next);
   }
 
   return (

@@ -16,19 +16,52 @@ export type ScannerPage = keyof typeof scannerPages;
 export const isScannerPage = (value: string): value is ScannerPage =>
   Object.hasOwn(scannerPages, value);
 
+const scannerCacheKey = (page: ScannerPage) => `erp.scanner-settings.${page}`;
+
+function readCachedScannerSettings(page: ScannerPage): Tables<"scanner_settings"> | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(scannerCacheKey(page));
+    return raw ? (JSON.parse(raw) as Tables<"scanner_settings">) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedScannerSettings(
+  page: ScannerPage,
+  value: Tables<"scanner_settings"> | null,
+): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (value) localStorage.setItem(scannerCacheKey(page), JSON.stringify(value));
+    else localStorage.removeItem(scannerCacheKey(page));
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
+
 export function useScannerSettings(page: ScannerPage) {
   const { canPage } = useAuth();
-  const [settings, setSettings] = useState<Tables<"scanner_settings"> | null>(null);
+  const [settings, setSettings] = useState<Tables<"scanner_settings"> | null>(() =>
+    readCachedScannerSettings(page),
+  );
   useEffect(() => {
     let active = true;
+    const cached = readCachedScannerSettings(page);
+    if (cached) setSettings(cached);
     const load = async () => {
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
       try {
         const { data, error } = await supabase
           .from("scanner_settings")
           .select("*")
           .eq("page_path", page)
           .maybeSingle();
-        if (active && !error) setSettings(data);
+        if (active && !error) {
+          setSettings(data);
+          writeCachedScannerSettings(page, data);
+        }
       } catch {
         // Existing scan workflows stay available when the optional settings do not load.
       }
@@ -36,9 +69,11 @@ export function useScannerSettings(page: ScannerPage) {
     void load();
     const onFocus = () => void load();
     window.addEventListener("focus", onFocus);
+    window.addEventListener("online", onFocus);
     return () => {
       active = false;
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("online", onFocus);
     };
   }, [page]);
 

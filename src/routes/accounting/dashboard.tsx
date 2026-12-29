@@ -8,6 +8,14 @@ import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatMoney } from "@/lib/money";
 import { useTranslation } from "@/lib/i18n";
+import { useAuth } from "@/lib/use-auth";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 
 interface PeriodDelta {
   pct: number;
@@ -61,6 +69,8 @@ export const Route = createFileRoute("/accounting/dashboard")({
 
 function AccountingDashboardPage() {
   const { t } = useTranslation();
+  const { session } = useAuth();
+  const userId = session?.user.id;
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [kpis, setKpis] = useState({
@@ -85,8 +95,24 @@ function AccountingDashboardPage() {
   });
 
   const loadDashboard = useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
+    const cached = await readOfflineSnapshot<{
+      kpis: typeof kpis;
+      deltas: typeof deltas;
+    }>(userId, "accounting-dashboard");
+    if (cached) {
+      setKpis(cached.kpis);
+      setDeltas(cached.deltas);
+      setLoadError(null);
+      setLoading(false);
+    } else {
+      setLoading(true);
+      setLoadError(null);
+    }
+    if (isBrowserOffline()) {
+      if (!cached) setLoadError(offlineActionMessage("تحميل لوحة المحاسبة"));
+      setLoading(false);
+      return;
+    }
     try {
       const now = Date.now();
       const thirtyDaysMs = 30 * 86400000;
@@ -157,13 +183,12 @@ function AccountingDashboardPage() {
         return { pct, isUp: diff > 0, isZero: diff === 0 };
       };
 
-      setDeltas({
+      const nextDeltas = {
         revenue: calcPct(salesCurr, salesPrev),
         expenses: calcPct(expCurr, expPrev),
         net: calcPct(salesCurr - expCurr, salesPrev - expPrev),
-      });
-
-      setKpis({
+      };
+      const nextKpis = {
         cash,
         bank,
         ar,
@@ -173,16 +198,33 @@ function AccountingDashboardPage() {
         net: revenue - expenses,
         arAging: { b0: ar0, b1: ar1, b2: ar2, b3: ar3 },
         apAging: { b0: 0, b1: 0, b2: 0, b3: 0 },
+      };
+      setDeltas(nextDeltas);
+      setKpis(nextKpis);
+      void writeOfflineSnapshot(userId, "accounting-dashboard", {
+        kpis: nextKpis,
+        deltas: nextDeltas,
       });
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "تعذّر تحميل بيانات لوحة المحاسبة");
+      if (!cached || !isOfflineNetworkError(err)) {
+        setLoadError(
+          isOfflineNetworkError(err)
+            ? offlineActionMessage("تحميل لوحة المحاسبة")
+            : err instanceof Error
+              ? err.message
+              : "تعذّر تحميل بيانات لوحة المحاسبة",
+        );
+      }
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
     void loadDashboard();
+    const onOnline = () => void loadDashboard();
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
   }, [loadDashboard]);
 
   return (

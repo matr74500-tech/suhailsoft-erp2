@@ -24,6 +24,14 @@ import {
   normalizeDocumentFontKey,
   resolveDocumentFontStacks,
 } from "@/lib/typography";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 export const Route = createFileRoute("/sales_settings")({
   head: () => ({
     meta: [
@@ -132,15 +140,48 @@ function SalesSettingsPage() {
 
   const [formData, setFormData] = useState<Record<string, SalesDefaultsForm>>({});
 
+  const userId = session?.user.id ?? null;
   const loadData = useCallback(async () => {
-    const [sdResult, psResult] = await Promise.all([
-      supabase.from("sales_defaults").select("*"),
-      supabase.from("print_settings").select("*"),
-    ]);
-    if (!sdResult.error) setSalesDefaults(sdResult.data ?? []);
-    if (!psResult.error) setPrintSettings(psResult.data ?? []);
+    const cacheKey = "sales-print-settings";
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<{
+        salesDefaults: SalesDefault[];
+        printSettings: PrintSetting[];
+      }>(userId, cacheKey);
+      if (!cached) return;
+      setSalesDefaults(cached.salesDefaults);
+      setPrintSettings(cached.printSettings);
+    };
+    if (isBrowserOffline()) {
+      await loadCached();
+      setLoading(false);
+      return;
+    }
+    try {
+      const [sdResult, psResult] = await Promise.all([
+        supabase.from("sales_defaults").select("*"),
+        supabase.from("print_settings").select("*"),
+      ]);
+      if (isOfflineNetworkError(sdResult.error) || isOfflineNetworkError(psResult.error)) {
+        await loadCached();
+        setLoading(false);
+        return;
+      }
+      const nextSd = sdResult.data ?? [];
+      const nextPs = psResult.data ?? [];
+      if (!sdResult.error) setSalesDefaults(nextSd);
+      if (!psResult.error) setPrintSettings(nextPs);
+      if (!sdResult.error && !psResult.error) {
+        void writeOfflineSnapshot(userId, cacheKey, {
+          salesDefaults: nextSd,
+          printSettings: nextPs,
+        });
+      }
+    } catch (cause) {
+      if (isOfflineNetworkError(cause)) await loadCached();
+    }
     setLoading(false);
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
     void loadData();
@@ -166,6 +207,10 @@ function SalesSettingsPage() {
       channels.forEach((ch) => void supabase.removeChannel(ch));
     };
   }, [loadData]);
+
+  useOnlineReload(() => {
+    void loadData();
+  });
 
   const getDefault = (pageType: string) => salesDefaults.find((d) => d.page_type === pageType);
 
@@ -197,6 +242,10 @@ function SalesSettingsPage() {
   async function saveSalesDefaults(pageType: string) {
     if (!canAction("settings.manage")) {
       toast.error("ليس لديك صلاحية إدارة الإعدادات");
+      return;
+    }
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("حفظ إعدادات المبيعات"));
       return;
     }
     const data = formData[pageType];
@@ -233,6 +282,10 @@ function SalesSettingsPage() {
   async function savePrintSetting(docType: string) {
     if (!canAction("settings.manage")) {
       toast.error("ليس لديك صلاحية إدارة الإعدادات");
+      return;
+    }
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("حفظ إعدادات الطباعة"));
       return;
     }
     const p = getPrintSetting(docType);

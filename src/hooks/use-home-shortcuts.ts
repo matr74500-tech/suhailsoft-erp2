@@ -6,6 +6,27 @@ import type { Tables } from "@/integrations/supabase/types";
 import { uniqueChannelName } from "@/lib/realtime";
 export type HomeShortcutRow = Tables<"home_shortcuts">;
 
+const homeShortcutsCacheKey = (userId: string) => `erp.home-shortcuts.${userId}`;
+
+function readCachedShortcuts(userId: string): HomeShortcutRow[] | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(homeShortcutsCacheKey(userId));
+    return raw ? (JSON.parse(raw) as HomeShortcutRow[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedShortcuts(userId: string, rows: HomeShortcutRow[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(homeShortcutsCacheKey(userId), JSON.stringify(rows));
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
+
 export function useHomeShortcuts() {
   const { session } = useAuth();
   const userId = session?.user.id;
@@ -18,22 +39,44 @@ export function useHomeShortcuts() {
       setLoading(false);
       return;
     }
-    setLoading(true);
-    const { data, error } = await supabase
-      .from("home_shortcuts")
-      .select("*")
-      .eq("user_id", userId)
-      .eq("is_visible", true)
-      .order("sort_order");
-    if (error) {
-      console.error("load home_shortcuts", error.message);
+    const cached = readCachedShortcuts(userId);
+    if (cached) {
+      setShortcuts(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
     }
-    setShortcuts(data ?? []);
-    setLoading(false);
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      setLoading(false);
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from("home_shortcuts")
+        .select("*")
+        .eq("user_id", userId)
+        .eq("is_visible", true)
+        .order("sort_order");
+      if (error) {
+        if (!cached) console.error("load home_shortcuts", error.message);
+        setLoading(false);
+        return;
+      }
+      const next = data ?? [];
+      setShortcuts(next);
+      writeCachedShortcuts(userId, next);
+    } catch {
+      // Keep cached shortcuts on transient network errors.
+    } finally {
+      setLoading(false);
+    }
   }, [userId]);
 
   useEffect(() => {
     void load();
+    const handleOnline = () => void load();
+    window.addEventListener("online", handleOnline);
+    return () => window.removeEventListener("online", handleOnline);
   }, [load]);
 
   useEffect(() => {

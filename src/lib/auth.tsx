@@ -13,6 +13,8 @@ import {
   savePrivateSnapshot,
   wipeInventoryCache,
 } from "@/lib/offline/inventory-cache";
+import { clearPreloadMarker } from "@/lib/offline/full-preload";
+import { clearUserAttachments } from "@/lib/document-attachments";
 import { prepareRpcPermissions } from "@/lib/offline/rpc-queue";
 
 export type Role = "admin" | "storekeeper" | "cashier";
@@ -77,14 +79,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const apply = (snapshot: AccessSnapshot | null) => {
         if (!disposed && !signal.aborted) setAccess({ uid: userId, snapshot });
       };
+      const applyOfflineSnapshot = async () => {
+        const stored = await getPrivateSnapshot<AccessSnapshot>(userId, ACCESS_CACHE_KEY);
+        if (!disposed && !signal.aborted) {
+          setAccess({ uid: userId, snapshot: validOfflineAccess(stored) });
+        }
+      };
       const timer = setTimeout(() => {
-        apply(null);
         controller.abort();
+        void getPrivateSnapshot<AccessSnapshot>(userId, ACCESS_CACHE_KEY)
+          .then((stored) => {
+            if (!disposed) setAccess({ uid: userId, snapshot: validOfflineAccess(stored) });
+          })
+          .catch(() => {
+            if (!disposed) setAccess({ uid: userId, snapshot: null });
+          });
       }, 12_000);
       try {
         if (!navigator.onLine) {
-          const stored = await getPrivateSnapshot<AccessSnapshot>(userId, ACCESS_CACHE_KEY);
-          apply(validOfflineAccess(stored));
+          await applyOfflineSnapshot();
           return;
         }
         const [profile, roleRows, cfg] = await Promise.all([
@@ -104,14 +117,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         ]);
         if (disposed || signal.aborted) return;
         if (roleRows.error || cfg.error) {
-          apply(null);
-          // A server denial must not become a stale privilege on the next offline startup.
-          if (
+          const isClientDenial =
             (roleRows.error && roleRows.status >= 400 && roleRows.status < 500) ||
-            (cfg.error && cfg.status >= 400 && cfg.status < 500)
-          ) {
+            (cfg.error && cfg.status >= 400 && cfg.status < 500);
+          // A server denial must not become a stale privilege on the next offline startup.
+          if (isClientDenial) {
+            apply(null);
             void savePrivateSnapshot(userId, ACCESS_CACHE_KEY, null);
+            return;
           }
+          await applyOfflineSnapshot();
           return;
         }
         const snapshot: AccessSnapshot = {
@@ -130,7 +145,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         void savePrivateSnapshot(userId, ACCESS_CACHE_KEY, snapshot);
         void prepareRpcPermissions(userId, signal);
       } catch {
-        apply(null);
+        await applyOfflineSnapshot().catch(() => apply(null));
       } finally {
         clearTimeout(timer);
       }
@@ -177,7 +192,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         canField,
         signOut: async (wipeLocalData = false) => {
           const id = session?.user.id;
-          if (wipeLocalData && id) await wipeInventoryCache(id);
+          if (wipeLocalData && id) {
+            clearPreloadMarker(id);
+            await clearUserAttachments(id);
+            await wipeInventoryCache(id);
+          }
           await supabase.auth.signOut();
         },
       }}

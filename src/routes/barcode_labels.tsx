@@ -8,6 +8,13 @@ import { useAuth } from "@/lib/use-auth";
 import { errorMessage } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -70,23 +77,43 @@ const PRINTER_TYPES: { value: string; label: string }[] = [
 ];
 
 function BarcodeLabelSettingsPage() {
-  const { canAction } = useAuth();
+  const { canAction, session } = useAuth();
+  const userId = session?.user.id;
   const [setting, setSetting] = useState<BarcodeLabelSetting | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
 
   const loadData = useCallback(async () => {
-    const { data, error } = await supabase
-      .from("barcode_label_settings")
-      .select("*")
-      .limit(1)
-      .maybeSingle();
-    if (!error) setSetting(data ?? null);
-    setLoading(false);
-  }, []);
+    const cached = await readOfflineSnapshot<BarcodeLabelSetting>(userId, "barcode-label-settings");
+    if (cached) {
+      setSetting(cached);
+      setLoading(false);
+    }
+    if (isBrowserOffline()) {
+      setLoading(false);
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from("barcode_label_settings")
+        .select("*")
+        .limit(1)
+        .maybeSingle();
+      if (!error) {
+        setSetting(data ?? null);
+        if (data) void writeOfflineSnapshot(userId, "barcode-label-settings", data);
+      }
+    } catch {
+      // Keep cached barcode label settings offline.
+    } finally {
+      setLoading(false);
+    }
+  }, [userId]);
 
   useEffect(() => {
     void loadData();
+    const onOnline = () => void loadData();
+    window.addEventListener("online", onOnline);
     const channel = supabase
       .channel(uniqueChannelName("barcode-label-settings"))
       .on(
@@ -95,12 +122,20 @@ function BarcodeLabelSettingsPage() {
         () => void loadData(),
       )
       .subscribe();
-    return () => void supabase.removeChannel(channel);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      void supabase.removeChannel(channel);
+    };
   }, [loadData]);
 
   async function saveSetting() {
     if (!setting || !canAction("settings.manage")) {
       toast.error("ليس لديك صلاحية إدارة الإعدادات");
+      return;
+    }
+    if (isBrowserOffline()) {
+      void writeOfflineSnapshot(userId, "barcode-label-settings", setting);
+      toast.error(offlineActionMessage("حفظ إعدادات ملصقات الباركود"));
       return;
     }
     setBusy(true);
@@ -121,10 +156,15 @@ function BarcodeLabelSettingsPage() {
         _printer_type: setting.printer_type || "",
       });
       if (error) throw error;
+      void writeOfflineSnapshot(userId, "barcode-label-settings", setting);
       toast.success("تم حفظ إعدادات ملصقات الباركود");
       void loadData();
     } catch (error) {
-      toast.error(`تعذر الحفظ: ${errorMessage(error)}`);
+      toast.error(
+        isOfflineNetworkError(error)
+          ? offlineActionMessage("حفظ إعدادات ملصقات الباركود")
+          : `تعذر الحفظ: ${errorMessage(error)}`,
+      );
     } finally {
       setBusy(false);
     }

@@ -36,7 +36,6 @@ jobs:
   unit-tests:
     name: Unit Tests
     runs-on: ubuntu-latest
-    environment: "​VITE_SUPABASE_URL"
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -85,15 +84,27 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Build web application
         run: bun run build
-      - name: Verify web assets
+      - name: Verify web and SSR assets
         run: |
-          test -s .output/public/favicon.ico
-          test -s .output/public/sw.js
-      - name: Upload web build
+          if [ -d .vercel/output/static ]; then
+            PUBLIC_DIR=".vercel/output/static"
+            SERVER_ENTRY=".vercel/output/functions/__server.func/index.mjs"
+            ARTIFACT_DIR=".vercel/output"
+          else
+            PUBLIC_DIR=".output/public"
+            SERVER_ENTRY=".output/server/index.mjs"
+            ARTIFACT_DIR=".output"
+          fi
+          test -s "$PUBLIC_DIR/favicon.ico"
+          test -s "$PUBLIC_DIR/sw.js"
+          test -s "$PUBLIC_DIR/manifest.webmanifest"
+          test -s "$SERVER_ENTRY"
+          echo "BUILD_ARTIFACT_DIR=$ARTIFACT_DIR" >> "$GITHUB_ENV"
+      - name: Upload web build (static + SSR)
         uses: actions/upload-artifact@v4
         with:
           name: web-build-${{ github.sha }}
-          path: .output/public
+          path: ${{ env.BUILD_ARTIFACT_DIR }}
           if-no-files-found: error
           retention-days: 30
 
@@ -115,7 +126,6 @@ jobs:
   build-apk:
     name: Build Android APK
     runs-on: ubuntu-latest
-    environment: "​VITE_SUPABASE_URL"
     needs: [lint-and-typecheck, unit-tests, cash-shift-smoke]
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     timeout-minutes: 60
@@ -177,3 +187,63 @@ jobs:
           name: app-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
+
+  deploy-vercel:
+    name: Deploy to Vercel
+    runs-on: ubuntu-latest
+    needs: [lint-and-typecheck, unit-tests, cash-shift-smoke]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Install Dependencies
+        run: bun install --frozen-lockfile
+      - name: Validate Vercel and Supabase configuration
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          RAW_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL || vars.SUPABASE_URL || secrets.SUPABASE_URL }}
+          RAW_SUPABASE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY || secrets.VITE_SUPABASE_PUBLISHABLE_KEY || vars.SUPABASE_PUBLISHABLE_KEY || secrets.SUPABASE_PUBLISHABLE_KEY || vars.VITE_SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_ANON_KEY || vars.SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
+            echo "Missing Vercel deployment secrets: VERCEL_TOKEN, VERCEL_ORG_ID, and VERCEL_PROJECT_ID are required." >&2
+            exit 1
+          fi
+          SUPABASE_URL_CLEAN="$(printf '%s' "$RAW_SUPABASE_URL" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's:/*$::')"
+          SUPABASE_KEY_CLEAN="$(printf '%s' "$RAW_SUPABASE_KEY" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          if [ -z "$SUPABASE_URL_CLEAN" ] || [ -z "$SUPABASE_KEY_CLEAN" ]; then
+            echo "Missing Supabase URL or publishable/anon key in GitHub Actions Variables or Secrets." >&2
+            exit 1
+          fi
+          case "$SUPABASE_URL_CLEAN" in
+            https://*.supabase.co) ;;
+            *)
+              echo "Invalid Supabase URL format: expected https://<project-ref>.supabase.co." >&2
+              exit 1
+              ;;
+          esac
+          if [ "$SUPABASE_KEY_CLEAN" != "${SUPABASE_KEY_CLEAN#sb_secret_}" ]; then
+            echo "Refusing to use a secret/service_role key for frontend build; provide the publishable or anon key." >&2
+            exit 1
+          fi
+          {
+            echo "VITE_SUPABASE_URL=$SUPABASE_URL_CLEAN"
+            echo "VITE_SUPABASE_PUBLISHABLE_KEY=$SUPABASE_KEY_CLEAN"
+            echo "SUPABASE_URL=$SUPABASE_URL_CLEAN"
+            echo "SUPABASE_PUBLISHABLE_KEY=$SUPABASE_KEY_CLEAN"
+          } >> "$GITHUB_ENV"
+      - name: Pull, build, and deploy to Vercel production
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          bunx vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
+          bunx vercel build --prod --token="$VERCEL_TOKEN"
+          bunx vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN"

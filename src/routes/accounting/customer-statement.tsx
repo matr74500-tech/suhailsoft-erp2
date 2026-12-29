@@ -14,6 +14,13 @@ import { invoiceReceivable, receivableVoucher } from "@/lib/receivable-report";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/lib/use-auth";
 import { useTranslation } from "@/lib/i18n";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 
 export const Route = createFileRoute("/accounting/customer-statement")({
   validateSearch: (search: Record<string, unknown>): { customerId?: string | undefined } => ({
@@ -62,7 +69,8 @@ function CustomerStatementScreen({
 }) {
   const { t } = useTranslation();
   const tz = useSystemTimezone();
-  const { canPage, canAction } = useAuth();
+  const { canPage, canAction, session } = useAuth();
+  const userId = session?.user.id ?? null;
   const canReadStatement =
     canPage("customers") && (canPage("sales") || (canPage("reports") && canAction("reports.view")));
   const [customerId, setCustomerId] = useState(initialCustomerId ?? "");
@@ -77,31 +85,48 @@ function CustomerStatementScreen({
   const request = useRef(0);
   const autoLoadedRef = useRef(false);
 
-  useEffect(() => {
+  const loadCustomers = useCallback(async () => {
     if (!canReadStatement) return;
-    let active = true;
+    const cacheKey = "accounting-statement-customers";
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<{ id: string; name: string }[]>(userId, cacheKey);
+      if (!cached) return false;
+      setCustomers(cached);
+      setLookupError("");
+      return true;
+    };
+    if (isBrowserOffline()) {
+      const found = await loadCached();
+      if (!found) setLookupError("لا يوجد اتصال بالإنترنت ولا توجد قائمة عملاء محفوظة.");
+      return;
+    }
+    try {
+      const { data } = await catalogPages(
+        (from, to) =>
+          supabase
+            .from("customers")
+            .select("id,name", { count: "exact" })
+            .order("name")
+            .order("id")
+            .range(from, to),
+        (row) => row.id,
+      );
+      setCustomers(data);
+      setLookupError("");
+      void writeOfflineSnapshot(userId, cacheKey, data);
+    } catch (cause) {
+      if (isOfflineNetworkError(cause) && (await loadCached())) return;
+      setLookupError("تعذر تحميل قائمة العملاء. يمكنك إدخال معرّف العميل.");
+    }
+  }, [canReadStatement, userId]);
+
+  useEffect(() => {
     const requestCounter = request;
-    void catalogPages(
-      (from, to) =>
-        supabase
-          .from("customers")
-          .select("id,name", { count: "exact" })
-          .order("name")
-          .order("id")
-          .range(from, to),
-      (row) => row.id,
-    )
-      .then(({ data }) => {
-        if (active) setCustomers(data);
-      })
-      .catch(() => {
-        if (active) setLookupError("تعذر تحميل قائمة العملاء. يمكنك إدخال معرّف العميل.");
-      });
+    void loadCustomers();
     return () => {
-      active = false;
       requestCounter.current++;
     };
-  }, [canReadStatement]);
+  }, [loadCustomers]);
 
   function selectCustomer(id: string) {
     request.current++;
@@ -123,9 +148,25 @@ function CustomerStatementScreen({
         return;
       }
       const current = ++request.current;
+      const cacheKey = `accounting-customer-statement:${id}`;
+      const loadCached = async () => {
+        const cached = await readOfflineSnapshot<StatementItem[]>(userId, cacheKey);
+        if (current !== request.current || !cached) return false;
+        setRows(cached);
+        setLoading(false);
+        return true;
+      };
       setRows(null);
       setLoading(true);
       setError("");
+      if (isBrowserOffline()) {
+        const found = await loadCached();
+        if (current === request.current && !found) {
+          setError("لا يوجد اتصال بالإنترنت ولا توجد نسخة محفوظة لكشف هذا العميل.");
+          setLoading(false);
+        }
+        return;
+      }
       const dateFor = (date: string | null, posted: string | null, created: string) =>
         date || toDateOnly(posted ?? created, tz);
       try {
@@ -227,15 +268,26 @@ function CustomerStatementScreen({
             credit: Number(row.credit_yer),
           })),
         ];
-        setRows(movements.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)));
+        const sorted = movements.sort(
+          (a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id),
+        );
+        setRows(sorted);
+        void writeOfflineSnapshot(userId, cacheKey, sorted);
       } catch (cause) {
-        if (current === request.current) setError(errorMessage(cause));
+        if (current !== request.current) return;
+        if (isOfflineNetworkError(cause) && (await loadCached())) return;
+        setError(errorMessage(cause));
       } finally {
         if (current === request.current) setLoading(false);
       }
     },
-    [canReadStatement, customerId, customers, tz],
+    [canReadStatement, customerId, customers, tz, userId],
   );
+
+  useOnlineReload(() => {
+    void loadCustomers();
+    if (customerId.trim()) void load(customerId);
+  });
 
   useEffect(() => {
     if (!initialCustomerId || !canReadStatement || autoLoadedRef.current) return;

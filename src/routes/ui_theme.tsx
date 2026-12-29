@@ -18,6 +18,14 @@ import { parseFeatureFlags, parseVisibleColumns } from "@/lib/uiTheme";
 import { normalizeUiFontKey, resolveUiFontStacks, UI_FONT_PRESETS } from "@/lib/typography";
 
 import { uniqueChannelName } from "@/lib/realtime";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 export const Route = createFileRoute("/ui_theme")({
   head: () => ({
     meta: [
@@ -81,7 +89,8 @@ const VISIBLE_COLUMN_KEYS: { key: string; label: string }[] = [
 ];
 
 function UiThemePage() {
-  const { canAction, roles } = useAuth();
+  const { canAction, roles, session } = useAuth();
+  const userId = session?.user.id ?? null;
   const isAdmin = roles.includes("admin");
   const [setting, setSetting] = useState<UiThemeSetting | null>(null);
   const [loading, setLoading] = useState(true);
@@ -91,30 +100,66 @@ function UiThemePage() {
   const [copyToUserId, setCopyToUserId] = useState("");
 
   const loadData = useCallback(async () => {
-    const { data: sessionData } = await supabase.auth.getSession();
-    const uid = sessionData.session?.user?.id;
-    if (!uid) {
+    const cacheKey = "ui-theme-settings";
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<UiThemeSetting>(userId, cacheKey);
+      if (cached) setSetting(cached);
+    };
+    if (!userId) {
       setSetting(null);
       setLoading(false);
       return;
     }
-    const { data, error } = await supabase
-      .from("ui_theme_settings")
-      .select("*")
-      .eq("user_id", uid)
-      .maybeSingle();
-    if (!error) setSetting(data ?? null);
+    if (isBrowserOffline()) {
+      await loadCached();
+      setLoading(false);
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from("ui_theme_settings")
+        .select("*")
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (error) {
+        if (isOfflineNetworkError(error)) await loadCached();
+      } else {
+        setSetting(data ?? null);
+        if (data) void writeOfflineSnapshot(userId, cacheKey, data);
+      }
+    } catch (cause) {
+      if (isOfflineNetworkError(cause)) await loadCached();
+    }
     setLoading(false);
-  }, []);
+  }, [userId]);
 
   const loadProfiles = useCallback(async () => {
     if (!isAdmin) return;
-    const { data } = await supabase
-      .from("profiles")
-      .select("id, username, full_name")
-      .order("username");
-    setProfiles((data as ProfileRow[]) ?? []);
-  }, [isAdmin]);
+    const cacheKey = "ui-theme-profiles";
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<ProfileRow[]>(userId, cacheKey);
+      if (cached) setProfiles(cached);
+    };
+    if (isBrowserOffline()) {
+      await loadCached();
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("id, username, full_name")
+        .order("username");
+      if (error) {
+        if (isOfflineNetworkError(error)) await loadCached();
+        return;
+      }
+      const next = (data as ProfileRow[]) ?? [];
+      setProfiles(next);
+      void writeOfflineSnapshot(userId, cacheKey, next);
+    } catch (cause) {
+      if (isOfflineNetworkError(cause)) await loadCached();
+    }
+  }, [isAdmin, userId]);
 
   useEffect(() => {
     void loadData();
@@ -132,6 +177,11 @@ function UiThemePage() {
   useEffect(() => {
     void loadProfiles();
   }, [loadProfiles]);
+
+  useOnlineReload(() => {
+    void loadData();
+    void loadProfiles();
+  });
 
   const ff = parseFeatureFlags(setting?.feature_flags);
   const vc = parseVisibleColumns(setting?.visible_columns);
@@ -154,6 +204,10 @@ function UiThemePage() {
   async function saveSetting() {
     if (!setting || !canAction("settings.manage")) {
       toast.error("ليس لديك صلاحية إدارة الإعدادات");
+      return;
+    }
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("حفظ إعدادات التخصيص"));
       return;
     }
     setBusy(true);
@@ -196,6 +250,10 @@ function UiThemePage() {
     }
     if (!canAction("settings.manage")) {
       toast.error("ليس لديك صلاحية");
+      return;
+    }
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("نسخ إعدادات الواجهة"));
       return;
     }
     setCopyBusy(true);

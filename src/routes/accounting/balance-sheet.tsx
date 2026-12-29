@@ -10,6 +10,13 @@ import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { formatMoney } from "@/lib/money";
 import { useTranslation } from "@/lib/i18n";
+import { useAuth } from "@/lib/use-auth";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  readOfflineSnapshot,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 
 import type { BalanceSheetItem } from "@/lib/accounting-types";
 
@@ -57,30 +64,59 @@ function BalanceSheetPage() {
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [retry, setRetry] = useState(0);
 
+  const { session } = useAuth();
+  const userId = session?.user.id;
   useEffect(() => {
     if (!to) return;
     let active = true;
-    setStatus("loading");
-    void supabase.rpc("get_balances_at_date", { p_date: to }).then(({ data, error }) => {
+    const cacheKey = `accounting-balance-sheet:${to}`;
+    const load = async () => {
+      const cached = await readOfflineSnapshot<BalanceSheetItem[]>(userId, cacheKey);
       if (!active) return;
-      if (error) {
-        setStatus("error");
+      if (cached) {
+        setItems(cached);
+        setStatus("ready");
+      } else {
+        setStatus("loading");
+      }
+      if (isBrowserOffline()) {
+        if (!cached) setStatus("error");
         return;
       }
-      setItems(
-        (data ?? []).flatMap((row) => {
+      try {
+        const { data, error } = await supabase.rpc("get_balances_at_date", { p_date: to });
+        if (!active) return;
+        if (error) {
+          if (!cached || !isOfflineNetworkError(error)) setStatus("error");
+          return;
+        }
+        const next: BalanceSheetItem[] = (data ?? []).flatMap((row) => {
           const type = row.account_type;
           return type === "asset" || type === "liability" || type === "equity"
-            ? [{ ...row, account_type: type, balance: Number(row.balance) }]
+            ? [
+                {
+                  ...row,
+                  account_type: type as BalanceSheetItem["account_type"],
+                  balance: Number(row.balance),
+                },
+              ]
             : [];
-        }),
-      );
-      setStatus("ready");
-    });
+        });
+        setItems(next);
+        setStatus("ready");
+        void writeOfflineSnapshot(userId, cacheKey, next);
+      } catch (err) {
+        if (active && (!cached || !isOfflineNetworkError(err))) setStatus("error");
+      }
+    };
+    void load();
+    const onOnline = () => void load();
+    window.addEventListener("online", onOnline);
     return () => {
       active = false;
+      window.removeEventListener("online", onOnline);
     };
-  }, [to, retry]);
+  }, [to, retry, userId]);
 
   const sum = (arr: BalanceSheetItem[]) => arr.reduce((s, r) => s + r.balance, 0);
   const assets = items.filter((i) => i.account_type === "asset");

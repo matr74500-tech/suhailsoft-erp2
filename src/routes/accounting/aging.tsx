@@ -8,6 +8,12 @@ import { formatMoney } from "@/lib/money";
 import { buildWhatsAppUrl } from "@/lib/share";
 import { useAuth } from "@/lib/use-auth";
 import { useTranslation } from "@/lib/i18n";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  readOfflineSnapshot,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 
 import { catalogPages } from "@/lib/catalog-pages";
 import { errorMessage } from "@/lib/utils";
@@ -77,11 +83,41 @@ function AgingScreen() {
   const [reload, setReload] = useState(0);
   const [inspectedRow, setInspectedRow] = useState<AgingRow | null>(null);
 
+  const { session } = useAuth();
+  const userId = session?.user.id ?? null;
+
+  useEffect(() => {
+    const onOnline = () => setReload((value) => value + 1);
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, []);
+
   useEffect(() => {
     if (!canReadSales) return;
     let active = true;
+    const cacheKey = `accounting-aging:${today}`;
     setLoading(true);
     setError("");
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<AgingRow[]>(userId, cacheKey);
+      if (!active || !cached) return false;
+      setAging(cached);
+      setLoading(false);
+      return true;
+    };
+    if (isBrowserOffline()) {
+      void loadCached().then((found) => {
+        if (!active) return;
+        if (!found) {
+          setAging([]);
+          setError("لا يوجد اتصال بالإنترنت ولا توجد نسخة محفوظة لهذا التقرير.");
+        }
+        setLoading(false);
+      });
+      return () => {
+        active = false;
+      };
+    }
     void catalogPages(
       (from, to) =>
         supabase
@@ -112,13 +148,18 @@ function AgingScreen() {
           row.amounts[receivableAge(invoice.due_date, today)] += amount;
           customers.set(invoice.customer_id, row);
         }
-        setAging([...customers.values()].sort((a, b) => a.name.localeCompare(b.name, "ar")));
+        const rows = [...customers.values()].sort((a, b) => a.name.localeCompare(b.name, "ar"));
+        setAging(rows);
+        void writeOfflineSnapshot(userId, cacheKey, rows);
       })
-      .catch((cause) => {
-        if (active) {
-          setAging([]);
-          setError(errorMessage(cause));
+      .catch(async (cause) => {
+        if (!active) return;
+        if (isOfflineNetworkError(cause)) {
+          const found = await loadCached();
+          if (found) return;
         }
+        setAging([]);
+        setError(errorMessage(cause));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -126,7 +167,7 @@ function AgingScreen() {
     return () => {
       active = false;
     };
-  }, [reload, today, canReadSales]);
+  }, [reload, today, canReadSales, userId]);
 
   const visible = useMemo(
     () => aging.filter((row) => !search.trim() || matchesSearch([row.name], search)),

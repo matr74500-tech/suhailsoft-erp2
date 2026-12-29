@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useTranslation } from "@/lib/i18n";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { ThemeDensityCustomizer } from "@/components/ThemeDensityCustomizer";
 
 export const Route = createFileRoute("/login")({
   head: () => ({
@@ -28,7 +30,7 @@ export const Route = createFileRoute("/login")({
 });
 
 function LoginPage() {
-  const { t } = useTranslation();
+  const { t, dir } = useTranslation();
   const { session } = useAuth();
   const navigate = useNavigate();
   const [username, setUsername] = useState("");
@@ -73,7 +75,7 @@ function LoginPage() {
   }
 
   return (
-    <div dir="rtl" className="min-h-dvh bg-background lg:grid lg:grid-cols-2">
+    <div dir={dir} className="min-h-dvh overflow-x-clip bg-background lg:grid lg:grid-cols-2">
       <aside className="luxury-hero hidden flex-col justify-between p-12 text-hero-foreground lg:flex">
         <div className="flex items-center gap-3 font-display text-xl font-bold">
           <Package className="size-7 text-gold" aria-hidden="true" />
@@ -114,10 +116,14 @@ function LoginPage() {
       </aside>
 
       <div className="flex min-h-dvh flex-col">
-        <header className="border-b border-border bg-card px-6 py-4 lg:hidden">
-          <div className="mx-auto flex max-w-md items-center gap-3 font-display font-bold text-primary">
-            <Package className="size-6" aria-hidden="true" />
-            <span>نظام المخزون الذكي</span>
+        <header className="flex items-center justify-between gap-2 border-b border-border bg-card px-4 py-3 sm:px-6 lg:justify-end lg:border-b-0 lg:bg-transparent">
+          <div className="flex items-center gap-2.5 font-display font-bold text-primary lg:hidden">
+            <Package className="size-6 shrink-0" aria-hidden="true" />
+            <span className="truncate">نظام المخزون الذكي</span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <LanguageSwitcher />
+            <ThemeDensityCustomizer />
           </div>
         </header>
 
@@ -132,15 +138,15 @@ function LoginPage() {
             </div>
             <div className="space-y-2">
               <Label htmlFor="u">{t("usernameOrEmail")}</Label>
-              <div className="relative">
+              <div className="relative" dir="ltr">
                 <User
-                  className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                  className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
                   aria-hidden="true"
                 />
                 <Input
                   id="u"
                   dir="ltr"
-                  className="h-11 pr-10 text-right"
+                  className="h-11 pl-10 text-left"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   autoComplete="username"
@@ -150,16 +156,16 @@ function LoginPage() {
             </div>
             <div className="space-y-2">
               <Label htmlFor="p">{t("password")}</Label>
-              <div className="relative">
+              <div className="relative" dir="ltr">
                 <Lock
-                  className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                  className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
                   aria-hidden="true"
                 />
                 <Input
                   id="p"
                   type="password"
                   dir="ltr"
-                  className="h-11 pr-10 text-right"
+                  className="h-11 pl-10 text-left"
                   minLength={6}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}

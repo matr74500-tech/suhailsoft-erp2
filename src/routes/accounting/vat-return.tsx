@@ -9,7 +9,7 @@ type VatReturnData = {
   net_tax_due: number;
 };
 
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -20,6 +20,15 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { formatMoney } from "@/lib/money";
 import { useTranslation } from "@/lib/i18n";
+import { useAuth } from "@/lib/use-auth";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 import {
   Select,
   SelectContent,
@@ -50,6 +59,8 @@ export const Route = createFileRoute("/accounting/vat-return")({
 
 function VatReturnPage() {
   const { t } = useTranslation();
+  const { session } = useAuth();
+  const userId = session?.user.id ?? null;
   const [years, setYears] = useState<Tables<"fiscal_years">[]>([]);
   const [periods, setPeriods] = useState<Tables<"fiscal_periods">[]>([]);
   const [yearId, setYearId] = useState("");
@@ -58,34 +69,102 @@ function VatReturnPage() {
   const [calculating, setCalculating] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    supabase
-      .from("fiscal_years")
-      .select("*")
-      .order("start_date", { ascending: false })
-      .then(({ data, error }) => {
-        if (error) toast.error(`تعذر تحميل السنوات المالية: ${error.message}`);
-        else setYears(data ?? []);
-      });
-  }, []);
+  const loadYears = useCallback(async () => {
+    const cacheKey = "accounting-vat-fiscal-years";
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<Tables<"fiscal_years">[]>(userId, cacheKey);
+      if (cached) setYears(cached);
+    };
+    if (isBrowserOffline()) {
+      await loadCached();
+      return;
+    }
+    try {
+      const { data: rows, error } = await supabase
+        .from("fiscal_years")
+        .select("*")
+        .order("start_date", { ascending: false });
+      if (error) {
+        if (isOfflineNetworkError(error)) {
+          await loadCached();
+          return;
+        }
+        toast.error(`تعذر تحميل السنوات المالية: ${error.message}`);
+        return;
+      }
+      const next = rows ?? [];
+      setYears(next);
+      void writeOfflineSnapshot(userId, cacheKey, next);
+    } catch (cause) {
+      if (isOfflineNetworkError(cause)) await loadCached();
+      else toast.error("تعذر تحميل السنوات المالية");
+    }
+  }, [userId]);
 
-  useEffect(() => {
-    if (yearId) {
-      supabase
+  const loadPeriods = useCallback(async () => {
+    if (!yearId) {
+      setPeriods([]);
+      return;
+    }
+    const cacheKey = `accounting-vat-fiscal-periods:${yearId}`;
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<Tables<"fiscal_periods">[]>(userId, cacheKey);
+      if (cached) setPeriods(cached);
+    };
+    if (isBrowserOffline()) {
+      await loadCached();
+      return;
+    }
+    try {
+      const { data: rows, error } = await supabase
         .from("fiscal_periods")
         .select("*")
         .eq("fiscal_year_id", yearId)
         .eq("status", "open")
-        .order("period_number")
-        .then(({ data, error }) => {
-          if (error) toast.error(`تعذر تحميل الفترات المالية: ${error.message}`);
-          else setPeriods(data ?? []);
-        });
+        .order("period_number");
+      if (error) {
+        if (isOfflineNetworkError(error)) {
+          await loadCached();
+          return;
+        }
+        toast.error(`تعذر تحميل الفترات المالية: ${error.message}`);
+        return;
+      }
+      const next = rows ?? [];
+      setPeriods(next);
+      void writeOfflineSnapshot(userId, cacheKey, next);
+    } catch (cause) {
+      if (isOfflineNetworkError(cause)) await loadCached();
+      else toast.error("تعذر تحميل الفترات المالية");
     }
-  }, [yearId]);
+  }, [userId, yearId]);
+
+  useEffect(() => {
+    void loadYears();
+  }, [loadYears]);
+
+  useEffect(() => {
+    void loadPeriods();
+  }, [loadPeriods]);
+
+  useOnlineReload(() => {
+    void loadYears();
+    void loadPeriods();
+  });
 
   async function calculate() {
     if (!periodId) return;
+    const cacheKey = `accounting-vat-return:${periodId}`;
+    if (isBrowserOffline()) {
+      const cached = await readOfflineSnapshot<VatReturnData>(userId, cacheKey);
+      if (cached) {
+        setData(cached);
+        toast.info("تم عرض آخر احتساب محفوظ محلياً");
+      } else {
+        toast.error(offlineActionMessage("احتساب إقرار الضريبة"));
+      }
+      return;
+    }
     setCalculating(true);
     try {
       const { data: pd, error: pdError } = await supabase
@@ -137,7 +216,7 @@ function VatReturnPage() {
       );
       const inputTax = purchasesVatable * 0.15;
 
-      setData({
+      const nextData: VatReturnData = {
         period_from: pd.start_date,
         period_to: pd.end_date,
         sales_vatable: salesVatable,
@@ -146,7 +225,19 @@ function VatReturnPage() {
         purchases_vatable: purchasesVatable,
         input_tax: inputTax,
         net_tax_due: outputTax - inputTax,
-      });
+      };
+      setData(nextData);
+      void writeOfflineSnapshot(userId, cacheKey, nextData);
+    } catch (cause) {
+      if (isOfflineNetworkError(cause)) {
+        const cached = await readOfflineSnapshot<VatReturnData>(userId, cacheKey);
+        if (cached) {
+          setData(cached);
+          toast.info("تم عرض آخر احتساب محفوظ محلياً");
+          return;
+        }
+      }
+      toast.error("تعذر احتساب إقرار الضريبة");
     } finally {
       setCalculating(false);
     }
@@ -154,6 +245,10 @@ function VatReturnPage() {
 
   async function save() {
     if (!data || !periodId) return;
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("حفظ مسودة إقرار الضريبة"));
+      return;
+    }
     setSaving(true);
     try {
       const { error } = await supabase.from("vat_returns").upsert({

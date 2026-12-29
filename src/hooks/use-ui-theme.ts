@@ -6,6 +6,28 @@ import { applyUiThemeToDom, type UiThemeSetting } from "@/lib/uiTheme";
 import { uniqueChannelName } from "@/lib/realtime";
 export { type UiThemeSetting, applyUiThemeToDom } from "@/lib/uiTheme";
 
+const uiThemeCacheKey = (userId: string) => `erp.ui-theme.${userId}`;
+
+function readCachedUiTheme(userId: string): UiThemeSetting | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(uiThemeCacheKey(userId));
+    return raw ? (JSON.parse(raw) as UiThemeSetting) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedUiTheme(userId: string, value: UiThemeSetting | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (value) localStorage.setItem(uiThemeCacheKey(userId), JSON.stringify(value));
+    else localStorage.removeItem(uiThemeCacheKey(userId));
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
+
 export function useUiTheme() {
   const { session } = useAuth();
   const userId = session?.user.id;
@@ -18,23 +40,45 @@ export function useUiTheme() {
       setLoading(false);
       return;
     }
-    setLoading(true);
-    const { data, error } = await supabase
-      .from("ui_theme_settings")
-      .select("*")
-      .eq("user_id", userId)
-      .maybeSingle();
-    if (error) {
-      console.error("load ui_theme_settings", error.message);
+    const cached = readCachedUiTheme(userId);
+    if (cached) {
+      setSetting(cached);
+      applyUiThemeToDom(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
     }
-    const next = (data as UiThemeSetting | null) ?? null;
-    setSetting(next);
-    if (next) applyUiThemeToDom(next);
-    setLoading(false);
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      setLoading(false);
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from("ui_theme_settings")
+        .select("*")
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (error) {
+        if (!cached) console.error("load ui_theme_settings", error.message);
+        setLoading(false);
+        return;
+      }
+      const next = (data as UiThemeSetting | null) ?? null;
+      setSetting(next);
+      writeCachedUiTheme(userId, next);
+      if (next) applyUiThemeToDom(next);
+    } catch {
+      // Keep cached theme on transient network errors.
+    } finally {
+      setLoading(false);
+    }
   }, [userId]);
 
   useEffect(() => {
     void load();
+    const handleOnline = () => void load();
+    window.addEventListener("online", handleOnline);
+    return () => window.removeEventListener("online", handleOnline);
   }, [load]);
 
   useEffect(() => {

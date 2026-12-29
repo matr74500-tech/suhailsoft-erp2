@@ -1,5 +1,6 @@
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
 import { createFileRoute } from "@tanstack/react-router";
+import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -7,6 +8,15 @@ import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { useTranslation } from "@/lib/i18n";
+import { useAuth } from "@/lib/use-auth";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 import {
   Dialog,
   DialogContent,
@@ -34,6 +44,8 @@ export const Route = createFileRoute("/accounting/cost-centers")({
 
 function CostCentersPage() {
   const { t } = useTranslation();
+  const { session } = useAuth();
+  const userId = session?.user.id ?? null;
   const [centers, setCenters] = useState<Tables<"cost_centers">[]>([]);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({
@@ -44,26 +56,52 @@ function CostCentersPage() {
   });
   const [editing, setEditing] = useState<Tables<"cost_centers"> | null>(null);
 
+  const loadCenters = useCallback(async () => {
+    const cacheKey = "accounting-cost-centers";
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<Tables<"cost_centers">[]>(userId, cacheKey);
+      if (cached) setCenters(cached);
+    };
+    if (isBrowserOffline()) {
+      await loadCached();
+      return;
+    }
+    try {
+      const { data, error } = await supabase.from("cost_centers").select("*").order("code");
+      if (error) {
+        if (isOfflineNetworkError(error)) await loadCached();
+        return;
+      }
+      const next = data ?? [];
+      setCenters(next);
+      void writeOfflineSnapshot(userId, cacheKey, next);
+    } catch (cause) {
+      if (isOfflineNetworkError(cause)) await loadCached();
+    }
+  }, [userId]);
+
   useEffect(() => {
-    supabase
-      .from("cost_centers")
-      .select("*")
-      .order("code")
-      .then(({ data }) => setCenters(data ?? []));
-  }, []);
+    void loadCenters();
+  }, [loadCenters]);
+
+  useOnlineReload(() => {
+    void loadCenters();
+  });
 
   async function save() {
-    if (editing) {
-      await supabase.from("cost_centers").update(form).eq("id", editing.id);
-    } else {
-      await supabase.from("cost_centers").insert(form);
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("حفظ مركز التكلفة"));
+      return;
+    }
+    const { error } = editing
+      ? await supabase.from("cost_centers").update(form).eq("id", editing.id)
+      : await supabase.from("cost_centers").insert(form);
+    if (error) {
+      toast.error(`تعذر حفظ مركز التكلفة: ${error.message}`);
+      return;
     }
     setOpen(false);
-    supabase
-      .from("cost_centers")
-      .select("*")
-      .order("code")
-      .then(({ data }) => setCenters(data ?? []));
+    void loadCenters();
   }
 
   function edit(c: Tables<"cost_centers">) {
@@ -73,8 +111,18 @@ function CostCentersPage() {
   }
 
   async function del(id: string) {
-    await supabase.from("cost_centers").delete().eq("id", id);
-    setCenters(centers.filter((c) => c.id !== id));
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("حذف مركز التكلفة"));
+      return;
+    }
+    const { error } = await supabase.from("cost_centers").delete().eq("id", id);
+    if (error) {
+      toast.error(`تعذر حذف مركز التكلفة: ${error.message}`);
+      return;
+    }
+    const next = centers.filter((c) => c.id !== id);
+    setCenters(next);
+    void writeOfflineSnapshot(userId, "accounting-cost-centers", next);
   }
 
   return (

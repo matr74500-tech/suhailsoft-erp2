@@ -3,6 +3,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/use-auth";
 import type { Tables } from "@/integrations/supabase/types";
 import { errorMessage } from "@/lib/utils";
+import { getPrivateSnapshot, savePrivateSnapshot } from "@/lib/offline/inventory-cache";
+import { isTransientNetworkError } from "@/lib/offline/rpc-queue";
 /**
  * loyalty.tsx
  * صفحة إدارة برنامج الولاء والمكافآت للعملاء.
@@ -58,7 +60,7 @@ export const Route = createFileRoute("/loyalty")({
 });
 
 function LoyaltyPage() {
-  const { canPage, canAction } = useAuth();
+  const { canPage, canAction, session } = useAuth();
   const canManage = canPage("loyalty") && canAction("settings.manage");
   const { confirmAction, confirmDialog } = useConfirmDialog();
   const [enabled, setEnabled] = useState(false);
@@ -87,7 +89,24 @@ function LoyaltyPage() {
 
   const load = useCallback(async () => {
     if (!canPage("loyalty")) return;
-    setReady(false);
+    const userId = session?.user.id;
+    let hasCached = false;
+    if (userId) {
+      const cached = await getPrivateSnapshot<{
+        enabled: boolean;
+        settings: LoyaltySettings;
+        rewards: LoyaltyReward[];
+      }>(userId, "loyalty-snapshot");
+      if (cached) {
+        hasCached = true;
+        setEnabled(cached.enabled);
+        setSettings(cached.settings);
+        setRewards(cached.rewards);
+        setReady(true);
+      }
+    }
+    if (!navigator.onLine) return;
+    if (!hasCached) setReady(false);
     try {
       const [program, rows] = await Promise.all([
         supabase.from("loyalty_program").select("*").eq("id", 1).single(),
@@ -96,28 +115,40 @@ function LoyaltyPage() {
       if (program.error) throw program.error;
       if (rows.error) throw rows.error;
       const data = program.data;
-      setEnabled(data.enabled);
-      setSettings({
+      const nextSettings: LoyaltySettings = {
         ...DEFAULT_LOYALTY_SETTINGS,
         pointsPerYer: Number(data.points_per_yer),
         minPointsForRedeem: data.min_points,
         yerValuePerPoint: Number(data.yer_per_point),
         maxDiscountPercentFromPoints: Number(data.max_discount_percent),
-      });
-      setRewards(
-        rows.data.map((r) => ({
-          ...r,
-          pointsCost: r.points_cost,
-          type: r.type as LoyaltyReward["type"],
-        })),
-      );
+      };
+      const nextRewards = rows.data.map((r) => ({
+        ...r,
+        pointsCost: r.points_cost,
+        type: r.type as LoyaltyReward["type"],
+      }));
+      setEnabled(data.enabled);
+      setSettings(nextSettings);
+      setRewards(nextRewards);
       setReady(true);
+      if (userId) {
+        await savePrivateSnapshot(userId, "loyalty-snapshot", {
+          enabled: data.enabled,
+          settings: nextSettings,
+          rewards: nextRewards,
+        });
+      }
     } catch (error) {
-      toast.error(`تعذّر تحميل برنامج الولاء: ${errorMessage(error)}`);
+      if (!isTransientNetworkError(error) || !hasCached) {
+        toast.error(`تعذّر تحميل برنامج الولاء: ${errorMessage(error)}`);
+      }
     }
-  }, [canPage]);
+  }, [canPage, session?.user.id]);
   useEffect(() => {
     void load();
+    const handleOnline = () => void load();
+    window.addEventListener("online", handleOnline);
+    return () => window.removeEventListener("online", handleOnline);
   }, [load]);
 
   async function handleSaveSettings() {

@@ -28,6 +28,9 @@ vi.mock("@tanstack/react-router", () => ({
 vi.mock("@/components/AppShell", () => ({
   AppShell: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
+vi.mock("@/lib/use-auth", () => ({
+  useAuth: () => ({ session: { user: { id: "user-1" } } }),
+}));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     from: (table: string) => {

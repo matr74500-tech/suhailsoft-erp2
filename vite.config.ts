@@ -83,7 +83,15 @@ function legacyColorMixCompatPlugin(): Plugin {
   };
 }
 
+const pwaOutDir =
+  process.env["LOVABLE_NITRO_PRESET"] === "cloudflare-module"
+    ? ".output/public"
+    : ".vercel/output/static";
+
 export default defineConfig({
+  nitro: {
+    preset: "vercel",
+  },
   vite: {
     css: {
       transformer: "lightningcss",
@@ -164,10 +172,11 @@ export default defineConfig({
         base: "/",
         scope: "/",
         filename: "sw.js",
-        outDir: ".output/public",
+        outDir: pwaOutDir,
         workbox: {
           inlineWorkboxRuntime: true,
-          globPatterns: ["**/*.{js,css,ico,html,png,svg,webp,woff2,ttf}"],
+          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+          globPatterns: ["**/*.{js,mjs,css,ico,html,png,svg,webp,woff2,ttf}"],
           navigateFallback: null,
           runtimeCaching: [
             {
@@ -179,6 +188,7 @@ export default defineConfig({
                 !url.searchParams.has("code"),
               handler: "NetworkFirst",
               options: {
+                cacheName: "erp-page-shells-v1",
                 networkTimeoutSeconds: 3,
                 cacheableResponse: { statuses: [200] },
                 precacheFallback: { fallbackURL: "/offline.html" },
@@ -210,8 +220,8 @@ export default defineConfig({
           scope: "/",
           display: "standalone",
           orientation: "any",
-          background_color: "#f8fafc",
-          theme_color: "#0f172a",
+          background_color: "#eef4fb",
+          theme_color: "#0057a8",
           icons: [
             { src: "/favicon.ico", sizes: "any", type: "image/x-icon", purpose: "any" },
             { src: "/pwa-192x192.png", sizes: "192x192", type: "image/png", purpose: "any" },

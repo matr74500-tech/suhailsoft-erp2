@@ -1,8 +1,9 @@
 type AccountOption = { id: string; code: string; name_ar: string };
 type BudgetRow = Tables<"budgets"> & { accounts?: { code: string; name_ar: string } | null };
 
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
 import { createFileRoute } from "@tanstack/react-router";
+import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,6 +12,15 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { formatMoney } from "@/lib/money";
 import { useTranslation } from "@/lib/i18n";
+import { useAuth } from "@/lib/use-auth";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 import {
   Dialog,
   DialogContent,
@@ -42,6 +52,8 @@ export const Route = createFileRoute("/accounting/budgets")({
 
 function BudgetsPage() {
   const { t } = useTranslation();
+  const { session } = useAuth();
+  const userId = session?.user.id ?? null;
   const [budgets, setBudgets] = useState<BudgetRow[]>([]);
   const [years, setYears] = useState<Tables<"fiscal_years">[]>([]);
   const [accounts, setAccounts] = useState<AccountOption[]>([]);
@@ -49,38 +61,98 @@ function BudgetsPage() {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ account_id: "", amount: 0, period_number: 1 });
 
-  useEffect(() => {
-    supabase
-      .from("fiscal_years")
-      .select("*")
-      .order("start_date", { ascending: false })
-      .then(({ data }) => setYears(data ?? []));
-    supabase
-      .from("accounts")
-      .select("id,code,name_ar")
-      .eq("is_group", false)
-      .order("code")
-      .then(({ data }) => setAccounts(data ?? []));
-  }, []);
+  const loadLookups = useCallback(async () => {
+    const yearsKey = "accounting-budgets-years";
+    const accountsKey = "accounting-budgets-accounts";
+    const loadCached = async () => {
+      const [cachedYears, cachedAccounts] = await Promise.all([
+        readOfflineSnapshot<Tables<"fiscal_years">[]>(userId, yearsKey),
+        readOfflineSnapshot<AccountOption[]>(userId, accountsKey),
+      ]);
+      if (cachedYears) setYears(cachedYears);
+      if (cachedAccounts) setAccounts(cachedAccounts);
+    };
+    if (isBrowserOffline()) {
+      await loadCached();
+      return;
+    }
+    try {
+      const [yearsRes, accountsRes] = await Promise.all([
+        supabase.from("fiscal_years").select("*").order("start_date", { ascending: false }),
+        supabase.from("accounts").select("id,code,name_ar").eq("is_group", false).order("code"),
+      ]);
+      if (yearsRes.error || accountsRes.error) {
+        if (isOfflineNetworkError(yearsRes.error) || isOfflineNetworkError(accountsRes.error)) {
+          await loadCached();
+        }
+        return;
+      }
+      const nextYears = yearsRes.data ?? [];
+      const nextAccounts = accountsRes.data ?? [];
+      setYears(nextYears);
+      setAccounts(nextAccounts);
+      void writeOfflineSnapshot(userId, yearsKey, nextYears);
+      void writeOfflineSnapshot(userId, accountsKey, nextAccounts);
+    } catch (cause) {
+      if (isOfflineNetworkError(cause)) await loadCached();
+    }
+  }, [userId]);
 
-  useEffect(() => {
-    if (selectedYear) {
-      supabase
+  const loadBudgets = useCallback(async () => {
+    if (!selectedYear) return;
+    const cacheKey = `accounting-budgets:${selectedYear}`;
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<BudgetRow[]>(userId, cacheKey);
+      if (cached) setBudgets(cached);
+    };
+    if (isBrowserOffline()) {
+      await loadCached();
+      return;
+    }
+    try {
+      const { data, error } = await supabase
         .from("budgets")
         .select("*, accounts(code,name_ar)")
-        .eq("fiscal_year_id", selectedYear)
-        .then(({ data }) => setBudgets(data ?? []));
+        .eq("fiscal_year_id", selectedYear);
+      if (error) {
+        if (isOfflineNetworkError(error)) await loadCached();
+        return;
+      }
+      const next = data ?? [];
+      setBudgets(next);
+      void writeOfflineSnapshot(userId, cacheKey, next);
+    } catch (cause) {
+      if (isOfflineNetworkError(cause)) await loadCached();
     }
-  }, [selectedYear]);
+  }, [selectedYear, userId]);
+
+  useEffect(() => {
+    void loadLookups();
+  }, [loadLookups]);
+
+  useEffect(() => {
+    void loadBudgets();
+  }, [loadBudgets]);
+
+  useOnlineReload(() => {
+    void loadLookups();
+    void loadBudgets();
+  });
 
   async function save() {
-    await supabase.from("budgets").upsert({ ...form, fiscal_year_id: selectedYear });
-    setOpen(false);
-    supabase
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("حفظ الموازنة"));
+      return;
+    }
+    const { error } = await supabase
       .from("budgets")
-      .select("*, accounts(code,name_ar)")
-      .eq("fiscal_year_id", selectedYear)
-      .then(({ data }) => setBudgets(data ?? []));
+      .upsert({ ...form, fiscal_year_id: selectedYear });
+    if (error) {
+      toast.error(`تعذر حفظ الموازنة: ${error.message}`);
+      return;
+    }
+    setOpen(false);
+    void loadBudgets();
   }
 
   return (

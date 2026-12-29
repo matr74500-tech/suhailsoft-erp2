@@ -1,7 +1,8 @@
 type AccountOption = { id: string; code: string; name_ar: string };
 
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
 import { createFileRoute } from "@tanstack/react-router";
+import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,6 +10,15 @@ import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { useTranslation } from "@/lib/i18n";
+import { useAuth } from "@/lib/use-auth";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 import {
   Dialog,
   DialogContent,
@@ -43,6 +53,8 @@ export const Route = createFileRoute("/accounting/tax-codes")({
 
 function TaxCodesPage() {
   const { t } = useTranslation();
+  const { session } = useAuth();
+  const userId = session?.user.id ?? null;
   const [codes, setCodes] = useState<Tables<"tax_codes">[]>([]);
   const [accounts, setAccounts] = useState<AccountOption[]>([]);
   const [open, setOpen] = useState(false);
@@ -57,29 +69,65 @@ function TaxCodesPage() {
     is_active: true,
   });
 
+  const loadData = useCallback(async () => {
+    const codesKey = "accounting-tax-codes";
+    const accountsKey = "accounting-tax-accounts";
+    const loadCached = async () => {
+      const [cachedCodes, cachedAccounts] = await Promise.all([
+        readOfflineSnapshot<Tables<"tax_codes">[]>(userId, codesKey),
+        readOfflineSnapshot<AccountOption[]>(userId, accountsKey),
+      ]);
+      if (cachedCodes) setCodes(cachedCodes);
+      if (cachedAccounts) setAccounts(cachedAccounts);
+    };
+    if (isBrowserOffline()) {
+      await loadCached();
+      return;
+    }
+    try {
+      const [codesRes, accountsRes] = await Promise.all([
+        supabase.from("tax_codes").select("*").order("code"),
+        supabase.from("accounts").select("id,code,name_ar").eq("is_group", false).order("code"),
+      ]);
+      if (codesRes.error || accountsRes.error) {
+        if (isOfflineNetworkError(codesRes.error) || isOfflineNetworkError(accountsRes.error)) {
+          await loadCached();
+        }
+        return;
+      }
+      const nextCodes = codesRes.data ?? [];
+      const nextAccounts = accountsRes.data ?? [];
+      setCodes(nextCodes);
+      setAccounts(nextAccounts);
+      void writeOfflineSnapshot(userId, codesKey, nextCodes);
+      void writeOfflineSnapshot(userId, accountsKey, nextAccounts);
+    } catch (cause) {
+      if (isOfflineNetworkError(cause)) await loadCached();
+    }
+  }, [userId]);
+
   useEffect(() => {
-    supabase
-      .from("tax_codes")
-      .select("*")
-      .order("code")
-      .then(({ data }) => setCodes(data ?? []));
-    supabase
-      .from("accounts")
-      .select("id,code,name_ar")
-      .eq("is_group", false)
-      .order("code")
-      .then(({ data }) => setAccounts(data ?? []));
-  }, []);
+    void loadData();
+  }, [loadData]);
+
+  useOnlineReload(() => {
+    void loadData();
+  });
 
   async function save() {
-    if (editing) await supabase.from("tax_codes").update(form).eq("id", editing.id);
-    else await supabase.from("tax_codes").insert(form);
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("حفظ رمز الضريبة"));
+      return;
+    }
+    const { error } = editing
+      ? await supabase.from("tax_codes").update(form).eq("id", editing.id)
+      : await supabase.from("tax_codes").insert(form);
+    if (error) {
+      toast.error(`تعذر حفظ رمز الضريبة: ${error.message}`);
+      return;
+    }
     setOpen(false);
-    supabase
-      .from("tax_codes")
-      .select("*")
-      .order("code")
-      .then(({ data }) => setCodes(data ?? []));
+    void loadData();
   }
 
   function edit(t: Tables<"tax_codes">) {
@@ -97,8 +145,18 @@ function TaxCodesPage() {
   }
 
   async function del(id: string) {
-    await supabase.from("tax_codes").delete().eq("id", id);
-    setCodes(codes.filter((t) => t.id !== id));
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("حذف رمز الضريبة"));
+      return;
+    }
+    const { error } = await supabase.from("tax_codes").delete().eq("id", id);
+    if (error) {
+      toast.error(`تعذر حذف رمز الضريبة: ${error.message}`);
+      return;
+    }
+    const next = codes.filter((t) => t.id !== id);
+    setCodes(next);
+    void writeOfflineSnapshot(userId, "accounting-tax-codes", next);
   }
 
   return (

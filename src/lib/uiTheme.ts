@@ -5,6 +5,7 @@ import type { Tables } from "@/integrations/supabase/types";
 
 import { uniqueChannelName } from "@/lib/realtime";
 import { resolveUiFontStacks } from "@/lib/typography";
+import { syncBrowserThemeColor } from "@/lib/appearance-prefs";
 export type UiThemeSetting = Tables<"ui_theme_settings">;
 
 const FONT_SIZE_MAP: Record<string, string> = {
@@ -19,9 +20,13 @@ export function applyUiThemeToDom(s: UiThemeSetting) {
 
   const mode = s.theme_mode;
   const prefersDark =
-    typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches;
   const isDark = mode === "dark" || (mode === "system" && prefersDark);
   root.classList.toggle("dark", isDark);
+  root.setAttribute("data-theme-mode", mode || "system");
+  syncBrowserThemeColor(isDark);
 
   root.lang = s.language || "ar";
   root.dir = s.rtl_layout ? "rtl" : "ltr";

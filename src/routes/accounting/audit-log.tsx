@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
 import { Input } from "@/components/ui/input";
@@ -8,6 +8,14 @@ import type { Tables } from "@/integrations/supabase/types";
 import { Button } from "@/components/ui/button";
 import { formatSystemDate } from "@/lib/dates";
 import { useTranslation } from "@/lib/i18n";
+import { useAuth } from "@/lib/use-auth";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 
 export const Route = createFileRoute("/accounting/audit-log")({
   head: () => ({
@@ -31,20 +39,50 @@ export const Route = createFileRoute("/accounting/audit-log")({
 
 function AuditLogPage() {
   const { t } = useTranslation();
+  const { session } = useAuth();
+  const userId = session?.user.id ?? null;
   const [rows, setRows] = useState<Tables<"audit_log">[]>([]);
   const [table, setTable] = useState("");
   const [recordId, setRecordId] = useState("");
 
+  const loadRows = useCallback(async () => {
+    const cacheKey = `accounting-audit-log:${table}:${recordId}`;
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<Tables<"audit_log">[]>(userId, cacheKey);
+      if (cached) setRows(cached);
+    };
+    if (isBrowserOffline()) {
+      await loadCached();
+      return;
+    }
+    try {
+      let q = supabase
+        .from("audit_log")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(200);
+      if (table) q = q.eq("table_name", table);
+      if (recordId) q = q.eq("record_id", recordId);
+      const { data, error } = await q;
+      if (error) {
+        if (isOfflineNetworkError(error)) await loadCached();
+        return;
+      }
+      const next = data ?? [];
+      setRows(next);
+      void writeOfflineSnapshot(userId, cacheKey, next);
+    } catch (cause) {
+      if (isOfflineNetworkError(cause)) await loadCached();
+    }
+  }, [table, recordId, userId]);
+
   useEffect(() => {
-    let q = supabase
-      .from("audit_log")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .limit(200);
-    if (table) q = q.eq("table_name", table);
-    if (recordId) q = q.eq("record_id", recordId);
-    q.then(({ data }) => setRows(data ?? []));
-  }, [table, recordId]);
+    void loadRows();
+  }, [loadRows]);
+
+  useOnlineReload(() => {
+    void loadRows();
+  });
 
   return (
     <AppShell title={t("auditLog")}>

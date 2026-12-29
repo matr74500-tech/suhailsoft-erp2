@@ -5,6 +5,7 @@ import { AlertTriangle, RefreshCw, Trash2, Clock } from "lucide-react";
 import {
   getRpcQueue,
   removeRpc,
+  RPC_QUEUE_CHANGED,
   rpcBackoffDelayMs,
   rpcShouldAutoRetry,
   type QueuedRpc,
@@ -38,11 +39,17 @@ export function OfflineQueue() {
         if (active) setLoading(false);
       }
     };
-    load();
+    void load();
     const interval = setInterval(load, 10000);
+    window.addEventListener(RPC_QUEUE_CHANGED, load);
+    window.addEventListener("online", load);
+    window.addEventListener("offline", load);
     return () => {
       active = false;
       clearInterval(interval);
+      window.removeEventListener(RPC_QUEUE_CHANGED, load);
+      window.removeEventListener("online", load);
+      window.removeEventListener("offline", load);
     };
   }, []);
 

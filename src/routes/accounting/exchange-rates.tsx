@@ -36,6 +36,14 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { formatMoney } from "@/lib/money";
+import { useAuth } from "@/lib/use-auth";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 
 export const Route = createFileRoute("/accounting/exchange-rates")({
   head: () => ({
@@ -76,28 +84,58 @@ export function ExchangeRatesPage() {
     source: "البنك المركزي",
   });
 
+  const { session } = useAuth();
+  const userId = session?.user.id;
   const loadData = useCallback(async () => {
-    setLoading(true);
+    const cached = await readOfflineSnapshot<{
+      rates: Tables<"exchange_rates">[];
+      currencies: { code: string; name_ar: string }[];
+    }>(userId, "accounting-exchange-rates");
+    if (cached) {
+      setRates(cached.rates);
+      setCurrencies(cached.currencies);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+    if (isBrowserOffline()) {
+      setLoading(false);
+      return;
+    }
     try {
       const [ratesRes, curRes] = await Promise.all([
         supabase.from("exchange_rates").select("*").order("rate_date", { ascending: false }),
         supabase.from("currencies").select("code,name_ar:name"),
       ]);
-      setRates(ratesRes.data ?? []);
-      const curList = curRes.data ?? [];
-      setCurrencies(curList);
+      const nextRates = !ratesRes.error ? (ratesRes.data ?? []) : (cached?.rates ?? []);
+      const nextCurrencies = !curRes.error ? (curRes.data ?? []) : (cached?.currencies ?? []);
+      setRates(nextRates);
+      setCurrencies(nextCurrencies);
+      void writeOfflineSnapshot(userId, "accounting-exchange-rates", {
+        rates: nextRates,
+        currencies: nextCurrencies,
+      });
+    } catch {
+      // Keep cached exchange rates offline.
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
     void loadData();
+    const onOnline = () => void loadData();
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
   }, [loadData]);
 
   async function save() {
     if (!form.from_currency || !form.to_currency || form.rate <= 0) {
       toast.error("يرجى إدخال بيانات صحيحة لعملة الصرف");
+      return;
+    }
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("حفظ سعر الصرف"));
       return;
     }
     const payload = {

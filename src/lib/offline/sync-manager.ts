@@ -3,6 +3,7 @@ import {
   getRpcQueue,
   recordRpcFailure,
   removeRpc,
+  RPC_QUEUE_CHANGED,
   rpcBackoffDelayMs,
   rpcShouldAutoRetry,
   type QueuedRpc,
@@ -84,6 +85,10 @@ async function performSync(): Promise<{
     } catch (error) {
       mainErrors.push(`${item.table}: ${errorMessage(error)}`);
     }
+  }
+
+  if ((rpcResult.synced > 0 || mainSynced > 0) && typeof window !== "undefined") {
+    window.dispatchEvent(new Event(RPC_QUEUE_CHANGED));
   }
 
   return {

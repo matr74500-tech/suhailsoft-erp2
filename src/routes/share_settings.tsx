@@ -14,6 +14,14 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 
 import { uniqueChannelName } from "@/lib/realtime";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 export const Route = createFileRoute("/share_settings")({
   head: () => ({
     meta: [
@@ -53,25 +61,59 @@ const SHARE_METHODS: { value: string; label: string }[] = [
 ];
 
 function ShareSettingsPage() {
-  const { canPage, canAction } = useAuth();
+  const { canPage, canAction, session } = useAuth();
+  const userId = session?.user.id ?? null;
   const canManage = canPage("settings") && canAction("settings.manage");
   const [settings, setSettings] = useState<ShareSetting[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
 
   const loadData = useCallback(async () => {
-    const { data, error } = await supabase
-      .from("share_settings")
-      .select("*")
-      .in(
-        "document_type",
-        DOCUMENT_TYPES.map(({ value }) => value),
-      )
-      .order("document_type");
-    setLoadError(error?.message ?? "");
-    if (!error) setSettings(data ?? []);
+    const cacheKey = "share-settings";
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<ShareSetting[]>(userId, cacheKey);
+      if (!cached) return false;
+      setSettings(cached);
+      setLoadError("");
+      return true;
+    };
+    if (isBrowserOffline()) {
+      const found = await loadCached();
+      if (!found) setLoadError("لا يوجد اتصال بالإنترنت ولا توجد نسخة محفوظة لإعدادات المشاركة.");
+      setLoading(false);
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from("share_settings")
+        .select("*")
+        .in(
+          "document_type",
+          DOCUMENT_TYPES.map(({ value }) => value),
+        )
+        .order("document_type");
+      if (error) {
+        if (isOfflineNetworkError(error) && (await loadCached())) {
+          setLoading(false);
+          return;
+        }
+        setLoadError(error.message);
+        setLoading(false);
+        return;
+      }
+      const next = data ?? [];
+      setLoadError("");
+      setSettings(next);
+      void writeOfflineSnapshot(userId, cacheKey, next);
+    } catch (cause) {
+      if (isOfflineNetworkError(cause) && (await loadCached())) {
+        setLoading(false);
+        return;
+      }
+      setLoadError("تعذر تحميل إعدادات المشاركة.");
+    }
     setLoading(false);
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
     void loadData();
@@ -85,6 +127,10 @@ function ShareSettingsPage() {
       .subscribe();
     return () => void supabase.removeChannel(channel);
   }, [loadData]);
+
+  useOnlineReload(() => {
+    void loadData();
+  });
 
   return (
     <AppShell title="إعدادات المشاركة" roles={["storekeeper"]}>
@@ -154,6 +200,10 @@ function ShareSettingsForm({
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canManage || busy) return;
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("حفظ إعدادات المشاركة"));
+      return;
+    }
     setBusy(true);
     try {
       const { error } = await supabase.rpc("save_share_settings", {

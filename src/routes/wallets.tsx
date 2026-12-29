@@ -16,6 +16,14 @@ import {
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { todayISO, useSystemTimezone } from "@/lib/dates";
+import { useAuth } from "@/lib/use-auth";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 
 export const Route = createFileRoute("/wallets")({
   head: () => ({
@@ -47,6 +55,8 @@ function num(v: number | string | null | undefined) {
 }
 
 function WalletsPage() {
+  const { session } = useAuth();
+  const userId = session?.user.id;
   const [wallets, setWallets] = useState<WalletRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [name, setName] = useState("");
@@ -62,20 +72,45 @@ function WalletsPage() {
   const tz = useSystemTimezone();
 
   async function loadWallets() {
-    setLoading(true);
-    const { data, error } = await supabase.from("wallets_with_balance").select("*").order("name");
-    if (error) toast.error(error.message);
-    setWallets(
-      (data ?? []).filter(
+    const cached = await readOfflineSnapshot<WalletRow[]>(userId, "wallets-list");
+    if (cached) {
+      setWallets(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+    if (isBrowserOffline()) {
+      setLoading(false);
+      return;
+    }
+    try {
+      const { data, error } = await supabase.from("wallets_with_balance").select("*").order("name");
+      if (error) {
+        if (!isOfflineNetworkError(error) || !cached?.length) toast.error(error.message);
+        setLoading(false);
+        return;
+      }
+      const next = (data ?? []).filter(
         (w): w is WalletRow => Boolean(w.id) && Boolean(w.name) && Boolean(w.account_id),
-      ),
-    );
-    setLoading(false);
+      );
+      setWallets(next);
+      void writeOfflineSnapshot(userId, "wallets-list", next);
+    } catch (error) {
+      if (!cached?.length && !isOfflineNetworkError(error)) {
+        toast.error(error instanceof Error ? error.message : "تعذر جلب المحافظ");
+      }
+    } finally {
+      setLoading(false);
+    }
   }
 
   useEffect(() => {
     void loadWallets();
-  }, []);
+    const onOnline = () => void loadWallets();
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId]);
 
   async function addWallet() {
     const walletName = name.trim();
@@ -83,16 +118,33 @@ function WalletsPage() {
       toast.error("أدخل اسم المحفظة");
       return;
     }
-    setSaving(true);
-    const { error } = await supabase.from("wallets_").insert({ name: walletName });
-    setSaving(false);
-    if (error) {
-      toast.error(error.message);
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("إضافة محفظة"));
       return;
     }
-    setName("");
-    toast.success("تمت إضافة المحفظة وحسابها المحاسبي");
-    await loadWallets();
+    setSaving(true);
+    try {
+      const { error } = await supabase.from("wallets_").insert({ name: walletName });
+      if (error) {
+        toast.error(
+          isOfflineNetworkError(error) ? offlineActionMessage("إضافة محفظة") : error.message,
+        );
+        return;
+      }
+      setName("");
+      toast.success("تمت إضافة المحفظة وحسابها المحاسبي");
+      await loadWallets();
+    } catch (error) {
+      toast.error(
+        isOfflineNetworkError(error)
+          ? offlineActionMessage("إضافة محفظة")
+          : error instanceof Error
+            ? error.message
+            : "تعذرت إضافة المحفظة",
+      );
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function settle() {
@@ -104,72 +156,129 @@ function WalletsPage() {
       toast.error("أدخل مبلغاً أكبر من صفر");
       return;
     }
-    setSaving(true);
-    const { error } = await supabase.rpc("create_wallet_settlement", {
-      p_wallet_id: settlementWallet,
-      p_direction: direction,
-      p_amount: amount,
-      p_description: settlementNote,
-    });
-    setSaving(false);
-    if (error) {
-      toast.error(error.message);
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("تسجيل تسوية المحفظة"));
       return;
     }
-    setAmount(0);
-    setSettlementNote("");
-    toast.success(direction === "deposit" ? "تم تسجيل الإيداع" : "تم تسجيل السحب");
-    await loadWallets();
+    setSaving(true);
+    try {
+      const { error } = await supabase.rpc("create_wallet_settlement", {
+        p_wallet_id: settlementWallet,
+        p_direction: direction,
+        p_amount: amount,
+        p_description: settlementNote,
+      });
+      if (error) {
+        toast.error(
+          isOfflineNetworkError(error)
+            ? offlineActionMessage("تسجيل تسوية المحفظة")
+            : error.message,
+        );
+        return;
+      }
+      setAmount(0);
+      setSettlementNote("");
+      toast.success(direction === "deposit" ? "تم تسجيل الإيداع" : "تم تسجيل السحب");
+      await loadWallets();
+    } catch (error) {
+      toast.error(
+        isOfflineNetworkError(error)
+          ? offlineActionMessage("تسجيل تسوية المحفظة")
+          : error instanceof Error
+            ? error.message
+            : "تعذر تنفيذ العملية",
+      );
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function showMovements(walletId: string) {
     setMovementsWallet(walletId);
-    setMovementsLoading(true);
+    const cacheKey = `wallet-movements:${walletId}`;
+    const cached = await readOfflineSnapshot<Movement[]>(userId, cacheKey);
+    if (cached) {
+      setMovements(cached);
+      setMovementsLoading(false);
+    } else {
+      setMovementsLoading(true);
+    }
+    if (isBrowserOffline()) {
+      setMovementsLoading(false);
+      return;
+    }
     const wallet = wallets.find((w) => w.id === walletId);
     if (!wallet) return setMovementsLoading(false);
-    const { data, error } = await supabase
-      .from("journal_lines")
-      .select(
-        "id, debit_base, credit_base, journal_entries!inner(entry_date,description,source_number,status)",
-      )
-      .eq("account_id", wallet.account_id)
-      .eq("journal_entries.status", "posted")
-      .order("created_at", { ascending: false })
-      .limit(100);
-    if (error) toast.error(error.message);
-    const rows = ((data ?? []) as unknown[]).map((raw) => {
-      const r = raw as Record<string, unknown>;
-      const je = (r["journal_entries"] ?? {}) as Record<string, unknown>;
-      return {
-        id: String(r["id"]),
-        entry_date: String(je["entry_date"] ?? ""),
-        description: (je["description"] as string | null) ?? null,
-        source_number: (je["source_number"] as string | null) ?? null,
-        debit_base: (r["debit_base"] as number | string) ?? 0,
-        credit_base: (r["credit_base"] as number | string) ?? 0,
-      } satisfies Movement;
-    });
-    setMovements(rows);
-    setMovementsLoading(false);
+    try {
+      const { data, error } = await supabase
+        .from("journal_lines")
+        .select(
+          "id, debit_base, credit_base, journal_entries!inner(entry_date,description,source_number,status)",
+        )
+        .eq("account_id", wallet.account_id)
+        .eq("journal_entries.status", "posted")
+        .order("created_at", { ascending: false })
+        .limit(100);
+      if (error) {
+        if (!cached?.length && !isOfflineNetworkError(error)) toast.error(error.message);
+        setMovementsLoading(false);
+        return;
+      }
+      const rows = ((data ?? []) as unknown[]).map((raw) => {
+        const r = raw as Record<string, unknown>;
+        const je = (r["journal_entries"] ?? {}) as Record<string, unknown>;
+        return {
+          id: String(r["id"]),
+          entry_date: String(je["entry_date"] ?? ""),
+          description: (je["description"] as string | null) ?? null,
+          source_number: (je["source_number"] as string | null) ?? null,
+          debit_base: (r["debit_base"] as number | string) ?? 0,
+          credit_base: (r["credit_base"] as number | string) ?? 0,
+        } satisfies Movement;
+      });
+      setMovements(rows);
+      void writeOfflineSnapshot(userId, cacheKey, rows);
+    } catch {
+      // Keep cached movements on transient failure.
+    } finally {
+      setMovementsLoading(false);
+    }
   }
 
   async function reconcile(walletId: string) {
     const wallet = wallets.find((w) => w.id === walletId);
     if (!wallet) return;
-    const actual = actuals[walletId] ?? num(wallet.current_balance);
-    setSaving(true);
-    const { error } = await supabase.rpc("reconcile_wallet_daily", {
-      p_wallet_id: walletId,
-      p_actual: actual,
-      p_business_date: todayISO(tz),
-    });
-    setSaving(false);
-    if (error) {
-      toast.error(error.message);
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("مطابقة المحفظة"));
       return;
     }
-    toast.success("تم إنشاء قيد التسوية / أو لا يوجد فرق");
-    await loadWallets();
+    const actual = actuals[walletId] ?? num(wallet.current_balance);
+    setSaving(true);
+    try {
+      const { error } = await supabase.rpc("reconcile_wallet_daily", {
+        p_wallet_id: walletId,
+        p_actual: actual,
+        p_business_date: todayISO(tz),
+      });
+      if (error) {
+        toast.error(
+          isOfflineNetworkError(error) ? offlineActionMessage("مطابقة المحفظة") : error.message,
+        );
+        return;
+      }
+      toast.success("تم إنشاء قيد التسوية / أو لا يوجد فرق");
+      await loadWallets();
+    } catch (error) {
+      toast.error(
+        isOfflineNetworkError(error)
+          ? offlineActionMessage("مطابقة المحفظة")
+          : error instanceof Error
+            ? error.message
+            : "تعذرت المطابقة",
+      );
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (

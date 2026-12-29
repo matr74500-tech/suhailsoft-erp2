@@ -16,6 +16,11 @@ import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/use-auth";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
+import {
+  isBrowserOffline,
+  readOfflineSnapshot,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -51,7 +56,8 @@ type ActivityLog = Tables<"system_activity_log">;
 function ActivityLogPage() {
   const { t } = useTranslation();
   const tz = useSystemTimezone();
-  const { canAction, can } = useAuth();
+  const { canAction, can, session } = useAuth();
+  const userId = session?.user.id;
   const [logs, setLogs] = useState<ActivityLog[]>([]);
   const [users, setUsers] = useState<{ id: string; username: string }[]>([]);
   const [loading, setLoading] = useState(true);
@@ -65,46 +71,99 @@ function ActivityLogPage() {
   const [totalCount, setTotalCount] = useState(0);
 
   const loadLogs = useCallback(async () => {
-    const from = page * pageSize;
-    const to = from + pageSize - 1;
-    let query = supabase
-      .from("system_activity_log")
-      .select("*", { count: "exact" })
-      .order("created_at", { ascending: false })
-      .range(from, to);
+    const isDefaultQuery =
+      page === 0 &&
+      filterUser === "all" &&
+      filterAction === "all" &&
+      !filterDateFrom &&
+      !filterDateTo;
+    if (isDefaultQuery) {
+      const cached = await readOfflineSnapshot<{ logs: ActivityLog[]; totalCount: number }>(
+        userId,
+        "activity-log-snapshot",
+      );
+      if (cached) {
+        setLogs(cached.logs);
+        setTotalCount(cached.totalCount);
+        setLoading(false);
+      }
+    }
+    if (isBrowserOffline()) {
+      setLoading(false);
+      return;
+    }
+    try {
+      const from = page * pageSize;
+      const to = from + pageSize - 1;
+      let query = supabase
+        .from("system_activity_log")
+        .select("*", { count: "exact" })
+        .order("created_at", { ascending: false })
+        .range(from, to);
 
-    if (filterUser !== "all") {
-      query = query.eq("user_id", filterUser);
-    }
-    if (filterAction !== "all") {
-      query = query.ilike("action", `%${filterAction}%`);
-    }
-    if (filterDateFrom) {
-      query = query.gte("created_at", filterDateFrom);
-    }
-    if (filterDateTo) {
-      query = query.lte("created_at", filterDateTo);
-    }
+      if (filterUser !== "all") {
+        query = query.eq("user_id", filterUser);
+      }
+      if (filterAction !== "all") {
+        query = query.ilike("action", `%${filterAction}%`);
+      }
+      if (filterDateFrom) {
+        query = query.gte("created_at", filterDateFrom);
+      }
+      if (filterDateTo) {
+        query = query.lte("created_at", filterDateTo);
+      }
 
-    const { data, error, count } = await query;
-    if (!error) {
-      setLogs(data ?? []);
-      setTotalCount(count ?? 0);
+      const { data, error, count } = await query;
+      if (!error) {
+        const nextLogs = data ?? [];
+        const nextCount = count ?? 0;
+        setLogs(nextLogs);
+        setTotalCount(nextCount);
+        if (isDefaultQuery) {
+          void writeOfflineSnapshot(userId, "activity-log-snapshot", {
+            logs: nextLogs,
+            totalCount: nextCount,
+          });
+        }
+      }
+    } catch {
+      // Keep cached activity logs offline.
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
-  }, [page, pageSize, filterUser, filterAction, filterDateFrom, filterDateTo]);
+  }, [page, pageSize, filterUser, filterAction, filterDateFrom, filterDateTo, userId]);
 
   const loadUsers = useCallback(async () => {
-    const { data, error } = await supabase
-      .from("profiles")
-      .select("id, username")
-      .order("username");
-    if (!error) setUsers(data ?? []);
-  }, []);
+    const cached = await readOfflineSnapshot<{ id: string; username: string }[]>(
+      userId,
+      "activity-log-users",
+    );
+    if (cached) setUsers(cached);
+    if (isBrowserOffline()) return;
+    try {
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("id, username")
+        .order("username");
+      if (!error) {
+        const next = data ?? [];
+        setUsers(next);
+        void writeOfflineSnapshot(userId, "activity-log-users", next);
+      }
+    } catch {
+      // Keep cached users offline.
+    }
+  }, [userId]);
 
   useEffect(() => {
     void loadLogs();
     void loadUsers();
+    const onOnline = () => {
+      void loadLogs();
+      void loadUsers();
+    };
+    window.addEventListener("online", onOnline);
     const channel = supabase
       .channel(uniqueChannelName("system-activity-log"))
       .on(
@@ -114,6 +173,7 @@ function ActivityLogPage() {
       )
       .subscribe();
     return () => {
+      window.removeEventListener("online", onOnline);
       void supabase.removeChannel(channel);
     };
   }, [loadLogs, loadUsers]);

@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
+import { ContactPickerButton } from "@/components/ContactPickerButton";
 import { useAuth } from "@/lib/use-auth";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
@@ -68,6 +69,14 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn, errorMessage } from "@/lib/utils";
 import { formatNumber } from "@/lib/arabic";
+import { enqueueRpc } from "@/lib/offline/rpc-queue";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 
 export const Route = createFileRoute("/sales/customers")({
   head: () => ({
@@ -132,7 +141,31 @@ function SalesCustomersPage() {
   const [form, setForm] = useState(formState);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    const userId = user?.id;
+    const cached = await readOfflineSnapshot<{
+      customers: Customer[];
+      reps: SalesRep[];
+      totalCount: number;
+    }>(userId, "sales-customers-page");
+    if (cached) {
+      const q = searchQuery.trim().toLowerCase();
+      const filtered = cached.customers.filter((c) => {
+        if (q && !c.name.toLowerCase().includes(q)) return false;
+        if (filterStatus !== "all" && c.active !== (filterStatus === "active")) return false;
+        if (filterType !== "all" && c.customer_type !== filterType) return false;
+        return true;
+      });
+      setCustomers(filtered);
+      setTotalCount(filtered.length);
+      setReps(cached.reps);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+    if (isBrowserOffline()) {
+      setLoading(false);
+      return;
+    }
     try {
       let customerQuery = supabase
         .from("customers")
@@ -145,16 +178,32 @@ function SalesCustomersPage() {
         customerQuery.order("name").range((page - 1) * pageSize, page * pageSize - 1),
         supabase.from("sales_representatives").select("*").eq("active", true).order("name"),
       ]);
-      setCustomers(c.data ?? []);
-      setTotalCount(c.count ?? 0);
-      setReps(r.data ?? []);
+      if (!c.error && !r.error) {
+        const nextCustomers = c.data ?? [];
+        const nextReps = r.data ?? [];
+        setCustomers(nextCustomers);
+        setTotalCount(c.count ?? 0);
+        setReps(nextReps);
+        if (!searchQuery.trim() && filterStatus === "all" && filterType === "all" && page === 1) {
+          void writeOfflineSnapshot(userId, "sales-customers-page", {
+            customers: nextCustomers,
+            reps: nextReps,
+            totalCount: c.count ?? 0,
+          });
+        }
+      }
+    } catch {
+      // Keep hydrated offline snapshot when network throws.
     } finally {
       setLoading(false);
     }
-  }, [searchQuery, filterType, filterStatus, page, pageSize]);
+  }, [searchQuery, filterType, filterStatus, page, pageSize, user?.id]);
 
   useEffect(() => {
-    loadData();
+    void loadData();
+    const onOnline = () => void loadData();
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
   }, [loadData]);
 
   const filteredCustomers = useMemo(() => customers, [customers]);
@@ -187,17 +236,29 @@ function SalesCustomersPage() {
   }
   function openView(c: Customer) {
     setViewingCustomer(c);
-    loadInvoicesForCustomer(c.id);
+    void loadInvoicesForCustomer(c.id);
   }
 
   async function loadInvoicesForCustomer(customerId: string) {
-    const { data } = await supabase
-      .from("sales_invoices")
-      .select("*")
-      .eq("customer_id", customerId)
-      .order("created_at", { ascending: false })
-      .limit(20);
-    setInvoices(data ?? []);
+    const cacheKey = `sales-customer-invoices:${customerId}`;
+    const cached = await readOfflineSnapshot<SalesInvoice[]>(user?.id, cacheKey);
+    if (cached) setInvoices(cached);
+    if (isBrowserOffline()) return;
+    try {
+      const { data, error } = await supabase
+        .from("sales_invoices")
+        .select("*")
+        .eq("customer_id", customerId)
+        .order("created_at", { ascending: false })
+        .limit(20);
+      if (!error) {
+        const next = data ?? [];
+        setInvoices(next);
+        void writeOfflineSnapshot(user?.id, cacheKey, next);
+      }
+    } catch {
+      // Keep cached invoices offline.
+    }
   }
 
   async function saveCustomer() {
@@ -211,8 +272,9 @@ function SalesCustomersPage() {
       const creditLimit = Number(form.credit_limit_yer) || 0;
       const customerType =
         form.customer_type === "wholesale" ? "wholesale" : creditLimit > 0 ? "credit" : "cash";
-      const { error } = await supabase.rpc("save_customer", {
-        _id: editingCustomer?.id ?? null,
+      const customerId = editingCustomer?.id ?? crypto.randomUUID();
+      const args = {
+        _id: customerId,
         _name: form.name.trim(),
         _phone: form.phone ?? "",
         _secondary_phone: form.secondary_phone ?? "",
@@ -220,11 +282,59 @@ function SalesCustomersPage() {
         _customer_type: customerType,
         _credit_limit_yer: creditLimit,
         _inactive_alert_enabled: true,
+      };
+      if (isBrowserOffline()) {
+        await enqueueRpc({
+          id: crypto.randomUUID(),
+          name: "save_customer_offline",
+          args: {
+            _id: customerId,
+            _record: {
+              name: args._name,
+              phone: args._phone,
+              secondary_phone: args._secondary_phone,
+              address: args._address,
+              customer_type: args._customer_type,
+              credit_limit_yer: args._credit_limit_yer,
+              inactive_alert_enabled: true,
+            },
+          },
+        });
+        toast.success("تم حفظ العميل محلياً وستتم مزامنته عند عودة الاتصال");
+        setShowForm(false);
+        return;
+      }
+      const { error } = await supabase.rpc("save_customer", {
+        ...args,
+        _id: editingCustomer?.id ?? null,
       } as never);
-      if (error) throw new Error(error.message);
+      if (error) {
+        if (isOfflineNetworkError(error)) {
+          await enqueueRpc({
+            id: crypto.randomUUID(),
+            name: "save_customer_offline",
+            args: {
+              _id: customerId,
+              _record: {
+                name: args._name,
+                phone: args._phone,
+                secondary_phone: args._secondary_phone,
+                address: args._address,
+                customer_type: args._customer_type,
+                credit_limit_yer: args._credit_limit_yer,
+                inactive_alert_enabled: true,
+              },
+            },
+          });
+          toast.success("تعذر الاتصال؛ تم حفظ العميل محلياً للمزامنة التلقائية");
+          setShowForm(false);
+          return;
+        }
+        throw new Error(error.message);
+      }
       toast.success(editingCustomer ? "تم تحديث العميل" : "تم إضافة العميل");
       setShowForm(false);
-      loadData();
+      void loadData();
     } catch (e: unknown) {
       toast.error(errorMessage(e));
     } finally {
@@ -242,13 +352,19 @@ function SalesCustomersPage() {
       }))
     )
       return;
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("تعطيل العميل"));
+      return;
+    }
     try {
       const { error } = await supabase.rpc("archive_customer", { _id: id });
       if (error) throw new Error(error.message);
       toast.success("تم تعطيل العميل");
-      loadData();
+      void loadData();
     } catch (e: unknown) {
-      toast.error(errorMessage(e));
+      toast.error(
+        isOfflineNetworkError(e) ? offlineActionMessage("تعطيل العميل") : errorMessage(e),
+      );
     }
   }
 
@@ -577,14 +693,36 @@ function SalesCustomersPage() {
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                   placeholder="اسم العميل"
                 />
-                <Label>الهاتف *</Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label>الهاتف *</Label>
+                  <ContactPickerButton
+                    label="استيراد"
+                    onPick={(picked) =>
+                      setForm({
+                        ...form,
+                        phone: picked.phone,
+                        ...(picked.name && !form.name.trim() ? { name: picked.name } : {}),
+                      })
+                    }
+                  />
+                </div>
                 <Input
+                  type="tel"
+                  dir="ltr"
                   value={form.phone}
                   onChange={(e) => setForm({ ...form, phone: e.target.value })}
                   placeholder="077xxxxxxx"
                 />
-                <Label>هاتف ثانوي</Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label>هاتف ثانوي</Label>
+                  <ContactPickerButton
+                    label="استيراد"
+                    onPick={(picked) => setForm({ ...form, secondary_phone: picked.phone })}
+                  />
+                </div>
                 <Input
+                  type="tel"
+                  dir="ltr"
                   value={form.secondary_phone}
                   onChange={(e) => setForm({ ...form, secondary_phone: e.target.value })}
                 />

@@ -9,6 +9,12 @@ import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { formatMoney } from "@/lib/money";
 import { useTranslation } from "@/lib/i18n";
+import { useAuth } from "@/lib/use-auth";
+import {
+  isBrowserOffline,
+  readOfflineSnapshot,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 
 export const Route = createFileRoute("/accounting/cash-flow")({
   head: () => ({
@@ -33,18 +39,27 @@ function CashFlowPage() {
   const [to, setTo] = useState("");
   const [rows, setRows] = useState<CashFlowRow[]>([]);
 
+  const { session } = useAuth();
+  const userId = session?.user.id;
   useEffect(() => {
     if (!from || !to) return;
-    supabase
-      .from("journal_lines")
-      .select(
-        "debit_base, credit_base, journal_entries(entry_date, entry_type), accounts!inner(code, name_ar)",
-      )
-      .gte("journal_entries.entry_date", from)
-      .lte("journal_entries.entry_date", to)
-      .eq("journal_entries.status", "posted")
-      .in("accounts.code", ["1000", "1100"])
-      .then(({ data }) => {
+    let active = true;
+    const cacheKey = `accounting-cash-flow:${from}:${to}`;
+    const load = async () => {
+      const cached = await readOfflineSnapshot<CashFlowRow[]>(userId, cacheKey);
+      if (active && cached) setRows(cached);
+      if (isBrowserOffline()) return;
+      try {
+        const { data, error } = await supabase
+          .from("journal_lines")
+          .select(
+            "debit_base, credit_base, journal_entries(entry_date, entry_type), accounts!inner(code, name_ar)",
+          )
+          .gte("journal_entries.entry_date", from)
+          .lte("journal_entries.entry_date", to)
+          .eq("journal_entries.status", "posted")
+          .in("accounts.code", ["1000", "1100"]);
+        if (!active || error) return;
         const byType: Record<string, { in: number; out: number }> = {};
         (data ?? []).forEach((l) => {
           const amt = (l.debit_base || 0) - (l.credit_base || 0);
@@ -53,16 +68,26 @@ function CashFlowPage() {
           if (amt > 0) byType[type].in += amt;
           else byType[type].out += -amt;
         });
-        setRows(
-          Object.entries(byType).map(([type, v]) => ({
-            type,
-            inflows: v.in,
-            outflows: v.out,
-            net: v.in - v.out,
-          })),
-        );
-      });
-  }, [from, to]);
+        const next = Object.entries(byType).map(([type, v]) => ({
+          type,
+          inflows: v.in,
+          outflows: v.out,
+          net: v.in - v.out,
+        }));
+        setRows(next);
+        void writeOfflineSnapshot(userId, cacheKey, next);
+      } catch {
+        // Keep cached cash flow offline.
+      }
+    };
+    void load();
+    const onOnline = () => void load();
+    window.addEventListener("online", onOnline);
+    return () => {
+      active = false;
+      window.removeEventListener("online", onOnline);
+    };
+  }, [from, to, userId]);
 
   return (
     <AppShell title={t("cashFlow")}>

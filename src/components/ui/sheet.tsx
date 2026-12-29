@@ -64,13 +64,13 @@ const SheetContent = React.forwardRef<
       ref={ref}
       className={cn(
         sheetVariants({ side }),
-        "max-h-[100dvh] overflow-y-auto overscroll-contain",
-        "p-4 sm:p-6",
+        "max-h-[100dvh] max-w-[calc(100vw-0.5rem)] overflow-y-auto overscroll-contain",
+        "p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6 sm:pb-[max(1.5rem,env(safe-area-inset-bottom))]",
         className,
       )}
       {...props}
     >
-      <SheetPrimitive.Close className="absolute left-3 top-3 sm:left-auto sm:right-4 sm:top-4 rounded-md p-2 min-h-10 min-w-10 flex items-center justify-center opacity-70 ring-offset-background cursor-pointer transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-secondary">
+      <SheetPrimitive.Close className="absolute end-3 top-3 flex min-h-10 min-w-10 cursor-pointer items-center justify-center rounded-md p-2 opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-secondary sm:end-4 sm:top-4">
         <X className="h-4 w-4" />
         <span className="sr-only">إغلاق</span>
       </SheetPrimitive.Close>
@@ -81,7 +81,7 @@ const SheetContent = React.forwardRef<
 SheetContent.displayName = SheetPrimitive.Content.displayName;
 
 const SheetHeader = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
-  <div className={cn("flex flex-col space-y-2 text-start pl-10", className)} {...props} />
+  <div className={cn("flex flex-col space-y-2 pe-12 text-start", className)} {...props} />
 );
 SheetHeader.displayName = "SheetHeader";
 

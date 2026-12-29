@@ -26,6 +26,14 @@ import { formatSystemDate } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { useAuth } from "@/lib/use-auth";
 import { errorMessage } from "@/lib/utils";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 
 type ReconciliationRun = Tables<"reconciliation_runs">;
 type ReconciliationScope = "all" | "stock" | "customer_balances";
@@ -101,7 +109,8 @@ export const Route = createFileRoute("/accounting/reconciliation")({
 });
 
 function ReconciliationDashboardPage() {
-  const { canPage, canAction } = useAuth();
+  const { canPage, canAction, session } = useAuth();
+  const userId = session?.user.id ?? null;
   const canAccess = canPage("accounting") && canAction("reports.view");
 
   const [runs, setRuns] = useState<ReconciliationRun[]>([]);
@@ -116,7 +125,25 @@ function ReconciliationDashboardPage() {
       setLoading(false);
       return;
     }
+    const cacheKey = "accounting-reconciliation-runs";
+    const applyRuns = (nextRuns: ReconciliationRun[]) => {
+      setRuns(nextRuns);
+      setSelectedRunId((prev) =>
+        prev && nextRuns.some((r) => r.id === prev) ? prev : (nextRuns[0]?.id ?? ""),
+      );
+    };
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<ReconciliationRun[]>(userId, cacheKey);
+      if (!cached) return false;
+      applyRuns(cached);
+      return true;
+    };
     setLoading(true);
+    if (isBrowserOffline()) {
+      await loadCached();
+      setLoading(false);
+      return;
+    }
     try {
       const { data, error } = await supabase
         .from("reconciliation_runs")
@@ -124,28 +151,36 @@ function ReconciliationDashboardPage() {
         .order("run_at", { ascending: false })
         .limit(30);
       if (error) {
+        if (isOfflineNetworkError(error) && (await loadCached())) return;
         toast.error(`تعذر تحميل سجل المطابقات: ${error.message}`);
         return;
       }
       const nextRuns = data ?? [];
-      setRuns(nextRuns);
-      setSelectedRunId((prev) =>
-        prev && nextRuns.some((r) => r.id === prev) ? prev : (nextRuns[0]?.id ?? ""),
-      );
+      applyRuns(nextRuns);
+      void writeOfflineSnapshot(userId, cacheKey, nextRuns);
     } catch (error) {
+      if (isOfflineNetworkError(error) && (await loadCached())) return;
       toast.error(`تعذر الاتصال بقاعدة البيانات: ${errorMessage(error)}`);
     } finally {
       setLoading(false);
     }
-  }, [canAccess]);
+  }, [canAccess, userId]);
 
   useEffect(() => {
     void loadRuns();
   }, [loadRuns]);
 
+  useOnlineReload(() => {
+    void loadRuns();
+  });
+
   async function executeReconciliation() {
     if (!canAccess) {
       toast.error("ليس لديك صلاحية تشغيل المطابقة");
+      return;
+    }
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("تشغيل المطابقة المحاسبية"));
       return;
     }
     setRunning(true);

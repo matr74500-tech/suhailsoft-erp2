@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { createFileRoute } from "@tanstack/react-router";
 import {
   Building2,
+  Camera,
   CheckCircle2,
   HelpCircle,
   Image as ImageIcon,
@@ -22,11 +23,21 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  extractClipboardImages,
   isDataImageUrl,
   isLocalPublicImageUrl,
   isRemoteHttpImageUrl,
   resizeImageToDataUrl,
 } from "@/lib/image-uploader";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
+import type { Tables } from "@/integrations/supabase/types";
 
 export const Route = createFileRoute("/settings_establishment")({
   head: () => ({
@@ -44,15 +55,18 @@ export const Route = createFileRoute("/settings_establishment")({
 });
 
 function SettingsEstablishmentPage() {
-  const { can, canAction } = useAuth();
+  const { can, canAction, session } = useAuth();
+  const userId = session?.user.id ?? null;
   const canWrite = can("admin") && canAction("settings.manage");
   const { reload } = useInventory();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
 
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
   const [showLogoHelp, setShowLogoHelp] = useState(false);
 
   const [shopName, setShopName] = useState("");
@@ -65,19 +79,7 @@ function SettingsEstablishmentPage() {
   const [slogansText, setSlogansText] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    const { data, error } = await supabase
-      .from("app_settings")
-      .select("*")
-      .eq("id", 1)
-      .maybeSingle();
-    setLoadError(error?.message ?? null);
-    if (error) {
-      setLoading(false);
-      return;
-    }
-    const row = data;
+  const applyRow = useCallback((row: Tables<"app_settings"> | null) => {
     setShopName(row?.shop_name ?? "");
     setPhone(row?.phone ?? "");
     setBusinessName(row?.business_name ?? row?.shop_name ?? "");
@@ -90,12 +92,59 @@ function SettingsEstablishmentPage() {
       : [];
     setSlogansText(sl.join("\n"));
     setActiveIdx(Math.max(0, Number(row?.active_marketing_slogan_index ?? 0)));
-    setLoading(false);
   }, []);
+
+  const load = useCallback(async () => {
+    const cacheKey = "settings-establishment";
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<Tables<"app_settings">>(userId, cacheKey);
+      if (!cached) return false;
+      applyRow(cached);
+      setLoadError(null);
+      return true;
+    };
+    setLoading(true);
+    if (isBrowserOffline()) {
+      const found = await loadCached();
+      if (!found) setLoadError("لا يوجد اتصال بالإنترنت ولا توجد نسخة محفوظة لبيانات المنشأة.");
+      setLoading(false);
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from("app_settings")
+        .select("*")
+        .eq("id", 1)
+        .maybeSingle();
+      if (error) {
+        if (isOfflineNetworkError(error) && (await loadCached())) {
+          setLoading(false);
+          return;
+        }
+        setLoadError(error.message);
+        setLoading(false);
+        return;
+      }
+      setLoadError(null);
+      applyRow(data);
+      if (data) void writeOfflineSnapshot(userId, cacheKey, data);
+    } catch (cause) {
+      if (isOfflineNetworkError(cause) && (await loadCached())) {
+        setLoading(false);
+        return;
+      }
+      setLoadError("تعذر تحميل بيانات المنشأة.");
+    }
+    setLoading(false);
+  }, [applyRow, userId]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  useOnlineReload(() => {
+    void load();
+  });
 
   async function handleFilePick(file?: File) {
     if (!file) return;
@@ -109,6 +158,7 @@ function SettingsEstablishmentPage() {
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
+      if (cameraInputRef.current) cameraInputRef.current.value = "";
     }
   }
 
@@ -117,6 +167,10 @@ function SettingsEstablishmentPage() {
     if (busy || loadError) return;
     if (!canWrite) {
       toast.error("ليس لديك صلاحية إدارة الإعدادات");
+      return;
+    }
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("حفظ بيانات المنشأة"));
       return;
     }
     setBusy(true);
@@ -202,7 +256,30 @@ function SettingsEstablishmentPage() {
             </div>
 
             {/* Logo upload & preview section */}
-            <div className="space-y-3 rounded-lg border p-4 bg-muted/20">
+            <div
+              tabIndex={0}
+              onPaste={(e) => {
+                const imgs = extractClipboardImages(e.clipboardData);
+                if (imgs[0]) {
+                  e.preventDefault();
+                  void handleFilePick(imgs[0]);
+                }
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragOver(true);
+              }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragOver(false);
+                const file = e.dataTransfer.files?.[0];
+                if (file) void handleFilePick(file);
+              }}
+              className={`space-y-3 rounded-lg border p-4 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
+                dragOver ? "border-primary bg-primary/5 border-dashed" : "bg-muted/20"
+              }`}
+            >
               <div className="flex items-center justify-between">
                 <Label className="font-semibold text-sm flex items-center gap-1.5">
                   <ImageIcon className="size-4 text-primary" />
@@ -245,6 +322,14 @@ function SettingsEstablishmentPage() {
                       className="hidden"
                       onChange={(e) => void handleFilePick(e.target.files?.[0])}
                     />
+                    <input
+                      ref={cameraInputRef}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      className="hidden"
+                      onChange={(e) => void handleFilePick(e.target.files?.[0])}
+                    />
                     <Button
                       type="button"
                       variant="outline"
@@ -258,6 +343,17 @@ function SettingsEstablishmentPage() {
                         <Upload className="size-4 ml-1.5" />
                       )}
                       رفع شعار من الجهاز
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={uploading || busy}
+                      onClick={() => cameraInputRef.current?.click()}
+                      title="التقاط الشعار بالكاميرا"
+                    >
+                      <Camera className="size-4 ml-1.5" />
+                      تصوير
                     </Button>
 
                     <Button

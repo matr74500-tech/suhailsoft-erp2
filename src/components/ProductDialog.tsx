@@ -717,39 +717,66 @@ function ProductForm({
     <form onSubmit={submit} className="grid grid-cols-2 gap-4">
       <div className="col-span-2 flex gap-3 items-start">
         {canField("image_url") && (
-          <label className="relative size-24 shrink-0 rounded-lg border-2 border-dashed grid place-items-center cursor-pointer overflow-hidden bg-muted">
-            {image ? (
-              <img
-                src={image}
-                alt=""
-                referrerPolicy="no-referrer"
-                className="size-full object-cover"
-              />
-            ) : (
-              <ImagePlus className="size-7 text-muted-foreground" />
-            )}
-            <input
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) => pickImage(e.target.files?.[0])}
-            />
-            {image && (
-              <Button
-                size="icon"
-                variant="ghost"
-                type="button"
-                onClick={(e) => {
-                  e.preventDefault();
-                  setImage(null);
+          <div
+            className="flex flex-col items-center gap-1.5 shrink-0"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              const dropped = e.dataTransfer.files?.[0];
+              if (dropped) pickImage(dropped);
+            }}
+          >
+            <label className="relative size-24 rounded-lg border-2 border-dashed grid place-items-center cursor-pointer overflow-hidden bg-muted hover:border-primary/60 transition-colors">
+              {image ? (
+                <img
+                  src={image}
+                  alt="صورة الصنف"
+                  referrerPolicy="no-referrer"
+                  className="size-full object-cover"
+                />
+              ) : (
+                <ImagePlus className="size-7 text-muted-foreground" />
+              )}
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  pickImage(e.target.files?.[0]);
+                  e.target.value = "";
                 }}
-                className="absolute top-1 left-1 rounded-full bg-card p-0.5"
-                aria-label="حذف الصورة"
-              >
-                <X className="size-3" />
-              </Button>
-            )}
-          </label>
+              />
+              {image && (
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setImage(null);
+                  }}
+                  className="absolute top-1 left-1 rounded-full bg-card p-0.5"
+                  aria-label="حذف الصورة"
+                >
+                  <X className="size-3" />
+                </Button>
+              )}
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-1 rounded-md border bg-background px-2 py-1 text-[11px] font-medium hover:bg-muted transition-colors">
+              <ImagePlus className="size-3 text-primary" />
+              <span>تصوير / رفع</span>
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={(e) => {
+                  pickImage(e.target.files?.[0]);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+          </div>
         )}
         <div className="flex-1 space-y-2">
           {canField("name") && (

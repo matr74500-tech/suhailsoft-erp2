@@ -12,6 +12,7 @@ vi.mock("@/lib/use-auth", () => ({ useAuth: () => ({ session: { user: { id: "own
 vi.mock("@/lib/offline/rpc-queue", () => ({
   getRpcQueue: fixture.queue,
   removeRpc: vi.fn(),
+  RPC_QUEUE_CHANGED: "offline-rpc-queue-changed",
   rpcBackoffDelayMs: () => 4000,
   rpcShouldAutoRetry: (attempts: number) => attempts < 6,
 }));

@@ -26,6 +26,14 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 
 import { uniqueChannelName } from "@/lib/realtime";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 export const Route = createFileRoute("/home_shortcuts")({
   head: () => ({
     meta: [
@@ -77,12 +85,32 @@ function HomeShortcutsPage() {
 
   const loadData = useCallback(async () => {
     if (!userId) return;
-    const { data, error } = await supabase
-      .from("home_shortcuts")
-      .select("*")
-      .eq("user_id", userId)
-      .order("sort_order");
-    if (!error) setShortcuts(data ?? []);
+    const cacheKey = "home-shortcuts";
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<HomeShortcut[]>(userId, cacheKey);
+      if (cached) setShortcuts(cached);
+    };
+    if (isBrowserOffline()) {
+      await loadCached();
+      setLoading(false);
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from("home_shortcuts")
+        .select("*")
+        .eq("user_id", userId)
+        .order("sort_order");
+      if (error) {
+        if (isOfflineNetworkError(error)) await loadCached();
+      } else {
+        const next = data ?? [];
+        setShortcuts(next);
+        void writeOfflineSnapshot(userId, cacheKey, next);
+      }
+    } catch (cause) {
+      if (isOfflineNetworkError(cause)) await loadCached();
+    }
     setLoading(false);
   }, [userId]);
 
@@ -104,9 +132,17 @@ function HomeShortcutsPage() {
     return () => void supabase.removeChannel(channel);
   }, [loadData, userId]);
 
+  useOnlineReload(() => {
+    void loadData();
+  });
+
   async function saveShortcut() {
     if (!userId || !canAction("settings.manage")) {
       toast.error("ليس لديك صلاحية إدارة الإعدادات");
+      return;
+    }
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("حفظ الاختصار"));
       return;
     }
     const label = draft.label?.trim() || "";
@@ -160,6 +196,10 @@ function HomeShortcutsPage() {
   }
 
   async function deleteShortcut(id: string) {
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("حذف الاختصار"));
+      return;
+    }
     if (
       !(await confirmAction({
         title: "تأكيد حذف الاختصار؟",

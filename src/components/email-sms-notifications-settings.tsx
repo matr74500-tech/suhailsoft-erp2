@@ -31,6 +31,14 @@ import {
   type EmailSMSSettings,
 } from "@/lib/email-sms-notifications";
 import { toast } from "sonner";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 
 const EVENT_LABELS: Record<EmailSMSEventType, { label: string; description: string }> = {
   sale_posted: {
@@ -60,7 +68,8 @@ const EVENT_LABELS: Record<EmailSMSEventType, { label: string; description: stri
 };
 
 export function EmailSMSNotificationSettings() {
-  const { canPage, canAction } = useAuth();
+  const { canPage, canAction, session } = useAuth();
+  const userId = session?.user.id ?? null;
   const canManage = canPage("settings") && canAction("settings.manage");
   const [loadError, setLoadError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -72,14 +81,39 @@ export function EmailSMSNotificationSettings() {
     channel: "email" | "sms";
   } | null>(null);
 
+  useOnlineReload(() => setAttempt((value) => value + 1));
+
   useEffect(() => {
     let active = true;
+    const cacheKey = "settings-email-sms-notifications";
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<EmailSMSSettings>(userId, cacheKey);
+      if (!active || !cached) return false;
+      setSettings(cached);
+      setLoadError("");
+      return true;
+    };
+    if (isBrowserOffline()) {
+      void loadCached().then((found) => {
+        if (!active) return;
+        if (!found) setLoadError("لا يوجد اتصال بالإنترنت ولا توجد نسخة محفوظة لهذه الإعدادات.");
+        setLoading(false);
+      });
+      return () => {
+        active = false;
+      };
+    }
     getEmailSMSSettings()
       .then((value) => {
-        if (active) setSettings(value);
+        if (!active) return;
+        setSettings(value);
+        setLoadError("");
+        void writeOfflineSnapshot(userId, cacheKey, value);
       })
-      .catch((error) => {
-        if (active) setLoadError(errorMessage(error));
+      .catch(async (error) => {
+        if (!active) return;
+        if (isOfflineNetworkError(error) && (await loadCached())) return;
+        setLoadError(errorMessage(error));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -87,13 +121,18 @@ export function EmailSMSNotificationSettings() {
     return () => {
       active = false;
     };
-  }, [attempt]);
+  }, [attempt, userId]);
 
   async function handleSave() {
     if (!settings || saving || !canManage) return;
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("حفظ إعدادات البريد والرسائل"));
+      return;
+    }
     setSaving(true);
     try {
       await saveEmailSMSSettings(settings);
+      void writeOfflineSnapshot(userId, "settings-email-sms-notifications", settings);
       toast.success("تم حفظ إعدادات الإشعارات عبر البريد الإلكتروني والرسائل النصية بنجاح");
     } catch (error) {
       toast.error(`فشل حفظ الإعدادات: ${errorMessage(error)}`);

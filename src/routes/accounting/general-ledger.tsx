@@ -38,6 +38,14 @@ import type { Tables } from "@/integrations/supabase/types";
 import { toast } from "sonner";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpLeft, X } from "lucide-react";
+import { useAuth } from "@/lib/use-auth";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 
 function dateFilter(value: unknown) {
   return typeof value === "string" &&
@@ -98,6 +106,8 @@ function sourceReviewTab(
 
 function GeneralLedgerPage() {
   const { t } = useTranslation();
+  const { session } = useAuth();
+  const userId = session?.user.id ?? null;
   const search = Route.useSearch();
   const navigate = useNavigate();
   const [entries, setEntries] = useState<Tables<"general_ledger">[]>([]);
@@ -124,8 +134,30 @@ function GeneralLedgerPage() {
       .map((account) => account.code);
   }, [accounts, search.account_type]);
 
+  const [exporting, setExporting] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const triggerReload = useCallback(() => setRetry((value) => value + 1), []);
+  useOnlineReload(triggerReload);
+
   useEffect(() => {
     let active = true;
+    const cacheKey = "accounting-accounts-lookup";
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<AccountLookup[]>(userId, cacheKey);
+      if (!active || !cached) return false;
+      setAccounts(cached);
+      setAccountsError("");
+      return true;
+    };
+    if (isBrowserOffline()) {
+      void loadCached().then((found) => {
+        if (!active || found) return;
+        setAccountsError("لا يوجد اتصال بالإنترنت ولا توجد نسخة محفوظة لدليل الحسابات.");
+      });
+      return () => {
+        active = false;
+      };
+    }
     void catalogPages(
       (from, to) =>
         supabase
@@ -138,18 +170,23 @@ function GeneralLedgerPage() {
     )
       .then(({ data }) => {
         if (!active) return;
-        setAccounts(
-          (data ?? []).map((account) => ({
-            id: account.id,
-            code: account.code,
-            name_ar: account.name_ar,
-            name_en: account.name_en || "",
-            account_type: account.account_type || "",
-          })),
-        );
+        const nextAccounts = (data ?? []).map((account) => ({
+          id: account.id,
+          code: account.code,
+          name_ar: account.name_ar,
+          name_en: account.name_en || "",
+          account_type: account.account_type || "",
+        }));
+        setAccounts(nextAccounts);
+        setAccountsError("");
+        void writeOfflineSnapshot(userId, cacheKey, nextAccounts);
       })
-      .catch(() => {
+      .catch(async (cause) => {
         if (!active) return;
+        if (isOfflineNetworkError(cause)) {
+          const found = await loadCached();
+          if (found) return;
+        }
         const message = "تعذر تحميل دليل الحسابات كاملًا؛ أعد تحميل الصفحة";
         setAccountsError(message);
         toast.error(message);
@@ -157,10 +194,7 @@ function GeneralLedgerPage() {
     return () => {
       active = false;
     };
-  }, []);
-
-  const [exporting, setExporting] = useState(false);
-  const [retry, setRetry] = useState(0);
+  }, [userId, retry]);
   const invalidRange = Boolean(search.from && search.to && search.from > search.to);
   const ledgerQuery = useCallback(() => {
     let query = supabase
@@ -207,18 +241,77 @@ function GeneralLedgerPage() {
       };
     }
     const offset = (search.page - 1) * limit;
-    const query = ledgerQuery().range(offset, offset + limit - 1);
-    void query.then(({ data, count, error: queryError }) => {
-      if (!active) return;
-      if (queryError) setError(queryError.message);
-      setEntries(data ?? []);
-      setTotal(count ?? 0);
+    const ledgerCacheKey = `accounting-gl:${search.page}:${search.from}:${search.to}:${search.account}:${search.account_type ?? ""}`;
+    const loadCachedLedger = async () => {
+      const cached = await readOfflineSnapshot<{
+        entries: Tables<"general_ledger">[];
+        total: number;
+      }>(userId, ledgerCacheKey);
+      if (!active || !cached) return false;
+      setEntries(cached.entries);
+      setTotal(cached.total);
       setLoading(false);
-    });
+      return true;
+    };
+    if (isBrowserOffline()) {
+      void loadCachedLedger().then((found) => {
+        if (!active) return;
+        if (!found) {
+          setEntries([]);
+          setTotal(0);
+          setError("لا يوجد اتصال بالإنترنت ولا توجد نسخة محفوظة لهذا العرض.");
+        }
+        setLoading(false);
+      });
+      return () => {
+        active = false;
+      };
+    }
+    const query = ledgerQuery().range(offset, offset + limit - 1);
+    void (async () => {
+      try {
+        const { data, count, error: queryError } = await query;
+        if (!active) return;
+        if (queryError) {
+          if (isOfflineNetworkError(queryError) && (await loadCachedLedger())) return;
+          setError(queryError.message);
+          setEntries([]);
+          setTotal(0);
+          setLoading(false);
+          return;
+        }
+        const nextEntries = data ?? [];
+        const nextTotal = count ?? 0;
+        setEntries(nextEntries);
+        setTotal(nextTotal);
+        setLoading(false);
+        void writeOfflineSnapshot(userId, ledgerCacheKey, {
+          entries: nextEntries,
+          total: nextTotal,
+        });
+      } catch (cause) {
+        if (!active) return;
+        if (isOfflineNetworkError(cause) && (await loadCachedLedger())) return;
+        setError("تعذر تحميل دفتر الأستاذ العام.");
+        setLoading(false);
+      }
+    })();
     return () => {
       active = false;
     };
-  }, [search.page, ledgerQuery, accountCodes, accountsError, invalidRange, retry]);
+  }, [
+    search.page,
+    search.from,
+    search.to,
+    search.account,
+    search.account_type,
+    ledgerQuery,
+    accountCodes,
+    accountsError,
+    invalidRange,
+    retry,
+    userId,
+  ]);
 
   function updateFilters(patch: Partial<GeneralLedgerSearch>) {
     void navigate({

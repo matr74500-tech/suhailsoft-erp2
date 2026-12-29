@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
@@ -6,6 +6,14 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
 import { formatMoney } from "@/lib/money";
 import { useTranslation } from "@/lib/i18n";
+import { useAuth } from "@/lib/use-auth";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 import {
   Select,
   SelectContent,
@@ -36,26 +44,83 @@ export const Route = createFileRoute("/accounting/budget-vs-actual")({
 
 function BudgetVsActualPage() {
   const { t } = useTranslation();
+  const { session } = useAuth();
+  const userId = session?.user.id ?? null;
   const [years, setYears] = useState<Database["public"]["Tables"]["fiscal_years"]["Row"][]>([]);
   const [yearId, setYearId] = useState("");
   const [rows, setRows] = useState<Database["public"]["Views"]["v_budget_vs_actual"]["Row"][]>([]);
 
-  useEffect(() => {
-    supabase
-      .from("fiscal_years")
-      .select("*")
-      .order("start_date", { ascending: false })
-      .then(({ data }) => setYears(data ?? []));
-  }, []);
+  const loadYears = useCallback(async () => {
+    const cacheKey = "accounting-bva-years";
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<
+        Database["public"]["Tables"]["fiscal_years"]["Row"][]
+      >(userId, cacheKey);
+      if (cached) setYears(cached);
+    };
+    if (isBrowserOffline()) {
+      await loadCached();
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from("fiscal_years")
+        .select("*")
+        .order("start_date", { ascending: false });
+      if (error) {
+        if (isOfflineNetworkError(error)) await loadCached();
+        return;
+      }
+      const next = data ?? [];
+      setYears(next);
+      void writeOfflineSnapshot(userId, cacheKey, next);
+    } catch (cause) {
+      if (isOfflineNetworkError(cause)) await loadCached();
+    }
+  }, [userId]);
+
+  const loadRows = useCallback(async () => {
+    if (!yearId) return;
+    const cacheKey = `accounting-bva:${yearId}`;
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<
+        Database["public"]["Views"]["v_budget_vs_actual"]["Row"][]
+      >(userId, cacheKey);
+      if (cached) setRows(cached);
+    };
+    if (isBrowserOffline()) {
+      await loadCached();
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from("v_budget_vs_actual")
+        .select("*")
+        .eq("fiscal_year_id", yearId);
+      if (error) {
+        if (isOfflineNetworkError(error)) await loadCached();
+        return;
+      }
+      const next = data ?? [];
+      setRows(next);
+      void writeOfflineSnapshot(userId, cacheKey, next);
+    } catch (cause) {
+      if (isOfflineNetworkError(cause)) await loadCached();
+    }
+  }, [yearId, userId]);
 
   useEffect(() => {
-    if (!yearId) return;
-    supabase
-      .from("v_budget_vs_actual")
-      .select("*")
-      .eq("fiscal_year_id", yearId)
-      .then(({ data }) => setRows(data ?? []));
-  }, [yearId]);
+    void loadYears();
+  }, [loadYears]);
+
+  useEffect(() => {
+    void loadRows();
+  }, [loadRows]);
+
+  useOnlineReload(() => {
+    void loadYears();
+    void loadRows();
+  });
 
   return (
     <AppShell title={t("budgetVsActual")}>

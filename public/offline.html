@@ -1,32 +1,118 @@
 <!doctype html>
 <html lang="ar" dir="rtl">
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>لا يوجد اتصال</title>
-  <style>
-    body {
-      font:
-        1rem/1.6 system-ui,
-        sans-serif;
-      margin: 12vh auto;
-      max-width: 34rem;
-      padding: 1rem;
-    }
-    a {
-      display: inline-block;
-      margin-inline-end: 1rem;
-    }
-  </style>
-  <main>
-    <h1>لا يوجد اتصال</h1>
-    <p>
-      هذه الصفحة لم تُحفظ على هذا الجهاز. افتح إحدى الشاشات المتاحة أو أعد المحاولة عند عودة الاتصال.
-    </p>
-    <a href="/">الرئيسية</a>
-    <a href="/inventory">الأصناف والمخزون</a>
-    <a href="/sales/quick?view=pos">البيع السريع</a>
-    <a href="/purchases">المشتريات</a>
-    <a href="/stocktake">الجرد</a>
-    <a href="/transfers">التحويلات</a>
-  </main>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#eef4fb" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#121416" media="(prefers-color-scheme: dark)" />
+    <title>لا يوجد اتصال | نظام المخزون الذكي</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #eef4fb;
+        --card: #ffffff;
+        --fg: #16202b;
+        --muted: #505963;
+        --border: #d2d8df;
+        --primary: #0057a8;
+        --secondary: #dfedfc;
+        --secondary-fg: #003c79;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          color-scheme: dark;
+          --bg: #121416;
+          --card: #1c2023;
+          --fg: #eceff2;
+          --muted: #adb5be;
+          --border: #3c434a;
+          --primary: #59aaf8;
+          --secondary: #233242;
+          --secondary-fg: #b4d5f8;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+          max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+        background: var(--bg);
+        color: var(--fg);
+        font-family:
+          "IBM Plex Sans Arabic",
+          "Segoe UI",
+          system-ui,
+          -apple-system,
+          sans-serif;
+        line-height: 1.65;
+      }
+      main {
+        width: 100%;
+        max-width: 34rem;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 0.75rem;
+        padding: 1.75rem;
+        box-shadow: 0 4px 16px -8px rgba(0, 0, 0, 0.2);
+      }
+      h1 {
+        margin: 0 0 0.5rem;
+        font-size: 1.5rem;
+      }
+      p {
+        margin: 0 0 1.25rem;
+        color: var(--muted);
+        font-size: 0.95rem;
+      }
+      nav {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+        gap: 0.625rem;
+      }
+      a {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 2.75rem;
+        padding: 0.5rem 0.75rem;
+        border-radius: 0.5rem;
+        border: 1px solid var(--border);
+        background: var(--secondary);
+        color: var(--secondary-fg);
+        text-decoration: none;
+        font-weight: 600;
+        font-size: 0.875rem;
+        text-align: center;
+      }
+      a:hover,
+      a:focus-visible {
+        border-color: var(--primary);
+        outline: none;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>لا يوجد اتصال</h1>
+      <p>
+        هذه الصفحة لم تُحفظ على هذا الجهاز بعد. يمكنك فتح إحدى الشاشات المتاحة أو إعادة المحاولة عند
+        عودة الاتصال.
+      </p>
+      <nav aria-label="الشاشات المتاحة">
+        <a href="/">الرئيسية</a>
+        <a href="/inventory">الأصناف والمخزون</a>
+        <a href="/sales/quick?view=pos">البيع السريع</a>
+        <a href="/purchases">المشتريات</a>
+        <a href="/stocktake">الجرد</a>
+        <a href="/transfers">التحويلات</a>
+      </nav>
+    </main>
+  </body>
 </html>

@@ -14,6 +14,14 @@ import { SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/compone
 import { Checkbox } from "@/components/ui/checkbox";
 
 import { uniqueChannelName } from "@/lib/realtime";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 export const Route = createFileRoute("/system_timezone")({
   head: () => ({
     meta: [
@@ -67,7 +75,8 @@ const TIME_FORMATS: { value: string; label: string }[] = [
 ];
 
 function SystemTimezonePage() {
-  const { canPage, canAction } = useAuth();
+  const { canPage, canAction, session } = useAuth();
+  const userId = session?.user.id ?? null;
   const canManage = canPage("settings") && canAction("settings.manage");
   const [saved, setSaved] = useState<SystemTimezone | null>(null);
   const [draft, setDraft] = useState<Partial<TimezoneDraft>>({});
@@ -81,15 +90,46 @@ function SystemTimezonePage() {
   const [busy, setBusy] = useState(false);
 
   const loadData = useCallback(async () => {
-    const { data, error } = await supabase
-      .from("system_timezone")
-      .select("*")
-      .eq("id", 1)
-      .maybeSingle();
-    setLoadError(error?.message ?? "");
-    if (!error) setSaved(data);
+    const cacheKey = "system-timezone";
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<SystemTimezone>(userId, cacheKey);
+      if (!cached) return false;
+      setSaved(cached);
+      setLoadError("");
+      return true;
+    };
+    if (isBrowserOffline()) {
+      const found = await loadCached();
+      if (!found) setLoadError("لا يوجد اتصال بالإنترنت ولا توجد نسخة محفوظة لإعدادات التوقيت.");
+      setLoading(false);
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from("system_timezone")
+        .select("*")
+        .eq("id", 1)
+        .maybeSingle();
+      if (error) {
+        if (isOfflineNetworkError(error) && (await loadCached())) {
+          setLoading(false);
+          return;
+        }
+        setLoadError(error.message);
+      } else {
+        setLoadError("");
+        setSaved(data);
+        if (data) void writeOfflineSnapshot(userId, cacheKey, data);
+      }
+    } catch (cause) {
+      if (isOfflineNetworkError(cause) && (await loadCached())) {
+        setLoading(false);
+        return;
+      }
+      setLoadError("تعذر تحميل إعدادات التوقيت.");
+    }
     setLoading(false);
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
     void loadData();
@@ -104,10 +144,18 @@ function SystemTimezonePage() {
     return () => void supabase.removeChannel(channel);
   }, [loadData]);
 
+  useOnlineReload(() => {
+    void loadData();
+  });
+
   async function saveSetting() {
     if (busy) return;
     if (!canManage || loadError) {
       toast.error("ليس لديك صلاحية إدارة الإعدادات");
+      return;
+    }
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("حفظ إعدادات التوقيت"));
       return;
     }
     setBusy(true);

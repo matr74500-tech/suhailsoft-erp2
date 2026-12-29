@@ -7,6 +7,14 @@ import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { useTranslation } from "@/lib/i18n";
+import { useAuth } from "@/lib/use-auth";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 import {
   Dialog,
   DialogContent,
@@ -72,21 +80,55 @@ function AccountsPage() {
     is_group: false,
   });
 
+  const { session } = useAuth();
+  const userId = session?.user.id;
   async function load() {
-    const { data } = await supabase.from("accounts").select("*").order("code");
-    setAccounts((data as Account[] | null) ?? []);
+    const cached = await readOfflineSnapshot<Account[]>(userId, "accounting-accounts");
+    if (cached) setAccounts(cached);
+    if (isBrowserOffline()) return;
+    try {
+      const { data, error } = await supabase.from("accounts").select("*").order("code");
+      if (!error) {
+        const next = (data as Account[] | null) ?? [];
+        setAccounts(next);
+        void writeOfflineSnapshot(userId, "accounting-accounts", next);
+      }
+    } catch {
+      // Keep cached accounts offline.
+    }
   }
   useEffect(() => {
-    load();
-  }, []);
+    void load();
+    const onOnline = () => void load();
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId]);
 
   async function save() {
-    const { error } = await supabase.from("accounts").insert(form);
-    if (error) toast.error(error.message);
-    else {
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("إضافة حساب"));
+      return;
+    }
+    try {
+      const { error } = await supabase.from("accounts").insert(form);
+      if (error) {
+        toast.error(
+          isOfflineNetworkError(error) ? offlineActionMessage("إضافة حساب") : error.message,
+        );
+        return;
+      }
       toast.success(t("saved"));
       setOpen(false);
-      load();
+      void load();
+    } catch (error) {
+      toast.error(
+        isOfflineNetworkError(error)
+          ? offlineActionMessage("إضافة حساب")
+          : error instanceof Error
+            ? error.message
+            : "تعذر حفظ الحساب",
+      );
     }
   }
 

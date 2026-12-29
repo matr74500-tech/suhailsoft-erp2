@@ -1,6 +1,6 @@
 type AccountOption = { id: string; code: string; name_ar: string };
 
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
@@ -10,6 +10,15 @@ import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { todayISO, useSystemTimezone } from "@/lib/dates";
 import type { Tables } from "@/integrations/supabase/types";
+import { useAuth } from "@/lib/use-auth";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 import {
   Dialog,
   DialogContent,
@@ -43,6 +52,8 @@ export const Route = createFileRoute("/accounting/recurring-journals")({
 });
 
 function RecurringJournalsPage() {
+  const { session } = useAuth();
+  const userId = session?.user.id ?? null;
   const [journals, setJournals] = useState<Tables<"recurring_journals">[]>([]);
   const [accounts, setAccounts] = useState<AccountOption[]>([]);
   const [open, setOpen] = useState(false);
@@ -61,19 +72,50 @@ function RecurringJournalsPage() {
     lines: [{ account_id: "", debit: 0, credit: 0, description: "" }],
   });
 
+  const loadData = useCallback(async () => {
+    const journalsKey = "accounting-recurring-journals";
+    const accountsKey = "accounting-recurring-accounts";
+    const loadCached = async () => {
+      const [cachedJournals, cachedAccounts] = await Promise.all([
+        readOfflineSnapshot<Tables<"recurring_journals">[]>(userId, journalsKey),
+        readOfflineSnapshot<AccountOption[]>(userId, accountsKey),
+      ]);
+      if (cachedJournals) setJournals(cachedJournals);
+      if (cachedAccounts) setAccounts(cachedAccounts);
+    };
+    if (isBrowserOffline()) {
+      await loadCached();
+      return;
+    }
+    try {
+      const [journalsRes, accountsRes] = await Promise.all([
+        supabase.from("recurring_journals").select("*").order("created_at", { ascending: false }),
+        supabase.from("accounts").select("id,code,name_ar").eq("is_group", false).order("code"),
+      ]);
+      if (journalsRes.error || accountsRes.error) {
+        if (isOfflineNetworkError(journalsRes.error) || isOfflineNetworkError(accountsRes.error)) {
+          await loadCached();
+        }
+        return;
+      }
+      const nextJournals = journalsRes.data ?? [];
+      const nextAccounts = accountsRes.data ?? [];
+      setJournals(nextJournals);
+      setAccounts(nextAccounts);
+      void writeOfflineSnapshot(userId, journalsKey, nextJournals);
+      void writeOfflineSnapshot(userId, accountsKey, nextAccounts);
+    } catch (cause) {
+      if (isOfflineNetworkError(cause)) await loadCached();
+    }
+  }, [userId]);
+
   useEffect(() => {
-    supabase
-      .from("recurring_journals")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .then(({ data }) => setJournals(data ?? []));
-    supabase
-      .from("accounts")
-      .select("id,code,name_ar")
-      .eq("is_group", false)
-      .order("code")
-      .then(({ data }) => setAccounts(data ?? []));
-  }, []);
+    void loadData();
+  }, [loadData]);
+
+  useOnlineReload(() => {
+    void loadData();
+  });
 
   function addLine() {
     setForm((f) => ({
@@ -95,6 +137,10 @@ function RecurringJournalsPage() {
   }
 
   async function save() {
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("حفظ القيد المتكرر"));
+      return;
+    }
     const totalDebit = form.lines.reduce((s, l) => s + (l.debit || 0), 0);
     const totalCredit = form.lines.reduce((s, l) => s + (l.credit || 0), 0);
     if (totalDebit !== totalCredit) {
@@ -122,7 +168,7 @@ function RecurringJournalsPage() {
       setEditing(data);
     }
     if (!journalId) return;
-    const lines = form.lines.map((l, i) => ({
+    const lines = journalLines.map((l, i) => ({
       recurring_journal_id: journalId,
       line_no: i + 1,
       account_id: l.account_id,
@@ -132,14 +178,14 @@ function RecurringJournalsPage() {
     }));
     await supabase.from("recurring_journal_lines").insert(lines);
     setOpen(false);
-    supabase
-      .from("recurring_journals")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .then(({ data }) => setJournals(data ?? []));
+    void loadData();
   }
 
   function edit(j: Tables<"recurring_journals">) {
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("تحميل تفاصيل القيد المتكرر"));
+      return;
+    }
     setEditing(j);
     supabase
       .from("recurring_journal_lines")
@@ -168,9 +214,15 @@ function RecurringJournalsPage() {
   }
 
   async function del(id: string) {
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("حذف القيد المتكرر"));
+      return;
+    }
     await supabase.from("recurring_journal_lines").delete().eq("recurring_journal_id", id);
     await supabase.from("recurring_journals").delete().eq("id", id);
-    setJournals(journals.filter((j) => j.id !== id));
+    const next = journals.filter((j) => j.id !== id);
+    setJournals(next);
+    void writeOfflineSnapshot(userId, "accounting-recurring-journals", next);
   }
 
   return (

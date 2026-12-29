@@ -29,6 +29,13 @@ import {
   type ServiceType,
 } from "@/lib/service-orders";
 import { supabase } from "@/integrations/supabase/client";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 
 export const Route = createFileRoute("/sales/services")({
   head: () => ({
@@ -212,32 +219,79 @@ function ServiceLedger({
   const [cancel, setCancel] = useState<{ row: ServiceOrder; op: string } | null>(null);
   const [mutating, setMutating] = useState(false);
 
+  const { session } = useAuth();
+  const userId = session?.user.id;
+  const cacheKey = `service-orders:${page}`;
+
   useEffect(() => {
     const abort = new AbortController();
+    const isDefaultFilter = Object.values(filters).every((v) => !v);
     setLoading(true);
-    const timer = setTimeout(() => {
-      void supabase
-        .rpc("list_service_orders", {
-          _filters: {
-            ...filters,
-            query: standardizeSearchDigits(filters.query.trim()),
-            received_by: filters.received_by.trim(),
-          },
-          _page: page,
-        })
-        .abortSignal(abort.signal)
-        .then(({ data: result, error }) => {
-          if (abort.signal.aborted) return;
-          setIssue(error?.message ?? "");
-          setData(error ? empty : ((result as unknown as Listing) ?? empty));
+    const load = async () => {
+      let cached: Listing | null = null;
+      if (isDefaultFilter) {
+        cached = await readOfflineSnapshot<Listing>(userId, cacheKey);
+        if (!abort.signal.aborted && cached) {
+          setData(cached);
+          setIssue("");
           setLoading(false);
-        });
-    }, 200);
+        }
+      }
+      if (isBrowserOffline()) {
+        if (!abort.signal.aborted) {
+          setIssue(
+            cached || !isDefaultFilter ? "" : offlineActionMessage("تحميل الأعمال والخدمات"),
+          );
+          setLoading(false);
+        }
+        return;
+      }
+      try {
+        const { data: result, error } = await supabase
+          .rpc("list_service_orders", {
+            _filters: {
+              ...filters,
+              query: standardizeSearchDigits(filters.query.trim()),
+              received_by: filters.received_by.trim(),
+            },
+            _page: page,
+          })
+          .abortSignal(abort.signal);
+        if (abort.signal.aborted) return;
+        if (error) {
+          if (isOfflineNetworkError(error) && cached) {
+            setIssue("");
+          } else {
+            setIssue(error.message);
+            if (!cached) setData(empty);
+          }
+        } else {
+          const next = (result as unknown as Listing) ?? empty;
+          setIssue("");
+          setData(next);
+          if (isDefaultFilter) void writeOfflineSnapshot(userId, cacheKey, next);
+        }
+      } catch (err) {
+        if (!abort.signal.aborted) {
+          if (isOfflineNetworkError(err) && cached) setIssue("");
+          else
+            setIssue(
+              err instanceof Error ? err.message : offlineActionMessage("تحميل الأعمال والخدمات"),
+            );
+        }
+      } finally {
+        if (!abort.signal.aborted) setLoading(false);
+      }
+    };
+    const timer = setTimeout(() => void load(), 200);
+    const onOnline = () => void load();
+    window.addEventListener("online", onOnline);
     return () => {
       clearTimeout(timer);
       abort.abort();
+      window.removeEventListener("online", onOnline);
     };
-  }, [filters, page, refresh]);
+  }, [filters, page, refresh, userId, cacheKey]);
 
   function updateFilter(key: keyof typeof filterDefaults, value: string) {
     setPage(0);
@@ -250,6 +304,10 @@ function ServiceLedger({
   }
   async function edit(row: ServiceOrder) {
     if (mutating) return;
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("تعديل مواد العمل"));
+      return;
+    }
     setMutating(true);
     try {
       const { data: materials, error } = await supabase
@@ -260,13 +318,23 @@ function ServiceLedger({
       if (error) throw new Error(error.message);
       setEditor({ order: row, materials: materials ?? [] });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "تعذر تحميل المواد");
+      toast.error(
+        isOfflineNetworkError(error)
+          ? offlineActionMessage("تحميل مواد العمل")
+          : error instanceof Error
+            ? error.message
+            : "تعذر تحميل المواد",
+      );
     } finally {
       setMutating(false);
     }
   }
   async function cancelOrder() {
     if (!cancel || mutating) return;
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("إلغاء العمل"));
+      return;
+    }
     setMutating(true);
     try {
       const { error } = await supabase.rpc("save_service_order", {
@@ -281,7 +349,13 @@ function ServiceLedger({
       setCancel(null);
       setRefresh((value) => value + 1);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "تعذر الإلغاء؛ أعد المحاولة");
+      toast.error(
+        isOfflineNetworkError(error)
+          ? offlineActionMessage("إلغاء العمل")
+          : error instanceof Error
+            ? error.message
+            : "تعذر الإلغاء؛ أعد المحاولة",
+      );
     } finally {
       setMutating(false);
     }

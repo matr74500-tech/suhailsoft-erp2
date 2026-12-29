@@ -1,6 +1,6 @@
 type AccountOption = { id: string; code: string; name_ar: string };
 
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,15 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { toast } from "sonner";
 import { todayISO, useSystemTimezone } from "@/lib/dates";
+import { useAuth } from "@/lib/use-auth";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 import {
   Dialog,
   DialogContent,
@@ -43,6 +52,8 @@ export const Route = createFileRoute("/accounting/fixed-assets")({
 });
 
 function FixedAssetsPage() {
+  const { session } = useAuth();
+  const userId = session?.user.id ?? null;
   const [assets, setAssets] = useState<Tables<"fixed_assets">[]>([]);
   const [open, setOpen] = useState(false);
   const tz = useSystemTimezone();
@@ -57,25 +68,67 @@ function FixedAssetsPage() {
   });
   const [accounts, setAccounts] = useState<AccountOption[]>([]);
 
+  const loadData = useCallback(async () => {
+    const assetsKey = "accounting-fixed-assets";
+    const accountsKey = "accounting-fixed-asset-accounts";
+    const loadCached = async () => {
+      const [cachedAssets, cachedAccounts] = await Promise.all([
+        readOfflineSnapshot<Tables<"fixed_assets">[]>(userId, assetsKey),
+        readOfflineSnapshot<AccountOption[]>(userId, accountsKey),
+      ]);
+      if (cachedAssets) setAssets(cachedAssets);
+      if (cachedAccounts) setAccounts(cachedAccounts);
+    };
+    if (isBrowserOffline()) {
+      await loadCached();
+      return;
+    }
+    try {
+      const [assetsRes, accountsRes] = await Promise.all([
+        supabase.from("fixed_assets").select("*").order("code"),
+        supabase
+          .from("accounts")
+          .select("id,code,name_ar")
+          .eq("account_type", "asset")
+          .ilike("sub_type", "%fixed%"),
+      ]);
+      if (assetsRes.error || accountsRes.error) {
+        if (isOfflineNetworkError(assetsRes.error) || isOfflineNetworkError(accountsRes.error)) {
+          await loadCached();
+        }
+        return;
+      }
+      const nextAssets = assetsRes.data ?? [];
+      const nextAccounts = accountsRes.data ?? [];
+      setAssets(nextAssets);
+      setAccounts(nextAccounts);
+      void writeOfflineSnapshot(userId, assetsKey, nextAssets);
+      void writeOfflineSnapshot(userId, accountsKey, nextAccounts);
+    } catch (cause) {
+      if (isOfflineNetworkError(cause)) await loadCached();
+    }
+  }, [userId]);
+
   useEffect(() => {
-    supabase
-      .from("fixed_assets")
-      .select("*")
-      .order("code")
-      .then(({ data }) => setAssets(data ?? []));
-    supabase
-      .from("accounts")
-      .select("id,code,name_ar")
-      .eq("account_type", "asset")
-      .ilike("sub_type", "%fixed%")
-      .then(({ data }) => setAccounts(data ?? []));
-  }, []);
+    void loadData();
+  }, [loadData]);
+
+  useOnlineReload(() => {
+    void loadData();
+  });
 
   async function save() {
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("إضافة أصل ثابت"));
+      return;
+    }
     const { error } = await supabase.from("fixed_assets").insert(form);
     if (!error) {
-      toast.success("Saved");
+      toast.success("تم حفظ الأصل الثابت");
       setOpen(false);
+      void loadData();
+    } else {
+      toast.error(`تعذر حفظ الأصل: ${error.message}`);
     }
   }
 

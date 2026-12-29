@@ -12,6 +12,12 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/use-auth";
 import { cn } from "@/lib/utils";
+import {
+  isBrowserOffline,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
@@ -105,25 +111,50 @@ function NotificationsPage() {
 
   const canViewNotifications = canPage("notifications");
 
+  const userId = session?.user.id;
   const loadNotifications = useCallback(async () => {
-    setLoading(true);
+    const cached = await readOfflineSnapshot<{
+      notifications: NotificationItem[];
+      settings: Record<NotificationType, { enabled: boolean }>;
+    }>(userId, "notifications-snapshot");
+    if (cached) {
+      setNotifications(cached.notifications);
+      setSettings(cached.settings);
+      setPreferencesReady(true);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+    if (isBrowserOffline()) {
+      setLoading(false);
+      return;
+    }
     try {
       const [notifs, settingsData] = await Promise.all([
         fetchNotifications({ limit: 100 }),
         getNotificationSettings().catch(() => null),
       ]);
+      const nextSettings = settingsData ?? cached?.settings ?? DEFAULT_NOTIFICATION_SETTINGS;
       setNotifications(notifs);
-      setSettings(settingsData ?? DEFAULT_NOTIFICATION_SETTINGS);
-      setPreferencesReady(Boolean(settingsData));
+      setSettings(nextSettings);
+      setPreferencesReady(Boolean(settingsData ?? cached));
+      void writeOfflineSnapshot(userId, "notifications-snapshot", {
+        notifications: notifs,
+        settings: nextSettings,
+      });
+    } catch {
+      // Keep cached notifications on transient network errors.
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
-    if (canViewNotifications) {
-      void loadNotifications();
-    }
+    if (!canViewNotifications) return;
+    void loadNotifications();
+    const onOnline = () => void loadNotifications();
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
   }, [loadNotifications, canViewNotifications]);
 
   const visibleNotifications = notifications.filter(
@@ -133,11 +164,32 @@ function NotificationsPage() {
 
   const handleMarkAsRead = async (notification: NotificationItem) => {
     if (notification.status === "read") return;
+    if (isBrowserOffline()) {
+      setNotifications((prev) => {
+        const next = prev.map((n) =>
+          n.id === notification.id ? { ...n, status: "read" as const } : n,
+        );
+        void writeOfflineSnapshot(userId, "notifications-snapshot", {
+          notifications: next,
+          settings,
+        });
+        return next;
+      });
+      toast.info("تم تحديد التنبيه كمقروء محلياً");
+      return;
+    }
     const result = await markNotificationAsRead(notification.id);
     if (result.success) {
-      setNotifications((prev) =>
-        prev.map((n) => (n.id === notification.id ? { ...n, status: "read" as const } : n)),
-      );
+      setNotifications((prev) => {
+        const next = prev.map((n) =>
+          n.id === notification.id ? { ...n, status: "read" as const } : n,
+        );
+        void writeOfflineSnapshot(userId, "notifications-snapshot", {
+          notifications: next,
+          settings,
+        });
+        return next;
+      });
       toast.success("تم تحديد التنبيه كمقروء");
     } else {
       toast.error(result.error || "تعذر تحديد التنبيه كمقروء");
@@ -145,11 +197,30 @@ function NotificationsPage() {
   };
 
   const handleMarkAllAsRead = async () => {
+    if (isBrowserOffline()) {
+      setNotifications((prev) => {
+        const next = prev.map((n) => ({ ...n, status: "read" as const }));
+        void writeOfflineSnapshot(userId, "notifications-snapshot", {
+          notifications: next,
+          settings,
+        });
+        return next;
+      });
+      toast.info("تم تحديد جميع التنبيهات كمقروءة محلياً");
+      return;
+    }
     setRefreshing(true);
     try {
       const result = await markAllNotificationsAsRead();
       if (result.success) {
-        setNotifications((prev) => prev.map((n) => ({ ...n, status: "read" as const })));
+        setNotifications((prev) => {
+          const next = prev.map((n) => ({ ...n, status: "read" as const }));
+          void writeOfflineSnapshot(userId, "notifications-snapshot", {
+            notifications: next,
+            settings,
+          });
+          return next;
+        });
         toast.success("تم تحديد جميع التنبيهات كمقروءة");
       } else {
         toast.error(result.error || "تعذر تحديد جميع التنبيهات كمقروءة");
@@ -160,10 +231,18 @@ function NotificationsPage() {
   };
 
   const handleRefresh = async () => {
+    if (isBrowserOffline()) {
+      toast.info(offlineActionMessage("تحديث التنبيهات"));
+      return;
+    }
     setRefreshing(true);
     try {
       const notifs = await fetchNotifications({ limit: 100 });
       setNotifications(notifs);
+      void writeOfflineSnapshot(userId, "notifications-snapshot", {
+        notifications: notifs,
+        settings,
+      });
     } finally {
       setRefreshing(false);
     }
@@ -171,11 +250,22 @@ function NotificationsPage() {
 
   const handleToggleSetting = async (type: NotificationType) => {
     if (saving || !preferencesReady || !session?.user.id) return;
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("تعديل تفضيلات التنبيهات"));
+      return;
+    }
     const enabled = !settings[type]?.enabled;
     setSaving(true);
     try {
       await saveNotificationSettings(type, enabled, session.user.id);
-      setSettings((prev) => ({ ...prev, [type]: { enabled } }));
+      setSettings((prev) => {
+        const next = { ...prev, [type]: { enabled } };
+        void writeOfflineSnapshot(userId, "notifications-snapshot", {
+          notifications,
+          settings: next,
+        });
+        return next;
+      });
       toast.success("تم حفظ الإعداد");
     } catch {
       toast.error("تعذّر حفظ تفضيل التنبيه. أعد المحاولة.");

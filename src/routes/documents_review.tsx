@@ -39,6 +39,7 @@ import {
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { DateRangePresets } from "@/components/DateRangePresets";
+import { DocumentAttachmentsPanel } from "@/components/DocumentAttachmentsPanel";
 import { useGridPreferences, type GridPreferences } from "@/hooks/use-grid-preferences";
 import { useAuth } from "@/lib/use-auth";
 import { useInventory } from "@/hooks/use-inventory";
@@ -1414,6 +1415,18 @@ function DocumentsReview({
                     </Button>
                   )}
                 </div>
+
+                <DocumentAttachmentsPanel
+                  entityType={
+                    tab === "sales"
+                      ? "sales_invoice"
+                      : tab === "returns"
+                        ? "sales_return"
+                        : "voucher"
+                  }
+                  entityId={inspectedDoc.id}
+                  compact
+                />
               </div>
             )}
           </SheetContent>

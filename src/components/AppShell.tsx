@@ -342,7 +342,7 @@ export function AppShellFn(props: AppShellProps) {
     location.pathname === "/sales/invoice";
 
   return (
-    <div dir={dir} className="min-h-dvh bg-background print:block lg:flex">
+    <div dir={dir} className="min-h-dvh overflow-x-clip bg-background print:block lg:flex">
       {/* Mobile Drawer Backdrop */}
       <div
         className={`no-print fixed inset-0 z-50 bg-scrim backdrop-blur-xs transition-opacity duration-200 print:hidden lg:hidden ${
@@ -665,9 +665,9 @@ export function AppShellFn(props: AppShellProps) {
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="no-print sticky top-0 z-30 print:hidden">
           <OfflineBanner />
-          <header className="flex h-12 items-center justify-between gap-2 border-b border-border/80 bg-card/90 px-2 backdrop-blur-md md:px-4">
+          <header className="flex h-12 items-center justify-between gap-1.5 border-b border-border/80 bg-card/90 px-2 backdrop-blur-md sm:gap-2 md:px-4">
             {/* Start Zone: Drawer/Collapse + Minimal Title/Breadcrumb */}
-            <div className="flex min-w-0 shrink-0 items-center gap-1.5">
+            <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-1.5">
               <Button
                 variant="ghost"
                 size="icon"
@@ -704,7 +704,7 @@ export function AppShellFn(props: AppShellProps) {
                 variant="ghost"
                 size="icon"
                 className={cn(
-                  "size-9 shrink-0 rounded-lg transition-colors",
+                  "hidden size-9 shrink-0 rounded-lg transition-colors sm:inline-flex",
                   location.pathname === "/"
                     ? "bg-secondary text-primary hover:bg-secondary/80"
                     : "text-foreground/80 hover:bg-muted hover:text-primary",
@@ -759,7 +759,7 @@ export function AppShellFn(props: AppShellProps) {
             </div>
 
             {/* End Zone: Sleek Icon-First Search + Prominent Icon Controls */}
-            <div className="flex min-w-0 items-center gap-1">
+            <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
               {(searchContent || canPage("inventory")) && (
                 <Button
                   variant="ghost"
@@ -792,7 +792,7 @@ export function AppShellFn(props: AppShellProps) {
                       <Building2 className="size-[18px]" aria-hidden="true" />
                     </Button>
                   </PopoverTrigger>
-                  <PopoverContent align="end" sideOffset={6} className="w-60 p-1.5" dir="rtl">
+                  <PopoverContent align="end" sideOffset={6} className="w-60 p-1.5" dir={dir}>
                     <div className="px-2.5 py-1.5 text-[11px] font-bold text-muted-foreground">
                       {t("branchSelector")}
                     </div>

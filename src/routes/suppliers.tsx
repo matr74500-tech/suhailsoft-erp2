@@ -6,6 +6,7 @@ import { searchRecordId } from "@/lib/dashboard-search";
 import { ArrowUpLeft, Eye, Package, Pencil, Plus, ShoppingBag, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
+import { ContactPickerButton } from "@/components/ContactPickerButton";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -337,9 +338,20 @@ function SuppliersPage() {
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1">
-                <Label htmlFor="supplier-phone">الهاتف</Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="supplier-phone">الهاتف</Label>
+                  <ContactPickerButton
+                    label="جهات الاتصال"
+                    onPick={(picked) => {
+                      setPhone(picked.phone);
+                      if (picked.name && !name.trim()) setName(picked.name);
+                    }}
+                  />
+                </div>
                 <Input
                   id="supplier-phone"
+                  type="tel"
+                  dir="ltr"
                   value={phone}
                   onChange={(event) => setPhone(event.target.value)}
                 />

@@ -29,8 +29,45 @@ export type BranchSelection = {
 };
 
 const BRANCH_CACHE_TTL_MS = 60_000;
+const BRANCH_STORAGE_KEY = "smart_inventory_branches_cache_v1";
 let branchesCache: { data: Branch[]; expiresAt: number } | null = null;
 let branchesInFlight: Promise<Branch[]> | null = null;
+
+function readStoredBranches(): Branch[] | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(BRANCH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed)) return parsed as Branch[];
+    if (parsed && typeof parsed === "object" && "data" in parsed && Array.isArray(parsed.data)) {
+      return parsed.data as Branch[];
+    }
+  } catch {
+    // Ignore storage read errors.
+  }
+  return null;
+}
+
+function writeStoredBranches(data: Branch[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(BRANCH_STORAGE_KEY, JSON.stringify({ data, savedAt: Date.now() }));
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
+
+function isUnavailableBranchError(error: unknown): boolean {
+  if (isMissingBranchesTable(error)) return true;
+  if (error && typeof error === "object" && "code" in error) {
+    const code = String(error.code ?? "");
+    if (code === "PGRST205" || code === "42P01") return true;
+  }
+  if (error instanceof TypeError) return true;
+  const msg = errorMessage(error);
+  return /network|fetch|offline|failed to fetch|connection|internet|timeout|abort/i.test(msg);
+}
 
 /** تفريغ ذاكرة التخزين المؤقت للفروع بعد أي تعديل */
 export function invalidateBranchesCache(): void {
@@ -38,13 +75,16 @@ export function invalidateBranchesCache(): void {
   branchesInFlight = null;
 }
 
-/** جلب جميع الفروع (مرتّبة حسب الاسم) مع تخزين مؤقت خفيف لمنع الطلبات المكررة */
+/** جلب جميع الفروع (مرتّبة حسب الاسم) مع تخزين مؤقت في الذاكرة وlocalStorage للعمل دون اتصال */
 export async function fetchBranches(options?: {
   quietIfUnavailable?: boolean;
   forceRefresh?: boolean;
 }): Promise<Branch[]> {
   if (!options?.forceRefresh && branchesCache && Date.now() < branchesCache.expiresAt) {
     return branchesCache.data;
+  }
+  if (typeof navigator !== "undefined" && !navigator.onLine) {
+    return branchesCache?.data ?? readStoredBranches() ?? [];
   }
   if (!options?.forceRefresh && branchesInFlight) {
     return branchesInFlight;
@@ -59,12 +99,18 @@ export async function fetchBranches(options?: {
       if (error) throw error;
       const sorted = (data ?? []).sort((a, b) => a.name.localeCompare(b.name, "ar"));
       branchesCache = { data: sorted, expiresAt: Date.now() + BRANCH_CACHE_TTL_MS };
+      writeStoredBranches(sorted);
       return sorted;
     } catch (error) {
-      if (!options?.quietIfUnavailable || !isMissingBranchesTable(error)) {
+      const cached = branchesCache?.data ?? readStoredBranches();
+      if (
+        (!options?.quietIfUnavailable || !isUnavailableBranchError(error)) &&
+        !cached?.length &&
+        !(typeof navigator !== "undefined" && !navigator.onLine)
+      ) {
         toast.error(`تعذر جلب الفروع: ${errorMessage(error)}`);
       }
-      return branchesCache?.data ?? [];
+      return cached ?? [];
     } finally {
       branchesInFlight = null;
     }
@@ -93,9 +139,13 @@ export function setCurrentBranchId(branchId: string): void {
   }
 }
 
-/** جلب تفاصيل الفرع الحالي المختار */
+/** جلب تفاصيل الفرع الحالي المختار (مع الرجوع للكاش دون اتصال) */
 export async function getCurrentBranch(): Promise<Branch | null> {
   const branchId = getCurrentBranchId();
+  const cached = (branchesCache?.data ?? readStoredBranches() ?? []).find((b) => b.id === branchId);
+  if (typeof navigator !== "undefined" && !navigator.onLine) {
+    return cached ?? null;
+  }
   try {
     const { data, error } = await supabase
       .from("branches")
@@ -104,9 +154,9 @@ export async function getCurrentBranch(): Promise<Branch | null> {
       .maybeSingle();
 
     if (error) throw error;
-    return data;
+    return data ?? cached ?? null;
   } catch {
-    return null;
+    return cached ?? null;
   }
 }
 

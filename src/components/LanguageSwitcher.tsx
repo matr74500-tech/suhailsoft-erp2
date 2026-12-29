@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { Check, Globe } from "lucide-react";
 
 export function LanguageSwitcher() {
-  const { language, setLanguage, t } = useTranslation();
+  const { language, setLanguage, dir, t } = useTranslation();
   const [open, setOpen] = useState(false);
 
   const options: { value: Language; label: string }[] = [
@@ -27,7 +27,7 @@ export function LanguageSwitcher() {
           <Globe className="size-[18px]" aria-hidden="true" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" sideOffset={6} className="w-40 p-1.5" dir="rtl">
+      <PopoverContent align="end" sideOffset={6} className="w-40 p-1.5" dir={dir}>
         <div className="space-y-0.5">
           {options.map((opt) => {
             const active = language === opt.value;

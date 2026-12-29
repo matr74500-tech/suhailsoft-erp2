@@ -16,12 +16,18 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
+import { ContactPickerButton } from "@/components/ContactPickerButton";
 import { useAuth } from "@/lib/use-auth";
 import { errorMessage } from "@/lib/utils";
 import { formatMoney } from "@/lib/money";
 import { useInventory } from "@/hooks/use-inventory";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
+import {
+  isBrowserOffline,
+  readOfflineSnapshot,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -59,7 +65,8 @@ type PriceCategory = Tables<"price_categories">;
 type ProductFreePrice = Tables<"product_free_prices">;
 
 function SalesRepsPage() {
-  const { canAction, can } = useAuth();
+  const { canAction, can, session } = useAuth();
+  const userId = session?.user.id;
   const { products } = useInventory();
 
   const { confirmAction, confirmDialog } = useConfirmDialog();
@@ -97,33 +104,73 @@ function SalesRepsPage() {
   const [freePriceValue, setFreePriceValue] = useState("");
 
   const loadData = useCallback(async () => {
-    const [repsResult, commissionsResult, categoriesResult, freePricesResult, invoicesResult] =
-      await Promise.all([
-        supabase.from("sales_representatives").select("*").order("name"),
-        supabase
-          .from("rep_commissions")
-          .select("*")
-          .order("created_at", { ascending: false })
-          .limit(100),
-        supabase.from("price_categories").select("*").order("name"),
-        supabase.from("product_free_prices").select("*"),
-        supabase
-          .from("sales_invoices")
-          .select("id,number,customer_name")
-          .eq("status", "posted")
-          .order("posted_at", { ascending: false })
-          .limit(200),
-      ]);
-    if (!repsResult.error) setReps(repsResult.data ?? []);
-    if (!commissionsResult.error) setCommissions(commissionsResult.data ?? []);
-    if (!categoriesResult.error) setPriceCategories(categoriesResult.data ?? []);
-    if (!freePricesResult.error) setFreePrices(freePricesResult.data ?? []);
-    if (!invoicesResult.error) setInvoices(invoicesResult.data ?? []);
-    setLoading(false);
-  }, []);
+    const cached = await readOfflineSnapshot<{
+      reps: SalesRep[];
+      commissions: RepCommission[];
+      priceCategories: PriceCategory[];
+      freePrices: ProductFreePrice[];
+      invoices: { id: string; number: number; customer_name: string | null }[];
+    }>(userId, "sales-reps-snapshot");
+    if (cached) {
+      setReps(cached.reps);
+      setCommissions(cached.commissions);
+      setPriceCategories(cached.priceCategories);
+      setFreePrices(cached.freePrices);
+      setInvoices(cached.invoices);
+      setLoading(false);
+    }
+    if (isBrowserOffline()) {
+      setLoading(false);
+      return;
+    }
+    try {
+      const [repsResult, commissionsResult, categoriesResult, freePricesResult, invoicesResult] =
+        await Promise.all([
+          supabase.from("sales_representatives").select("*").order("name"),
+          supabase
+            .from("rep_commissions")
+            .select("*")
+            .order("created_at", { ascending: false })
+            .limit(100),
+          supabase.from("price_categories").select("*").order("name"),
+          supabase.from("product_free_prices").select("*"),
+          supabase
+            .from("sales_invoices")
+            .select("id,number,customer_name")
+            .eq("status", "posted")
+            .order("posted_at", { ascending: false })
+            .limit(200),
+        ]);
+      const next = {
+        reps: !repsResult.error ? (repsResult.data ?? []) : (cached?.reps ?? []),
+        commissions: !commissionsResult.error
+          ? (commissionsResult.data ?? [])
+          : (cached?.commissions ?? []),
+        priceCategories: !categoriesResult.error
+          ? (categoriesResult.data ?? [])
+          : (cached?.priceCategories ?? []),
+        freePrices: !freePricesResult.error
+          ? (freePricesResult.data ?? [])
+          : (cached?.freePrices ?? []),
+        invoices: !invoicesResult.error ? (invoicesResult.data ?? []) : (cached?.invoices ?? []),
+      };
+      setReps(next.reps);
+      setCommissions(next.commissions);
+      setPriceCategories(next.priceCategories);
+      setFreePrices(next.freePrices);
+      setInvoices(next.invoices);
+      void writeOfflineSnapshot(userId, "sales-reps-snapshot", next);
+    } catch {
+      // Keep hydrated offline snapshot when network throws.
+    } finally {
+      setLoading(false);
+    }
+  }, [userId]);
 
   useEffect(() => {
     void loadData();
+    const onOnline = () => void loadData();
+    window.addEventListener("online", onOnline);
     const channels = [
       supabase
         .channel(uniqueChannelName("sales-reps"))
@@ -159,6 +206,7 @@ function SalesRepsPage() {
         .subscribe(),
     ];
     return () => {
+      window.removeEventListener("online", onOnline);
       channels.forEach((ch) => void supabase.removeChannel(ch));
     };
   }, [loadData]);
@@ -413,8 +461,19 @@ function SalesRepsPage() {
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label>الهاتف</Label>
+                    <div className="flex items-center justify-between gap-2">
+                      <Label>الهاتف</Label>
+                      <ContactPickerButton
+                        label="جهات الاتصال"
+                        onPick={(picked) => {
+                          setRepPhone(picked.phone);
+                          if (picked.name && !repName.trim()) setRepName(picked.name);
+                        }}
+                      />
+                    </div>
                     <Input
+                      type="tel"
+                      dir="ltr"
                       value={repPhone}
                       onChange={(e) => setRepPhone(e.target.value)}
                       placeholder="رقم الهاتف"

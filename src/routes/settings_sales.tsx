@@ -21,6 +21,14 @@ import {
 import { Switch } from "@/components/ui/switch";
 
 import { uniqueChannelName } from "@/lib/realtime";
+import {
+  isBrowserOffline,
+  isOfflineNetworkError,
+  offlineActionMessage,
+  readOfflineSnapshot,
+  useOnlineReload,
+  writeOfflineSnapshot,
+} from "@/lib/offline/page-cache";
 export const Route = createFileRoute("/settings_sales")({
   head: () => ({
     meta: [
@@ -48,7 +56,8 @@ type SalesSettingsRow = {
 type Customer = Tables<"customers">;
 
 function SettingsSalesPage() {
-  const { canAction } = useAuth();
+  const { canAction, session } = useAuth();
+  const userId = session?.user.id ?? null;
   const { warehouses } = useInventory();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [row, setRow] = useState<SalesSettingsRow | null>(null);
@@ -61,40 +70,8 @@ function SettingsSalesPage() {
   const [applyToQuickSales, setApplyToQuickSales] = useState(true);
   const [applyToNewInvoice, setApplyToNewInvoice] = useState(true);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    const [settingsRes, customersRes] = await Promise.all([
-      (
-        supabase.from("sales_settings" as never) as never as {
-          select: (s: string) => {
-            order: (
-              c: string,
-              o: { ascending: boolean },
-            ) => {
-              limit: (n: number) => {
-                maybeSingle: () => Promise<{
-                  data: SalesSettingsRow | null;
-                  error: { message: string } | null;
-                }>;
-              };
-            };
-          };
-        }
-      )
-        .select("*")
-        .order("created_at", { ascending: true })
-        .limit(1)
-        .maybeSingle(),
-      supabase.from("customers").select("*").eq("active", true).order("name"),
-    ]);
-    const { data, error } = settingsRes as {
-      data: SalesSettingsRow | null;
-      error: { message: string } | null;
-    };
-    if (error) {
-      toast.error(`تعذر تحميل إعدادات البيع: ${error.message}`);
-      setRow(null);
-    } else if (data) {
+  const applySettings = useCallback((data: SalesSettingsRow | null) => {
+    if (data) {
       setRow(data);
       setDefaultCustomerId(data.default_customer_id ?? "");
       setDefaultWarehouseId(data.default_warehouse_id ?? "");
@@ -111,10 +88,80 @@ function SettingsSalesPage() {
       setApplyToQuickSales(true);
       setApplyToNewInvoice(true);
     }
-    if (customersRes.error) toast.error(`تعذر تحميل العملاء: ${customersRes.error.message}`);
-    else setCustomers((customersRes.data as Customer[]) ?? []);
-    setLoading(false);
   }, []);
+
+  const load = useCallback(async () => {
+    const cacheKey = "settings-sales-defaults";
+    const loadCached = async () => {
+      const cached = await readOfflineSnapshot<{
+        settings: SalesSettingsRow | null;
+        customers: Customer[];
+      }>(userId, cacheKey);
+      if (!cached) return false;
+      applySettings(cached.settings);
+      setCustomers(cached.customers);
+      return true;
+    };
+    setLoading(true);
+    if (isBrowserOffline()) {
+      await loadCached();
+      setLoading(false);
+      return;
+    }
+    try {
+      const [settingsRes, customersRes] = await Promise.all([
+        (
+          supabase.from("sales_settings" as never) as never as {
+            select: (s: string) => {
+              order: (
+                c: string,
+                o: { ascending: boolean },
+              ) => {
+                limit: (n: number) => {
+                  maybeSingle: () => Promise<{
+                    data: SalesSettingsRow | null;
+                    error: { message: string } | null;
+                  }>;
+                };
+              };
+            };
+          }
+        )
+          .select("*")
+          .order("created_at", { ascending: true })
+          .limit(1)
+          .maybeSingle(),
+        supabase.from("customers").select("*").eq("active", true).order("name"),
+      ]);
+      const { data, error } = settingsRes as {
+        data: SalesSettingsRow | null;
+        error: { message: string } | null;
+      };
+      if (isOfflineNetworkError(error) || isOfflineNetworkError(customersRes.error)) {
+        await loadCached();
+        setLoading(false);
+        return;
+      }
+      if (error) {
+        toast.error(`تعذر تحميل إعدادات البيع: ${error.message}`);
+        setRow(null);
+      } else {
+        applySettings(data);
+      }
+      const nextCustomers = (customersRes.data as Customer[]) ?? [];
+      if (customersRes.error) toast.error(`تعذر تحميل العملاء: ${customersRes.error.message}`);
+      else setCustomers(nextCustomers);
+      if (!error && !customersRes.error) {
+        void writeOfflineSnapshot(userId, cacheKey, {
+          settings: data ?? null,
+          customers: nextCustomers,
+        });
+      }
+    } catch (cause) {
+      if (isOfflineNetworkError(cause)) await loadCached();
+    }
+    setLoading(false);
+  }, [applySettings, userId]);
 
   useEffect(() => {
     void load();
@@ -131,10 +178,18 @@ function SettingsSalesPage() {
     };
   }, [load]);
 
+  useOnlineReload(() => {
+    void load();
+  });
+
   async function save(e: FormEvent) {
     e.preventDefault();
     if (!canAction("settings.manage")) {
       toast.error("ليس لديك صلاحية إدارة الإعدادات");
+      return;
+    }
+    if (isBrowserOffline()) {
+      toast.error(offlineActionMessage("حفظ إعدادات البيع"));
       return;
     }
     setBusy(true);

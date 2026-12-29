@@ -69,11 +69,36 @@ export async function peekInventorySnapshot(userId: string): Promise<{
   return { snapshot, error: null };
 }
 
+export async function deleteInventorySnapshot(userId: string): Promise<void> {
+  const db = await openCache();
+  if (!db) return;
+  await new Promise<void>((resolve, reject) => {
+    const request = db.transaction(STORE_NAME, "readwrite").objectStore(STORE_NAME).delete(userId);
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+  }).catch(() => undefined);
+  db.close();
+}
+
+export async function deletePrivateSnapshot(userId: string, key: string): Promise<void> {
+  const db = await openCache();
+  if (!db) return;
+  await new Promise<void>((resolve, reject) => {
+    const request = db
+      .transaction(STORE_NAME, "readwrite")
+      .objectStore(STORE_NAME)
+      .delete(`${userId}:${key}`);
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+  }).catch(() => undefined);
+  db.close();
+}
+
 export async function getInventorySnapshot(userId: string): Promise<InventorySnapshot | null> {
   const { snapshot } = await peekInventorySnapshot(userId);
   if (!snapshot || isExpired(snapshot.savedAt)) {
-    // البيانات منتهية الصلاحية: احذفها وأخبر المتصل بالعودة للقيم الحية
-    void wipeInventoryCache(userId);
+    // Delete only the expired inventory snapshot so other cached pages and offline auth remain intact.
+    if (snapshot) void deleteInventorySnapshot(userId);
     return null;
   }
   return snapshot;
@@ -109,7 +134,7 @@ export async function getPrivateSnapshot<T>(userId: string, key: string): Promis
   db.close();
   if (!stored) return null;
   if (isExpired(stored.savedAt)) {
-    void wipeInventoryCache(userId);
+    void deletePrivateSnapshot(userId, key);
     return null;
   }
   return stored.value ?? null;
