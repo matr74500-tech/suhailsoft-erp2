@@ -144,4 +144,39 @@ describe("application navigation", () => {
       within(nav).queryByRole("button", { name: "الإعدادات والإدارة" }),
     ).not.toBeInTheDocument();
   });
+
+  it("switches between phone and desktop browser viewports on small screens", () => {
+    const originalScreenWidth = window.screen.width;
+    const originalViewport = document.querySelector('meta[name="viewport"]');
+    const viewport = document.createElement("meta");
+    viewport.name = "viewport";
+    viewport.content = "width=device-width, initial-scale=1";
+    Object.defineProperty(window.screen, "width", { configurable: true, value: 390 });
+    localStorage.removeItem("erp_desktop_viewport");
+    document.head.append(viewport);
+
+    try {
+      render(<AppShell>محتوى</AppShell>, { wrapper: I18nProvider });
+      fireEvent.click(screen.getByRole("button", { name: "فتح القائمة" }));
+      fireEvent.click(screen.getByRole("button", { name: "عرض نسخة الكمبيوتر" }));
+      expect(viewport).toHaveAttribute(
+        "content",
+        "width=1024, initial-scale=1, viewport-fit=cover",
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "العودة إلى عرض الهاتف" }));
+      expect(viewport).toHaveAttribute(
+        "content",
+        "width=device-width, initial-scale=1, viewport-fit=cover",
+      );
+    } finally {
+      localStorage.removeItem("erp_desktop_viewport");
+      viewport.remove();
+      if (originalViewport) document.head.append(originalViewport);
+      Object.defineProperty(window.screen, "width", {
+        configurable: true,
+        value: originalScreenWidth,
+      });
+    }
+  });
 });

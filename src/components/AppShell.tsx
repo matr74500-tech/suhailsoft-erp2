@@ -22,6 +22,7 @@ import {
   Check,
   PanelRightClose,
   PanelRightOpen,
+  Monitor,
   LayoutDashboard,
   LayoutGrid,
   ShoppingCart,
@@ -75,6 +76,9 @@ const SECTION_ICONS: Record<SectionId, LucideIcon> = {
 };
 
 const SIDEBAR_STORAGE_KEY = "erp_sidebar_collapsed";
+const DESKTOP_VIEWPORT_STORAGE_KEY = "erp_desktop_viewport";
+const MOBILE_VIEWPORT = "width=device-width, initial-scale=1, viewport-fit=cover";
+const DESKTOP_VIEWPORT = "width=1024, initial-scale=1, viewport-fit=cover";
 
 interface AppShellProps {
   title?: string;
@@ -103,6 +107,8 @@ export function AppShellFn(props: AppShellProps) {
       return false;
     }
   });
+  const [desktopViewport, setDesktopViewport] = useState(false);
+  const [isSmallScreen, setIsSmallScreen] = useState(false);
   const [isDesktop, setIsDesktop] = useState<boolean>(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
     return window.matchMedia("(min-width: 1024px)").matches;
@@ -133,6 +139,27 @@ export function AppShellFn(props: AppShellProps) {
       // ignore storage errors
     }
   }, [sidebarCollapsed]);
+
+  useEffect(() => {
+    try {
+      setDesktopViewport(localStorage.getItem(DESKTOP_VIEWPORT_STORAGE_KEY) === "1");
+    } catch {
+      setDesktopViewport(false);
+    }
+    setIsSmallScreen(window.screen.width > 0 && window.screen.width < 1024);
+  }, []);
+
+  useEffect(() => {
+    const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+    if (viewport) {
+      viewport.content = desktopViewport ? DESKTOP_VIEWPORT : MOBILE_VIEWPORT;
+    }
+    try {
+      localStorage.setItem(DESKTOP_VIEWPORT_STORAGE_KEY, desktopViewport ? "1" : "0");
+    } catch {
+      // ignore storage errors
+    }
+  }, [desktopViewport]);
 
   useEffect(() => {
     if (!loading && !session) navigate({ to: "/login" });
@@ -579,6 +606,25 @@ export function AppShellFn(props: AppShellProps) {
               })
             )}
           </nav>
+
+          {isSmallScreen && (
+            <button
+              type="button"
+              onClick={() => setDesktopViewport((current) => !current)}
+              aria-label={desktopViewport ? "العودة إلى عرض الهاتف" : "عرض نسخة الكمبيوتر"}
+              aria-pressed={desktopViewport}
+              title={desktopViewport ? "العودة إلى عرض الهاتف" : "عرض نسخة الكمبيوتر"}
+              className={cn(
+                "mx-2 mb-2 flex min-h-9 shrink-0 items-center gap-2 rounded-md border border-sidebar-border px-2.5 text-xs font-semibold text-sidebar-foreground transition-colors hover:bg-sidebar-accent",
+                railMode && "lg:size-10 lg:justify-center lg:px-0",
+              )}
+            >
+              <Monitor className="size-4 shrink-0" aria-hidden="true" />
+              {!railMode && (
+                <span>{desktopViewport ? "العودة إلى عرض الهاتف" : "عرض نسخة الكمبيوتر"}</span>
+              )}
+            </button>
+          )}
 
           {/* Compact Account Footer */}
           <div
