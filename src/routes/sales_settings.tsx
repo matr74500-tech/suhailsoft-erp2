@@ -2,7 +2,7 @@ import { SaleWarehouseSettings } from "@/components/SaleWarehouseSettings";
 import { SettingsNav } from "@/components/SettingsNav";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { ShoppingCart, Printer, Loader2, Save } from "lucide-react";
+import { ShoppingCart, Printer, Loader2, Save, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/use-auth";
@@ -21,8 +21,10 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { uniqueChannelName } from "@/lib/realtime";
 import {
   DOCUMENT_FONT_PRESETS,
+  PRINT_MODEL_PRESETS,
   normalizeDocumentFontKey,
   resolveDocumentFontStacks,
+  type PrintModelPreset,
 } from "@/lib/typography";
 import {
   isBrowserOffline,
@@ -368,6 +370,27 @@ function SalesSettingsPage() {
     [],
   );
 
+  const applyPrintModel = useCallback((docType: string, model: PrintModelPreset) => {
+    setPrintSettings((prev) =>
+      prev.map((s) =>
+        s.document_type === docType
+          ? {
+              ...s,
+              font_family: model.fontFamily,
+              font_size: model.fontSize,
+              paper_size: model.paperSize,
+              orientation: model.orientation,
+              printer_type: model.printerType,
+              primary_color: model.primaryColor,
+              secondary_color: model.secondaryColor,
+              accent_color: model.accentColor,
+            }
+          : s,
+      ),
+    );
+    toast.success(`تم تطبيق نموذج الطباعة: ${model.name}`);
+  }, []);
+
   return (
     <AppShell title="إعدادات المبيعات والطباعة" roles={["storekeeper"]}>
       <SettingsNav current="/sales_settings" />
@@ -588,6 +611,52 @@ function SalesSettingsPage() {
                         )}
                         حفظ الإعدادات
                       </Button>
+                    </div>
+
+                    <div className="space-y-2 rounded-lg border border-border/80 bg-muted/25 p-3">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                        <Sparkles className="size-3.5 text-primary" aria-hidden="true" />
+                        <span>أفضل نماذج الطباعة الجاهزة</span>
+                      </div>
+                      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                        {PRINT_MODEL_PRESETS.map((model) => {
+                          const isCurrent =
+                            normalizeDocumentFontKey(p.font_family) === model.fontFamily &&
+                            p.paper_size === model.paperSize &&
+                            Number(p.font_size) === model.fontSize;
+                          return (
+                            <button
+                              key={model.id}
+                              type="button"
+                              onClick={() => applyPrintModel(dt.value, model)}
+                              className={`flex flex-col gap-1 rounded-lg border p-2 text-start text-xs transition-colors ${
+                                isCurrent
+                                  ? "border-primary bg-primary/10 ring-1 ring-primary/30"
+                                  : "border-border bg-card hover:bg-muted/50"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className="font-bold text-foreground truncate">
+                                  {model.name}
+                                </span>
+                                <span
+                                  className="size-2.5 shrink-0 rounded-full border border-black/15"
+                                  style={{ backgroundColor: model.accentColor }}
+                                  aria-hidden="true"
+                                />
+                              </div>
+                              <span
+                                className="text-[11px] text-muted-foreground line-clamp-2"
+                                style={{
+                                  fontFamily: resolveDocumentFontStacks(model.fontFamily).sans,
+                                }}
+                              >
+                                {model.subtitle}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
 
                     <div className="grid gap-4 md:grid-cols-3">

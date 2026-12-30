@@ -5,6 +5,9 @@
     "": {
       "name": "tanstack_start_ts",
       "dependencies": {
+        "@fontsource/alexandria": "^6.0.1",
+        "@fontsource/almarai": "^6.0.0",
+        "@fontsource/amiri": "^6.0.0",
         "@fontsource/cairo": "^6.0.0",
         "@fontsource/ibm-plex-mono": "^6.0.1",
         "@fontsource/ibm-plex-sans-arabic": "^6.0.0",
@@ -400,6 +403,12 @@
     "@floating-ui/react-dom": ["@floating-ui/react-dom@2.1.10", "", { "dependencies": { "@floating-ui/dom": "^1.8.1" }, "peerDependencies": { "react": ">=16.8.0", "react-dom": ">=16.8.0" } }, ""],
 
     "@floating-ui/utils": ["@floating-ui/utils@0.2.13", "", {}, ""],
+
+    "@fontsource/alexandria": ["@fontsource/alexandria@6.0.1", "", {}, "sha512-wuq+pAeZvlnqRXblqK/tXt647mP99P+ZX5KjiVAPFlyJCP37Qespw/kBfUmPz4HDGmfOJEBayRfX5LnEDI33Mg=="],
+
+    "@fontsource/almarai": ["@fontsource/almarai@6.0.0", "", {}, "sha512-g7FYHcPTg4BD9ilvn4k9MrhvENw3XipTbAhUXcDAkN/Vgf87rTzmdo4jQts0jZ0iqefdes9BJrYl3fREzN3foA=="],
+
+    "@fontsource/amiri": ["@fontsource/amiri@6.0.0", "", {}, "sha512-LY447gskiKr+aOMyewjcTxNZ+5/7O89lCmjr3cCs5+3sa7QRre8nhumtCdziHVlZwdqGWR/1gqedd2eiIe3XWw=="],
 
     "@fontsource/cairo": ["@fontsource/cairo@6.0.0", "", {}, ""],
 

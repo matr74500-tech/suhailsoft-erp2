@@ -11,6 +11,15 @@
 @import "@fontsource/readex-pro/400.css";
 @import "@fontsource/readex-pro/600.css";
 @import "@fontsource/readex-pro/700.css";
+@import "@fontsource/almarai/400.css";
+@import "@fontsource/almarai/700.css";
+@import "@fontsource/almarai/800.css";
+@import "@fontsource/alexandria/400.css";
+@import "@fontsource/alexandria/500.css";
+@import "@fontsource/alexandria/600.css";
+@import "@fontsource/alexandria/700.css";
+@import "@fontsource/amiri/400.css";
+@import "@fontsource/amiri/700.css";
 @import "@fontsource/ibm-plex-mono/500.css";
 @import "@fontsource/ibm-plex-mono/600.css";
 @import "@fontsource/ibm-plex-mono/700.css";
@@ -501,6 +510,156 @@ html[data-show-avatars="false"] img[data-avatar] {
   --sidebar-primary-foreground: var(--primary-foreground);
   --sidebar-accent: var(--secondary);
   --sidebar-accent-foreground: var(--secondary-foreground);
+}
+
+:root[data-font-color="obsidian"] {
+  --foreground: #090d16;
+  --foreground-rgb: 9, 13, 22;
+  --card-foreground: #090d16;
+  --card-foreground-rgb: 9, 13, 22;
+  --popover-foreground: #090d16;
+  --popover-foreground-rgb: 9, 13, 22;
+  --sidebar-foreground: #090d16;
+  --sidebar-foreground-rgb: 9, 13, 22;
+  --muted-foreground: #3f4756;
+  --muted-foreground-rgb: 63, 71, 86;
+}
+.dark[data-font-color="obsidian"] {
+  --foreground: #ffffff;
+  --foreground-rgb: 255, 255, 255;
+  --card-foreground: #ffffff;
+  --card-foreground-rgb: 255, 255, 255;
+  --popover-foreground: #ffffff;
+  --popover-foreground-rgb: 255, 255, 255;
+  --sidebar-foreground: #ffffff;
+  --sidebar-foreground-rgb: 255, 255, 255;
+  --muted-foreground: #cbd5e1;
+  --muted-foreground-rgb: 203, 213, 225;
+}
+
+:root[data-font-color="slate"] {
+  --foreground: #273444;
+  --foreground-rgb: 39, 52, 68;
+  --card-foreground: #273444;
+  --card-foreground-rgb: 39, 52, 68;
+  --popover-foreground: #273444;
+  --popover-foreground-rgb: 39, 52, 68;
+  --sidebar-foreground: #273444;
+  --sidebar-foreground-rgb: 39, 52, 68;
+  --muted-foreground: #58677a;
+  --muted-foreground-rgb: 88, 103, 122;
+}
+.dark[data-font-color="slate"] {
+  --foreground: #e2e8f0;
+  --foreground-rgb: 226, 232, 240;
+  --card-foreground: #e2e8f0;
+  --card-foreground-rgb: 226, 232, 240;
+  --popover-foreground: #e2e8f0;
+  --popover-foreground-rgb: 226, 232, 240;
+  --sidebar-foreground: #e2e8f0;
+  --sidebar-foreground-rgb: 226, 232, 240;
+  --muted-foreground: #94a3b8;
+  --muted-foreground-rgb: 148, 163, 184;
+}
+
+:root[data-font-color="navy"] {
+  --foreground: #0c2340;
+  --foreground-rgb: 12, 35, 64;
+  --card-foreground: #0c2340;
+  --card-foreground-rgb: 12, 35, 64;
+  --popover-foreground: #0c2340;
+  --popover-foreground-rgb: 12, 35, 64;
+  --sidebar-foreground: #0c2340;
+  --sidebar-foreground-rgb: 12, 35, 64;
+  --muted-foreground: #3c5472;
+  --muted-foreground-rgb: 60, 84, 114;
+}
+.dark[data-font-color="navy"] {
+  --foreground: #dbeafe;
+  --foreground-rgb: 219, 234, 254;
+  --card-foreground: #dbeafe;
+  --card-foreground-rgb: 219, 234, 254;
+  --popover-foreground: #dbeafe;
+  --popover-foreground-rgb: 219, 234, 254;
+  --sidebar-foreground: #dbeafe;
+  --sidebar-foreground-rgb: 219, 234, 254;
+  --muted-foreground: #93b4dc;
+  --muted-foreground-rgb: 147, 180, 220;
+}
+
+:root[data-font-color="emerald"] {
+  --foreground: #063b2b;
+  --foreground-rgb: 6, 59, 43;
+  --card-foreground: #063b2b;
+  --card-foreground-rgb: 6, 59, 43;
+  --popover-foreground: #063b2b;
+  --popover-foreground-rgb: 6, 59, 43;
+  --sidebar-foreground: #063b2b;
+  --sidebar-foreground-rgb: 6, 59, 43;
+  --muted-foreground: #376857;
+  --muted-foreground-rgb: 55, 104, 87;
+}
+.dark[data-font-color="emerald"] {
+  --foreground: #d1fae5;
+  --foreground-rgb: 209, 250, 229;
+  --card-foreground: #d1fae5;
+  --card-foreground-rgb: 209, 250, 229;
+  --popover-foreground: #d1fae5;
+  --popover-foreground-rgb: 209, 250, 229;
+  --sidebar-foreground: #d1fae5;
+  --sidebar-foreground-rgb: 209, 250, 229;
+  --muted-foreground: #86efac;
+  --muted-foreground-rgb: 134, 239, 172;
+}
+
+:root[data-font-color="sepia"] {
+  --foreground: #3b2618;
+  --foreground-rgb: 59, 38, 24;
+  --card-foreground: #3b2618;
+  --card-foreground-rgb: 59, 38, 24;
+  --popover-foreground: #3b2618;
+  --popover-foreground-rgb: 59, 38, 24;
+  --sidebar-foreground: #3b2618;
+  --sidebar-foreground-rgb: 59, 38, 24;
+  --muted-foreground: #6f5646;
+  --muted-foreground-rgb: 111, 86, 70;
+}
+.dark[data-font-color="sepia"] {
+  --foreground: #fef3c7;
+  --foreground-rgb: 254, 243, 199;
+  --card-foreground: #fef3c7;
+  --card-foreground-rgb: 254, 243, 199;
+  --popover-foreground: #fef3c7;
+  --popover-foreground-rgb: 254, 243, 199;
+  --sidebar-foreground: #fef3c7;
+  --sidebar-foreground-rgb: 254, 243, 199;
+  --muted-foreground: #d6be9c;
+  --muted-foreground-rgb: 214, 190, 156;
+}
+
+:root[data-font-color="plum"] {
+  --foreground: #2e1042;
+  --foreground-rgb: 46, 16, 66;
+  --card-foreground: #2e1042;
+  --card-foreground-rgb: 46, 16, 66;
+  --popover-foreground: #2e1042;
+  --popover-foreground-rgb: 46, 16, 66;
+  --sidebar-foreground: #2e1042;
+  --sidebar-foreground-rgb: 46, 16, 66;
+  --muted-foreground: #644478;
+  --muted-foreground-rgb: 100, 68, 120;
+}
+.dark[data-font-color="plum"] {
+  --foreground: #f3e8ff;
+  --foreground-rgb: 243, 232, 255;
+  --card-foreground: #f3e8ff;
+  --card-foreground-rgb: 243, 232, 255;
+  --popover-foreground: #f3e8ff;
+  --popover-foreground-rgb: 243, 232, 255;
+  --sidebar-foreground: #f3e8ff;
+  --sidebar-foreground-rgb: 243, 232, 255;
+  --muted-foreground: #cbb0e8;
+  --muted-foreground-rgb: 203, 176, 232;
 }
 
 @layer base {

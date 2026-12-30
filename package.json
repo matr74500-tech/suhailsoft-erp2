@@ -26,6 +26,9 @@
     "cross-spawn": "7.1.2"
   },
   "dependencies": {
+    "@fontsource/alexandria": "^6.0.1",
+    "@fontsource/almarai": "^6.0.0",
+    "@fontsource/amiri": "^6.0.0",
     "@fontsource/cairo": "^6.0.0",
     "@fontsource/ibm-plex-mono": "^6.0.1",
     "@fontsource/ibm-plex-sans-arabic": "^6.0.0",

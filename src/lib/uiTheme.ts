@@ -4,40 +4,101 @@ import { useAuth } from "@/lib/use-auth";
 import type { Tables } from "@/integrations/supabase/types";
 
 import { uniqueChannelName } from "@/lib/realtime";
-import { resolveUiFontStacks } from "@/lib/typography";
-import { syncBrowserThemeColor } from "@/lib/appearance-prefs";
+import {
+  DEFAULT_CUSTOM_FONT_COLOR,
+  normalizeFontColorKey,
+  normalizeFontSizeKey,
+  normalizeHexColor,
+  normalizeUiFontKey,
+  type FontColorKey,
+  type UiFontSizeKey,
+} from "@/lib/typography";
+import {
+  applyUiPreferencesToDom,
+  detectMatchingAppearanceModel,
+  hasSavedUiPreferences,
+  loadUiPreferences,
+  normalizeThemeColor,
+  normalizeThemeMode,
+  type ThemeColor,
+  type UiPreferences,
+} from "@/lib/appearance-prefs";
 export type UiThemeSetting = Tables<"ui_theme_settings">;
 
-const FONT_SIZE_MAP: Record<string, string> = {
-  small: "14px",
-  medium: "16px",
-  large: "18px",
+export type ThemeTypographyMeta = {
+  ui_font_size_scale?: UiFontSizeKey;
+  ui_font_color?: FontColorKey;
+  ui_custom_font_color?: string;
+  ui_theme_color?: ThemeColor;
+  ui_preset_id?: string | null;
 };
+
+export function parseThemeTypographyFlags(raw: unknown): ThemeTypographyMeta {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const o = raw as Record<string, unknown>;
+  const out: ThemeTypographyMeta = {};
+  if (typeof o["ui_font_size_scale"] === "string") {
+    out.ui_font_size_scale = normalizeFontSizeKey(o["ui_font_size_scale"]);
+  }
+  if (typeof o["ui_font_color"] === "string") {
+    out.ui_font_color = normalizeFontColorKey(o["ui_font_color"]);
+  }
+  if (typeof o["ui_custom_font_color"] === "string") {
+    out.ui_custom_font_color = normalizeHexColor(
+      o["ui_custom_font_color"],
+      DEFAULT_CUSTOM_FONT_COLOR,
+    );
+  }
+  if (typeof o["ui_theme_color"] === "string") {
+    out.ui_theme_color = normalizeThemeColor(o["ui_theme_color"]);
+  }
+  if (typeof o["ui_preset_id"] === "string" || o["ui_preset_id"] === null) {
+    out.ui_preset_id = o["ui_preset_id"];
+  }
+  return out;
+}
+
+export function mergeFeatureFlagsRaw(
+  existing: unknown,
+  patch: Record<string, unknown>,
+): Record<string, unknown> {
+  const base =
+    existing && typeof existing === "object" && !Array.isArray(existing)
+      ? { ...(existing as Record<string, unknown>) }
+      : {};
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) delete base[k];
+    else base[k] = v;
+  }
+  return base;
+}
+
+export function uiThemeSettingToPreferences(s: UiThemeSetting): UiPreferences {
+  const meta = parseThemeTypographyFlags(s.feature_flags);
+  const prefs: UiPreferences = {
+    themeColor: meta.ui_theme_color ?? "blue",
+    density: s.compact_mode ? "compact" : "comfortable",
+    themeMode: normalizeThemeMode(s.theme_mode),
+    fontFamily: normalizeUiFontKey(s.font_family),
+    fontSize: meta.ui_font_size_scale ?? normalizeFontSizeKey(s.font_size),
+    fontColor: meta.ui_font_color ?? "default",
+    customFontColor: meta.ui_custom_font_color ?? DEFAULT_CUSTOM_FONT_COLOR,
+    presetId: meta.ui_preset_id ?? null,
+  };
+  prefs.presetId = detectMatchingAppearanceModel(prefs);
+  return prefs;
+}
 
 export function applyUiThemeToDom(s: UiThemeSetting) {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
 
-  const mode = s.theme_mode;
-  const prefersDark =
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-color-scheme: dark)").matches;
-  const isDark = mode === "dark" || (mode === "system" && prefersDark);
-  root.classList.toggle("dark", isDark);
-  root.setAttribute("data-theme-mode", mode || "system");
-  syncBrowserThemeColor(isDark);
-
   root.lang = s.language || "ar";
   root.dir = s.rtl_layout ? "rtl" : "ltr";
 
-  const fontPreset = resolveUiFontStacks(s.font_family);
-  root.style.setProperty("--font-sans", fontPreset.sans);
-  root.style.setProperty("--font-display", fontPreset.display);
-  root.style.setProperty("--font-mono", fontPreset.mono);
-
-  const fs = FONT_SIZE_MAP[s.font_size] ?? FONT_SIZE_MAP["medium"] ?? "16px";
-  root.style.fontSize = fs;
+  // Keep saved local customizer typography/colors/mode authoritative so DB refreshes never clobber live choices.
+  const prefs = hasSavedUiPreferences() ? loadUiPreferences() : uiThemeSettingToPreferences(s);
+  applyUiPreferencesToDom(prefs);
 
   root.dataset["compact"] = s.compact_mode ? "true" : "false";
   if (s.compact_mode) {
