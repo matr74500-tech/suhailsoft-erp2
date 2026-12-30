@@ -207,6 +207,12 @@ export const APP_NAV: {
     group: "الأدوات",
   },
   {
+    to: "/price-checker",
+    label: "كشك التحقق من السعر",
+    icon: Tag,
+    group: "الأدوات",
+  },
+  {
     to: "/assistant",
     label: "المساعد التجاري المجاني",
     icon: Target,

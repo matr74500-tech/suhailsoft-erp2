@@ -43,6 +43,9 @@ import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/lib/use-auth";
 import { useInventory } from "@/hooks/use-inventory";
+import { BarcodeLabelModal } from "@/components/BarcodeLabelModal";
+import { QuickPasteImportDialog } from "@/components/inventory/QuickPasteImportDialog";
+import { FileSpreadsheet } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables, TablesUpdate } from "@/integrations/supabase/types";
 import { Input } from "@/components/ui/input";
@@ -148,7 +151,14 @@ function AdminInventoryPage() {
     ownerId: string;
   } | null>(null);
   const { canAction, canField, session } = useAuth();
-  const { qty, loading: inventoryLoading, beginProductImport } = useInventory();
+  const {
+    qty,
+    loading: inventoryLoading,
+    beginProductImport,
+    units = [],
+    settings,
+    reload,
+  } = useInventory();
   const canSeeQuantity = canField("quantity");
   const user = session?.user;
   const csvAuth = useRef({ userId: user?.id, canAction, canField });
@@ -161,6 +171,11 @@ function AdminInventoryPage() {
   const [filterCategory, setFilterCategory] = useState<string>("all");
   const [filterWarehouse, setFilterWarehouse] = useState<string>("all");
   const [showMissingOnly, setShowMissingOnly] = useState(false);
+  const [missingKind, setMissingKind] = useState<
+    "all" | "barcode" | "price" | "cost" | "zero_stock"
+  >("all");
+  const [pasteImportOpen, setPasteImportOpen] = useState(false);
+  const [labelsOpen, setLabelsOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize] = useState(50);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -211,8 +226,15 @@ function AdminInventoryPage() {
           (p.price || 0) <= 0 ||
           (p.cost || 0) <= 0,
       )
+      .filter((p) => {
+        if (missingKind === "barcode") return !p.barcode && !p.custom_barcode;
+        if (missingKind === "price") return !p.price || p.price <= 0;
+        if (missingKind === "cost") return !p.cost || p.cost <= 0;
+        if (missingKind === "zero_stock") return qty(p.id) <= 0;
+        return true;
+      })
       .sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
-  }, [products, searchQuery, filterCategory, filterWarehouse, showMissingOnly]);
+  }, [products, searchQuery, filterCategory, filterWarehouse, showMissingOnly, missingKind, qty]);
 
   const totalCount = matchingProducts.length;
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
@@ -222,9 +244,22 @@ function AdminInventoryPage() {
     currentPage * pageSize,
   );
 
+  const labelItems = useMemo(() => {
+    const picked =
+      selectedIds.size > 0 ? products.filter((p) => selectedIds.has(p.id)) : matchingProducts;
+    return picked.slice(0, 100).map((p) => ({
+      id: p.id,
+      name: p.name,
+      barcode: p.barcode || p.custom_barcode || p.code,
+      code: p.code,
+      price: p.price,
+      qty: 1,
+    }));
+  }, [products, selectedIds, matchingProducts]);
+
   useEffect(() => {
     setPage(1);
-  }, [searchQuery, filterCategory, filterWarehouse, showMissingOnly]);
+  }, [searchQuery, filterCategory, filterWarehouse, showMissingOnly, missingKind]);
 
   const stats = useMemo(() => {
     const withMissing = products.filter(
@@ -703,7 +738,15 @@ function AdminInventoryPage() {
               {csvError}
             </span>
           )}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              onClick={() => setLabelsOpen(true)}
+              disabled={labelItems.length === 0}
+            >
+              <Tag className="h-4 w-4 me-1" />{" "}
+              {selectedIds.size > 0 ? `ملصقات المحدد (${selectedIds.size})` : "ملصقات باركود"}
+            </Button>
             {canAction("inventory.export") && (
               <Button
                 variant="outline"
@@ -715,6 +758,9 @@ function AdminInventoryPage() {
             )}
             {canAction("inventory.import") && (
               <>
+                <Button variant="secondary" onClick={() => setPasteImportOpen(true)}>
+                  <FileSpreadsheet className="h-4 w-4 me-1" /> لصق من Excel / قالب
+                </Button>
                 <input
                   ref={csvInput}
                   type="file"
@@ -802,6 +848,33 @@ function AdminInventoryPage() {
                     <AlertCircle className="h-4 w-4" /> {t("missingOnly")}
                   </Button>
                 </div>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2 border-t pt-3">
+                <span className="text-xs font-medium text-muted-foreground">
+                  تصفية سريعة للنواقص:
+                </span>
+                {(
+                  [
+                    ["all", "الكل"],
+                    ["barcode", "بدون باركود"],
+                    ["price", "بدون سعر"],
+                    ["cost", "بدون تكلفة"],
+                    ...(canSeeQuantity ? [["zero_stock", "رصيد صفر"]] : []),
+                  ] as const
+                ).map(([key, label]) => (
+                  <Button
+                    key={key}
+                    type="button"
+                    size="sm"
+                    variant={missingKind === key ? "default" : "outline"}
+                    className="h-7 px-2.5 text-xs"
+                    onClick={() =>
+                      setMissingKind(key as "all" | "barcode" | "price" | "cost" | "zero_stock")
+                    }
+                  >
+                    {label}
+                  </Button>
+                ))}
               </div>
             </CardContent>
           </Card>
@@ -1215,6 +1288,25 @@ function AdminInventoryPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <QuickPasteImportDialog
+        open={pasteImportOpen}
+        onOpenChange={setPasteImportOpen}
+        categories={categories}
+        warehouses={warehouses}
+        units={units}
+        products={products}
+        onImported={() => {
+          void loadData();
+          void reload();
+        }}
+      />
+
+      <BarcodeLabelModal
+        open={labelsOpen}
+        onOpenChange={setLabelsOpen}
+        items={labelItems}
+        defaultStoreName={settings?.business_name || settings?.shop_name || "مخزوني ERP"}
+      />
       {confirmDialog}
     </AppShell>
   );

@@ -35,6 +35,8 @@ import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { SavedFilterViews } from "@/components/SavedFilterViews";
 import { CustomerCollectionLog } from "@/components/customers/CustomerCollectionLog";
+import { DebtFollowUpPanel } from "@/components/customers/DebtFollowUpPanel";
+import { LoyaltyDormancyPanel } from "@/components/customers/LoyaltyDormancyPanel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -1369,6 +1371,26 @@ function CustomerDirectory({
                 </div>
               </CardContent>
             </div>
+            <DebtFollowUpPanel
+              userId={session?.user.id}
+              customers={customers}
+              vouchers={vouchers}
+              shopName={settings?.business_name || settings?.shop_name || "مخزوني ERP"}
+              canReceipt={canAction("cash.manage")}
+              onQuickReceipt={(c) => {
+                setVType("receipt");
+                setVCustId(c.id);
+                setVAmount(c.balance > 0 ? String(c.balance) : "");
+                setVNotes(`تحصيل دفعة من الحساب (${c.name})`);
+                setOpenVoucher(true);
+              }}
+              onSendWhatsApp={(c, msg) => sendWhatsApp(c, msg)}
+            />
+            <LoyaltyDormancyPanel
+              customers={customers}
+              shopName={settings?.business_name || settings?.shop_name || "مخزوني ERP"}
+              onSendWhatsApp={(c, msg) => sendWhatsApp(c, msg)}
+            />
           </TabsContent>
 
           {/* Vouchers */}

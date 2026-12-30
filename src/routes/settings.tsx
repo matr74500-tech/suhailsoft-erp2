@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/select";
 import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
 import { patchCachedInventoryRow } from "@/lib/offline/inventory-cache";
+import { OptionalFeaturesPanel } from "@/components/settings/OptionalFeaturesPanel";
 
 export const Route = createFileRoute("/settings")({
   head: () => ({
@@ -52,7 +53,7 @@ function SettingsPage() {
 
 function GeneralSettings() {
   const inv = useInventory();
-  const { can, canAction } = useAuth();
+  const { can, canAction, session } = useAuth();
   return (
     <AppShell title="الإعدادات" roles={["storekeeper"]}>
       <SettingsNav current="/settings" />
@@ -77,6 +78,7 @@ function GeneralSettings() {
             <TabsTrigger value="fields">حقول إضافية</TabsTrigger>
             <TabsTrigger value="mins">حد أدنى لكل مستودع</TabsTrigger>
             <TabsTrigger value="autoreorder">التوريد التلقائي</TabsTrigger>
+            <TabsTrigger value="optional">الميزات الاختيارية</TabsTrigger>
             {can("admin") && <TabsTrigger value="shop">بيانات المحل</TabsTrigger>}
             {can("admin") && <TabsTrigger value="currencies">العملات وسعر الصرف</TabsTrigger>}
             {can("admin") && <TabsTrigger value="activity">متابعة العملاء</TabsTrigger>}
@@ -128,6 +130,9 @@ function GeneralSettings() {
           </TabsContent>
           <TabsContent value="autoreorder">
             <AutoReorderSettings />
+          </TabsContent>
+          <TabsContent value="optional">
+            <OptionalFeaturesPanel userId={session?.user.id} />
           </TabsContent>
           <TabsContent value="shop">
             <ShopSettings

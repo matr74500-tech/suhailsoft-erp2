@@ -96,13 +96,26 @@ export function useAutoFocusSearch({
     event.preventDefault();
     const nextValue = `${latestValueRef.current}${event.key}`;
     latestValueRef.current = nextValue;
+    const nativeSetter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    if (nativeSetter) {
+      nativeSetter.call(input, nextValue);
+    }
     onChange(nextValue);
     input.focus();
+    const len = nextValue.length;
+    try {
+      input.setSelectionRange(len, len);
+    } catch {
+      // ignore input types that do not support selection range
+    }
     requestAnimationFrame(() => {
       if (document.activeElement === input) {
-        const len = nextValue.length;
+        const currentLen = input.value.length;
         try {
-          input.setSelectionRange(len, len);
+          input.setSelectionRange(currentLen, currentLen);
         } catch {
           // ignore input types that do not support selection range
         }

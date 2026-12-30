@@ -1,6 +1,7 @@
 import { summarizeShiftByCurrency } from "@/lib/cash-history";
 import { CashAnalysisPanel } from "@/components/CashAnalysisPanel";
 import { FinancePageHeader } from "@/components/FinanceWorkspace";
+import { EndOfDaySummaryCard } from "@/components/daily/EndOfDaySummaryCard";
 import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { format, addDays } from "date-fns";
@@ -572,6 +573,7 @@ function CashPage() {
           title="الصندوق والإقفال اليومي"
           description="فتح وإغلاق الورديات ومتابعة الحركة النقدية لليوم."
         />
+        <EndOfDaySummaryCard businessDate={businessDate} cashTransactions={transactions} />
         <ElectronicWalletClosure businessDate={businessDate} />
         {/* Shifts (ورديات الكاشير والمستلم) */}
         <section

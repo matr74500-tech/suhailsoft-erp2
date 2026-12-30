@@ -11,6 +11,13 @@ import { PRICE_TIERS, adjustPrice, type PriceKey } from "@/lib/inventory-utils";
 import { supabase } from "@/integrations/supabase/client";
 import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
 import { patchCachedInventoryRow } from "@/lib/offline/inventory-cache";
+import {
+  loadPriceChangeLabelQueue,
+  savePriceChangeLabelQueue,
+  useOptionalFeatures,
+  type PriceChangeLabelEntry,
+} from "@/lib/optional-features";
+import { mergePriceChangeQueue } from "@/lib/phase5-ops";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -45,6 +52,7 @@ const FIELDS: { key: Field; label: string }[] = [{ key: "cost", label: "التك
 
 function PricesPage() {
   const { canAction, canField, session } = useAuth();
+  const { features } = useOptionalFeatures(session?.user.id);
   const { products, categories } = useInventory();
   const [q, setQ] = useState("");
   const [cat, setCat] = useState(ALL);
@@ -131,10 +139,42 @@ function PricesPage() {
       const more = failed.length > 3 ? ` (و${failed.length - 3} أخرى)` : "";
       toast.error(`فشل تحديث ${failed.length} من ${ids.length} صنف: ${preview}${more}`);
     } else {
+      if (features.priceChangeLabelQueue) {
+        const now = new Date().toISOString();
+        const updates: PriceChangeLabelEntry[] = [];
+        const byId = new Map(products.map((p) => [p.id, p]));
+        for (const id of ids) {
+          const prod = byId.get(id);
+          const patch = drafts[id];
+          if (!prod || !patch) continue;
+          for (const [k, nextVal] of Object.entries(patch)) {
+            if (k === "cost" || nextVal === undefined) continue;
+            const prevVal = Number(prod[k as PriceKey] ?? 0);
+            if (Number(nextVal) !== prevVal) {
+              updates.push({
+                productId: id,
+                name: prod.name,
+                code: prod.code ?? null,
+                barcode: prod.barcode ?? prod.custom_barcode ?? null,
+                tier: k,
+                oldPrice: prevVal,
+                newPrice: Number(nextVal),
+                changedAt: now,
+              });
+            }
+          }
+        }
+        if (updates.length > 0) {
+          const existing = loadPriceChangeLabelQueue(session?.user.id);
+          savePriceChangeLabelQueue(session?.user.id, mergePriceChangeQueue(existing, updates));
+        }
+      }
       toast.success(
         queued
           ? `تم تحديث الأسعار؛ وحُفظت ${queued} عملية على الجهاز للمزامنة عند عودة الاتصال`
-          : `تم تحديث أسعار ${ids.length} صنف في كل المستودعات`,
+          : features.priceChangeLabelQueue
+            ? `تم تحديث أسعار ${ids.length} صنف وإضافتها لقائمة ملصقات الأسعار`
+            : `تم تحديث أسعار ${ids.length} صنف في كل المستودعات`,
       );
       setDrafts({});
     }

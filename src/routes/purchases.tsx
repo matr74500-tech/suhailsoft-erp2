@@ -28,9 +28,11 @@ import { AppShell } from "@/components/AppShell";
 import { DocumentAttachmentsPanel } from "@/components/DocumentAttachmentsPanel";
 import { UnifiedSearchInput } from "@/components/UnifiedSearchInput";
 import { BatchLinesImporterDialog } from "@/components/purchases/BatchLinesImporterDialog";
+import { PurchasePriceComparePanel } from "@/components/purchases/PurchasePriceComparePanel";
 import { BarcodeLabelModal, type BarcodePrintableItem } from "@/components/BarcodeLabelModal";
 import { savePendingAttachments, type PendingAttachment } from "@/lib/document-attachments";
 import { useInventory, type Product } from "@/hooks/use-inventory";
+import { useOptionalFeatures } from "@/lib/optional-features";
 import { matchesSearch } from "@/lib/arabic";
 import { findByCode, num, readSheet, str, toBaseQty } from "@/lib/inventory-utils";
 import { supabase } from "@/integrations/supabase/client";
@@ -123,6 +125,7 @@ function PurchasesPage() {
   const { invoiceId, productId, supplierName, poId } = Route.useSearch();
   const { canAction, canField, canPage, session } = useAuth();
   const userId = session?.user.id ?? null;
+  const { features } = useOptionalFeatures(userId);
   const canReadAccounting = canPage("accounting");
   const canManageSupplierReturn = canAction("purchases.post");
   const { products, warehouses } = useInventory();
@@ -704,6 +707,20 @@ ${priceChanges.join("\n")}`);
             </Button>
           </Card>
         </div>
+
+        {features.purchasePriceAlerts && canField("cost") && (
+          <div className="mb-4">
+            <PurchasePriceComparePanel
+              products={products}
+              onSelectSupplier={(name) => {
+                if (canField("supplier")) {
+                  setSupplier(name);
+                  toast.info(`تم اختيار المورد: ${name}`);
+                }
+              }}
+            />
+          </div>
+        )}
 
         {/* Unified Search & Barcode Engine */}
         <div className="mb-4">

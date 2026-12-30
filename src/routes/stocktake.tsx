@@ -1,21 +1,56 @@
 import { useConfirmDialog } from "@/components/ConfirmDialog";
 import { useScannerSettings } from "@/hooks/use-scanner-settings";
+import { useAutoFocusSearch } from "@/hooks/use-auto-focus-search";
 import type { SetStateAction } from "react";
 import { useAuth } from "@/lib/use-auth";
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Check, Loader2, Minus, Plus, Search, X } from "lucide-react";
+import {
+  Check,
+  Eye,
+  EyeOff,
+  Layers,
+  Loader2,
+  Merge,
+  Minus,
+  Plus,
+  Printer,
+  Search,
+  Tag,
+  Volume2,
+  VolumeX,
+  X,
+  Zap,
+} from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
+import { BarcodeLabelModal } from "@/components/BarcodeLabelModal";
 import { BarcodeScanner } from "@/components/BarcodeScanner";
 import { ProductDialog } from "@/components/ProductDialog";
-import { useInventory } from "@/hooks/use-inventory";
+import { QuickProductEntryDialog } from "@/components/stocktake/QuickProductEntryDialog";
+import { StocktakeMergeDialog } from "@/components/stocktake/StocktakeMergeDialog";
+import { useInventory, type Product } from "@/hooks/use-inventory";
 import { countDiff, findByCode } from "@/lib/inventory-utils";
-import { matchesSearch } from "@/lib/arabic";
+import { formatMoney } from "@/lib/money";
 import { supabase } from "@/integrations/supabase/client";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { sendOrQueueRpc } from "@/lib/offline/rpc-queue";
+import { playScanBeep } from "@/lib/scan-sound";
+import {
+  buildStocktakeSheetHtml,
+  collectUniqueShelves,
+  combineMajorMinorQty,
+  computeStocktakeStats,
+  filterStocktakeProducts,
+  getMajorPackFactor,
+  readStocktakeDrafts,
+  splitQtyToMajorMinor,
+  writeStocktakeDrafts,
+  type StocktakeDraftScopes,
+  type StocktakeStatusFilter,
+} from "@/lib/stocktake-helpers";
 import {
   Select,
   SelectContent,
@@ -38,33 +73,110 @@ export const Route = createFileRoute("/stocktake")({
   component: StocktakePage,
 });
 
+const PREFS_KEY = "stocktake_prefs_v1";
+
+function readBoolPref(key: string, fallback: boolean): boolean {
+  if (typeof localStorage === "undefined") return fallback;
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (!raw) return fallback;
+    const obj = JSON.parse(raw) as Record<string, unknown>;
+    return typeof obj[key] === "boolean" ? obj[key] : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeBoolPref(key: string, value: boolean): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    const obj = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    obj[key] = value;
+    localStorage.setItem(PREFS_KEY, JSON.stringify(obj));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function StocktakePage() {
-  const { canAction, canField } = useAuth();
-  const { products, warehouses, qty, categories, units, fields, reload } = useInventory();
+  const { canAction, canField, session, username } = useAuth();
+  const { products, warehouses, qty, categories, units, fields, settings, reload } = useInventory();
   const { confirmAction, confirmDialog } = useConfirmDialog();
+  const draftStorageKey = `stocktake_drafts_v1:${session?.user.id ?? "anon"}`;
+
   const [wh, setWh] = useState<string>("");
   const [kind, setKind] = useState<"initial" | "count">("count");
   const [addOpen, setAddOpen] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickBarcode, setQuickBarcode] = useState<string | undefined>(undefined);
+  const [unknownBarcode, setUnknownBarcode] = useState<string | null>(null);
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [labelsOpen, setLabelsOpen] = useState(false);
+
   const [q, setQ] = useState("");
-  const [draftScopes, setDraftScopes] = useState<Record<string, Record<string, string>>>({});
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  const [shelfFilter, setShelfFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState<StocktakeStatusFilter>("all");
+  const [expandedPacks, setExpandedPacks] = useState<Record<string, boolean>>({});
+
+  // Persistent count preferences
+  const [fastCount, setFastCount] = useState(() => readBoolPref("fastCount", true));
+  const [soundEnabled, setSoundEnabled] = useState(() => readBoolPref("soundEnabled", true));
+  const [blindMode, setBlindMode] = useState(() => readBoolPref("blindMode", false));
+
+  const [draftScopes, setDraftScopes] = useState<StocktakeDraftScopes>(() =>
+    readStocktakeDrafts(draftStorageKey),
+  );
   const [saving, setSaving] = useState<string | null>(null);
   const [scannedId, setScannedId] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const scannedRef = useRef<string | null>(null);
   const quantityRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const savingRef = useRef(false);
+  const hydratedKeyRef = useRef(draftStorageKey);
+
+  // Re-hydrate drafts if user changes session after mount
+  useEffect(() => {
+    if (hydratedKeyRef.current !== draftStorageKey) {
+      hydratedKeyRef.current = draftStorageKey;
+      setDraftScopes(readStocktakeDrafts(draftStorageKey));
+    }
+  }, [draftStorageKey]);
+
+  // Persist drafts automatically on every change so power/network drops never lose counts
+  useEffect(() => {
+    writeStocktakeDrafts(draftStorageKey, draftScopes);
+  }, [draftStorageKey, draftScopes]);
+
+  useEffect(() => {
+    writeBoolPref("fastCount", fastCount);
+  }, [fastCount]);
+  useEffect(() => {
+    writeBoolPref("soundEnabled", soundEnabled);
+  }, [soundEnabled]);
+  useEffect(() => {
+    writeBoolPref("blindMode", blindMode);
+  }, [blindMode]);
+
   const warehouse = warehouses.some((row) => row.id === wh) ? wh : warehouses[0]?.id;
+  const warehouseName = warehouses.find((row) => row.id === warehouse)?.name ?? "";
   const scope = JSON.stringify([warehouse ?? "", kind]);
-  const drafts = draftScopes[scope] ?? {};
+  const drafts = useMemo(() => draftScopes[scope] ?? {}, [draftScopes, scope]);
+
   function setDrafts(action: SetStateAction<Record<string, string>>) {
     setDraftScopes((previous) => {
       const current = previous[scope] ?? {};
       return { ...previous, [scope]: typeof action === "function" ? action(current) : action };
     });
   }
+
   function clearScan() {
     scannedRef.current = null;
     setScannedId(null);
+    setUnknownBarcode(null);
   }
+
   const otherCount = Object.entries(draftScopes)
     .filter(([key]) => key !== scope)
     .reduce(
@@ -72,11 +184,54 @@ function StocktakePage() {
         total + Object.values(values).filter((value) => value.trim() !== "").length,
       0,
     );
+
+  const shelves = useMemo(() => collectUniqueShelves(products), [products]);
+  const hasUnassignedShelf = useMemo(() => products.some((p) => !p.shelf?.trim()), [products]);
+
   const list = useMemo(
-    () => products.filter((p) => matchesSearch([p.name, p.code, p.barcode, p.custom_barcode], q)),
-    [products, q],
+    () =>
+      filterStocktakeProducts(products, {
+        query: q,
+        categoryId: categoryFilter,
+        shelf: shelfFilter,
+        statusFilter,
+        drafts,
+        qtyFn: qty,
+        warehouseId: warehouse,
+      }),
+    [products, q, categoryFilter, shelfFilter, statusFilter, drafts, qty, warehouse],
   );
+
+  const stats = useMemo(
+    () => computeStocktakeStats(products, drafts, qty, warehouse),
+    [products, drafts, qty, warehouse],
+  );
+
   const scannedProduct = scannedId ? products.find((p) => p.id === scannedId) : undefined;
+  const canSeeCost = canField("cost");
+
+  const labelItems = useMemo(() => {
+    const missingBarcode = list.filter((p) => !p.barcode && !p.custom_barcode);
+    const source = missingBarcode.length > 0 ? missingBarcode : list.slice(0, 50);
+    return source.map((p) => ({
+      id: p.id,
+      name: p.name,
+      barcode: p.barcode || p.custom_barcode || p.code,
+      code: p.code,
+      price: p.price,
+      qty: 1,
+    }));
+  }, [list]);
+
+  useAutoFocusSearch({
+    enabled: !addOpen && !quickOpen && !mergeOpen && !labelsOpen && !saving,
+    inputRef: searchInputRef,
+    value: q,
+    onChange: setQ,
+    onF8Scan: (code) => {
+      handleDetected(code);
+    },
+  });
 
   async function save(productId: string) {
     if (savingRef.current || !canAction("stocktake.adjust")) return;
@@ -123,6 +278,7 @@ function StocktakePage() {
   const invalidCount = pending.filter(
     ([, v]) => !Number.isFinite(Number(v)) || Number(v) < 0,
   ).length;
+
   async function approveAll() {
     if (savingRef.current || !canAction("stocktake.adjust")) return;
     if (!warehouse) {
@@ -133,12 +289,18 @@ function StocktakePage() {
       toast.error("صحّح الكميات غير الصالحة أولًا");
       return;
     }
-    const name = warehouses.find((row) => row.id === warehouse)?.name ?? "";
+    const summaryText = blindMode
+      ? "سيتم تحديث كميات المخزون في المستودع المحدد وفق القيم المدخلة."
+      : `فائض: ${stats.surplusCount} صنف · عجز: ${stats.shortageCount} صنف · مطابق: ${stats.matched}${
+          canSeeCost && (stats.surplusValue || stats.shortageValue)
+            ? ` · صافي فرق التكلفة: ${formatMoney(stats.netValue)}`
+            : ""
+        }`;
     if (
       !pending.length ||
       !(await confirmAction({
-        title: `اعتماد ${pending.length} صنف في ${name}؟`,
-        description: "سيتم تحديث كميات المخزون في المستودع المحدد وفق القيم المدخلة.",
+        title: `اعتماد ${pending.length} صنف في ${warehouseName}؟`,
+        description: summaryText,
         confirmLabel: "اعتماد الجرد",
         variant: "warning",
       }))
@@ -159,8 +321,7 @@ function StocktakePage() {
         () => supabase.rpc("set_stock_batch_offline", args),
       );
       setDrafts({});
-      setScannedId(null);
-      scannedRef.current = null;
+      clearScan();
       toast.success(result === "queued" ? "تم حفظ الجرد محليًا للمزامنة" : "تم اعتماد الجرد");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "تعذر اعتماد الجرد");
@@ -184,18 +345,25 @@ function StocktakePage() {
     if (!code) return;
     const found = findByCode(products, code);
     if (!found) {
-      toast.error("الصنف غير موجود — أضفه من شاشة الأصناف أولاً");
+      if (soundEnabled) playScanBeep("error");
+      setUnknownBarcode(code);
       scannedRef.current = null;
+      toast.error("الباركود غير مسجّل — يمكنك إضافته سريعاً من الشريط العلوي");
       return;
     }
+    setUnknownBarcode(null);
     const isRepeat = scannedRef.current === code;
     setScannedId(found.id);
     scannedRef.current = code;
     setDrafts((d) => {
       const current = d[found.id];
       let next: string;
-      if (isRepeat && current !== undefined && current !== "") {
-        next = String((Number(current) || 0) + 1);
+      if (fastCount || isRepeat) {
+        if (current !== undefined && current !== "") {
+          next = String((Number(current) || 0) + 1);
+        } else {
+          next = "1";
+        }
       } else if (current === undefined || current === "") {
         next = "1";
       } else {
@@ -203,7 +371,56 @@ function StocktakePage() {
       }
       return { ...d, [found.id]: next };
     });
-    requestAnimationFrame(() => quantityRefs.current[found.id]?.focus());
+    if (soundEnabled) playScanBeep(isRepeat ? "repeat" : "ok");
+    if (!fastCount) {
+      requestAnimationFrame(() => quantityRefs.current[found.id]?.focus());
+    }
+  }
+
+  function printStocktakeSheet(blindSheet: boolean) {
+    const html = buildStocktakeSheetHtml({
+      title: blindSheet
+        ? `ورقة جرد أعمى — ${warehouseName || "المستودع"}`
+        : `تقرير الجرد والفروقات — ${warehouseName || "المستودع"}`,
+      warehouseName: warehouseName || "—",
+      kindLabel: kind === "initial" ? "إدخال أولي" : "جرد فعلي",
+      blind: blindSheet,
+      showCost: !blindSheet && canSeeCost,
+      rows: list.map((p) => {
+        const book = qty(p.id, warehouse);
+        const raw = drafts[p.id] ?? "";
+        const hasVal = raw.trim() !== "" && Number.isFinite(Number(raw));
+        const diffVal = hasVal ? countDiff(book, Number(raw)).diff : null;
+        return {
+          code: p.code ?? "",
+          barcode: p.barcode ?? p.custom_barcode ?? "",
+          name: p.name,
+          shelf: p.shelf ?? "",
+          unit: p.unit ?? "حبة",
+          bookQty: book,
+          countedQty: raw,
+          diff: diffVal,
+          costVariance: diffVal !== null ? diffVal * (Number(p.cost) || 0) : null,
+        };
+      }),
+    });
+    const iframe = document.createElement("iframe");
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "0";
+    iframe.srcdoc = html;
+    iframe.onload = () => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } finally {
+        setTimeout(() => iframe.remove(), 2000);
+      }
+    };
+    document.body.appendChild(iframe);
   }
 
   function bump(productId: string, delta: number) {
@@ -243,6 +460,76 @@ function StocktakePage() {
     }
   }
 
+  function renderPackInputs(product: Product) {
+    const factor = getMajorPackFactor(product);
+    if (!factor) return null;
+    const { major, minor } = splitQtyToMajorMinor(drafts[product.id], factor);
+    const majorLabel = product.major_unit || "كرتون";
+    const minorLabel = product.unit || "حبة";
+
+    return (
+      <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-primary/30 bg-primary/5 p-2 text-xs">
+        <span className="font-medium text-primary">
+          {majorLabel} = {factor} {minorLabel}
+        </span>
+        <div className="flex items-center gap-1">
+          <Input
+            type="number"
+            min="0"
+            inputMode="numeric"
+            placeholder={majorLabel}
+            aria-label={`عدد ${majorLabel}`}
+            className="h-8 w-20 bg-card text-center text-xs"
+            value={major}
+            disabled={Boolean(saving) || !canAction("stocktake.adjust")}
+            onChange={(e) => {
+              const next = combineMajorMinorQty(e.target.value, minor, factor);
+              setDrafts((d) => {
+                if (!next) {
+                  const copy = { ...d };
+                  delete copy[product.id];
+                  return copy;
+                }
+                return { ...d, [product.id]: next };
+              });
+            }}
+          />
+          <span className="text-muted-foreground">{majorLabel}</span>
+        </div>
+        <span className="text-muted-foreground">+</span>
+        <div className="flex items-center gap-1">
+          <Input
+            type="number"
+            min="0"
+            inputMode="decimal"
+            placeholder={minorLabel}
+            aria-label={`عدد ${minorLabel}`}
+            className="h-8 w-20 bg-card text-center text-xs"
+            value={minor}
+            disabled={Boolean(saving) || !canAction("stocktake.adjust")}
+            onChange={(e) => {
+              const next = combineMajorMinorQty(major, e.target.value, factor);
+              setDrafts((d) => {
+                if (!next) {
+                  const copy = { ...d };
+                  delete copy[product.id];
+                  return copy;
+                }
+                return { ...d, [product.id]: next };
+              });
+            }}
+          />
+          <span className="text-muted-foreground">{minorLabel}</span>
+        </div>
+        {drafts[product.id] && (
+          <span className="font-semibold text-foreground">
+            = {drafts[product.id]} {minorLabel}
+          </span>
+        )}
+      </div>
+    );
+  }
+
   if (!canField("quantity"))
     return (
       <AppShell title="الجرد">
@@ -252,17 +539,145 @@ function StocktakePage() {
 
   return (
     <AppShell title="الجرد والإدخال الأولي" roles={["storekeeper"]}>
-      <p className="mb-3 text-sm text-muted-foreground" role="status">
-        {pending.length} صنف في مسودة {kind === "initial" ? "الرصيد الافتتاحي" : "الجرد"} للمستودع
-        الحالي.
-        {otherCount > 0 && ` توجد ${otherCount} كمية محفوظة في مسودات أخرى خلال هذه الجلسة.`}
-      </p>
+      {/* Progress & Variance Summary Strip */}
+      <div className="mb-3 rounded-xl border bg-card p-3 shadow-xs space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <div className="flex flex-wrap items-center gap-2" role="status">
+            <span className="font-semibold">
+              التقدّم: {stats.counted} من {stats.total} صنف ({stats.progressPct}%)
+            </span>
+            {pending.length > 0 && (
+              <Badge variant="secondary" className="text-xs">
+                مسودة محفوظة تلقائياً ({pending.length})
+              </Badge>
+            )}
+            {otherCount > 0 && (
+              <span className="text-xs text-muted-foreground">
+                · توجد {otherCount} كمية في مستودع/نوع آخر
+              </span>
+            )}
+          </div>
+          {!blindMode && stats.counted > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
+              <Badge variant="outline" className="text-muted-foreground">
+                مطابق: {stats.matched}
+              </Badge>
+              <Badge className="bg-success-soft text-success hover:bg-success-soft">
+                فائض: {stats.surplusCount} (+{stats.surplusQty})
+              </Badge>
+              <Badge className="bg-danger-soft text-destructive hover:bg-danger-soft">
+                عجز: {stats.shortageCount} (-{stats.shortageQty})
+              </Badge>
+              {canSeeCost && (stats.surplusValue > 0 || stats.shortageValue > 0) && (
+                <span
+                  className={`font-bold tabular-nums ${
+                    stats.netValue > 0
+                      ? "text-success"
+                      : stats.netValue < 0
+                        ? "text-destructive"
+                        : "text-muted-foreground"
+                  }`}
+                >
+                  صافي فرق التكلفة: {formatMoney(stats.netValue)}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+          <div
+            className="h-full rounded-full bg-primary transition-all duration-300"
+            style={{ width: `${Math.min(100, stats.progressPct)}%` }}
+          />
+        </div>
+      </div>
+
+      {/* Mode Toggles Row */}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant={fastCount ? "default" : "outline"}
+          onClick={() => setFastCount((v) => !v)}
+          title="عند تفعيله: كل مسحة باركود تزيد الكمية +1 تلقائياً"
+        >
+          <Zap className="size-3.5" />
+          العدّ السريع (+1 بكل مسحة)
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant={soundEnabled ? "secondary" : "outline"}
+          onClick={() => setSoundEnabled((v) => !v)}
+        >
+          {soundEnabled ? <Volume2 className="size-3.5" /> : <VolumeX className="size-3.5" />}
+          {soundEnabled ? "الصوت مفعّل" : "الصوت مكتوم"}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant={blindMode ? "secondary" : "outline"}
+          onClick={() => setBlindMode((v) => !v)}
+          title="إخفاء الرصيد الدفتري والفروقات أثناء العد لمنع التأثر بها"
+        >
+          {blindMode ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+          {blindMode ? "الجرد الأعمى مفعّل" : "إخفاء الدفتري (أعمى)"}
+        </Button>
+        <div className="flex-1" />
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => printStocktakeSheet(blindMode)}
+        >
+          <Printer className="size-3.5" />
+          {blindMode ? "طباعة ورقة جرد أعمى" : "طباعة الفروقات"}
+        </Button>
+        <Button type="button" size="sm" variant="outline" onClick={() => setMergeOpen(true)}>
+          <Merge className="size-3.5" />
+          دمج أجهزة
+        </Button>
+        {list.length > 0 && (
+          <Button type="button" size="sm" variant="outline" onClick={() => setLabelsOpen(true)}>
+            <Tag className="size-3.5" />
+            ملصقات باركود
+          </Button>
+        )}
+      </div>
+
+      {unknownBarcode && canAction("inventory.create") && (
+        <div
+          role="alert"
+          className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/50 bg-warning-soft px-3 py-2 text-sm"
+        >
+          <span>
+            الباركود <b dir="ltr">{unknownBarcode}</b> غير مسجّل في المخزون.
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              onClick={() => {
+                setQuickBarcode(unknownBarcode);
+                setQuickOpen(true);
+              }}
+            >
+              <Plus className="size-3.5" /> إضافة سريعة الآن
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setUnknownBarcode(null)}>
+              <X className="size-3.5" />
+            </Button>
+          </div>
+        </div>
+      )}
+
       {invalidCount > 0 && (
         <p role="alert" className="mb-3 text-sm text-destructive">
           أدخل كميات صفرًا أو أكبر قبل الاعتماد.
         </p>
       )}
-      <div className="flex flex-wrap gap-2 mb-5">
+
+      {/* Main Filters & Primary Actions */}
+      <div className="mb-4 flex flex-wrap gap-2">
         <Select
           value={warehouse ?? ""}
           disabled={Boolean(saving)}
@@ -271,7 +686,7 @@ function StocktakePage() {
             clearScan();
           }}
         >
-          <SelectTrigger className="w-48 bg-card" aria-label="اختر المستودع">
+          <SelectTrigger className="w-44 bg-card" aria-label="اختر المستودع">
             <SelectValue placeholder="المستودع" />
           </SelectTrigger>
           <SelectContent>
@@ -292,7 +707,7 @@ function StocktakePage() {
             }
           }}
         >
-          <SelectTrigger className="w-40 bg-card">
+          <SelectTrigger className="w-36 bg-card">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -300,28 +715,83 @@ function StocktakePage() {
             <SelectItem value="initial">إدخال أولي</SelectItem>
           </SelectContent>
         </Select>
+        <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+          <SelectTrigger className="w-36 bg-card" aria-label="تصفية بالفئة">
+            <SelectValue placeholder="كل الفئات" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">كل الفئات</SelectItem>
+            {categories.map((c) => (
+              <SelectItem key={c.id} value={c.id}>
+                {c.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {(shelves.length > 0 || hasUnassignedShelf) && (
+          <Select value={shelfFilter} onValueChange={setShelfFilter}>
+            <SelectTrigger className="w-36 bg-card" aria-label="تصفية بالرف">
+              <SelectValue placeholder="كل الرفوف" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">كل الرفوف</SelectItem>
+              {hasUnassignedShelf && <SelectItem value="__none">بدون رف</SelectItem>}
+              {shelves.map((shelf) => (
+                <SelectItem key={shelf} value={shelf}>
+                  رف: {shelf}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+        <Select
+          value={statusFilter}
+          onValueChange={(v) => setStatusFilter(v as StocktakeStatusFilter)}
+        >
+          <SelectTrigger className="w-36 bg-card" aria-label="تصفية بحالة الجرد">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">الكل</SelectItem>
+            <SelectItem value="uncounted">لم يُجرد بعد</SelectItem>
+            <SelectItem value="counted">تم جرده</SelectItem>
+            <SelectItem value="diff">به فرق</SelectItem>
+            <SelectItem value="matched">مطابق</SelectItem>
+          </SelectContent>
+        </Select>
         <div className="relative flex-1 min-w-48">
           <Search className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
           <Input
+            ref={searchInputRef}
             className="pr-10 bg-card"
             aria-label="بحث في أصناف الجرد"
-            placeholder="بحث…"
+            placeholder="ابحث بالاسم أو الكود أو الرف (أو ابدأ الكتابة مباشرة)…"
             value={q}
             onChange={(e) => setQ(e.target.value)}
           />
         </div>
         <BarcodeScanner onDetected={handleDetected} />
         {canAction("inventory.create") && (
-          <Button onClick={() => setAddOpen(true)}>
-            <Plus className="size-4" /> إضافة صنف جديد
-          </Button>
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setQuickBarcode(undefined);
+                setQuickOpen(true);
+              }}
+            >
+              <Zap className="size-4" /> إدخال سريع
+            </Button>
+            <Button variant="outline" onClick={() => setAddOpen(true)}>
+              <Plus className="size-4" /> صنف تفصيلي
+            </Button>
+          </>
         )}
         <Button
           variant="outline"
           onClick={() => {
             setDrafts({});
-            setScannedId(null);
-            scannedRef.current = null;
+            clearScan();
           }}
           disabled={!pending.length || Boolean(saving)}
         >
@@ -354,18 +824,13 @@ function StocktakePage() {
                 {scannedProduct.barcode ?? scannedProduct.custom_barcode ?? scannedProduct.code}
               </div>
               <div className="text-xs text-muted-foreground">
-                الرصيد الدفتري: {qty(scannedProduct.id, warehouse)} {scannedProduct.unit}
+                {!blindMode
+                  ? `الرصيد الدفتري: ${qty(scannedProduct.id, warehouse)} ${scannedProduct.unit}`
+                  : `الوحدة: ${scannedProduct.unit}`}
+                {scannedProduct.shelf ? ` · رف: ${scannedProduct.shelf}` : ""}
               </div>
             </div>
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-label="إغلاق"
-              onClick={() => {
-                setScannedId(null);
-                scannedRef.current = null;
-              }}
-            >
+            <Button size="icon" variant="ghost" aria-label="إغلاق" onClick={clearScan}>
               <X className="size-4" />
             </Button>
           </div>
@@ -425,86 +890,171 @@ function StocktakePage() {
               حفظ
             </Button>
           </div>
+          {renderPackInputs(scannedProduct)}
           <p className="mt-2 text-xs text-muted-foreground">
-            امسح الباركود مرة أخرى لزيادة الكمية تلقائياً. استخدم ↑ ↓ للتنقل و Enter للحفظ.
+            {fastCount
+              ? "وضع العدّ السريع مفعّل: كل مسحة تزيد الكمية +1 تلقائياً."
+              : "امسح نفس الباركود مرة أخرى لزيادة الكمية تلقائياً."}{" "}
+            استخدم ↑ ↓ للتنقل و Enter للحفظ.
           </p>
         </div>
       )}
 
       <div className="rounded-xl bg-card shadow-card divide-y">
-        {list.map((p, index) => (
-          <div
-            key={p.id}
-            className={`flex items-center gap-3 p-3 ${p.id === scannedId ? "bg-primary/5" : ""}`}
-          >
-            <div className="flex-1">
-              <div className="font-medium">{p.name}</div>
-              <div className="text-xs text-muted-foreground">
-                الرصيد الدفتري: {qty(p.id, warehouse)} {p.unit}
-              </div>
-              {drafts[p.id] !== undefined &&
-                drafts[p.id] !== "" &&
-                (() => {
-                  const d = countDiff(qty(p.id, warehouse), Number(drafts[p.id]));
-                  return (
-                    <div
-                      className={`text-xs font-semibold ${d.diff > 0 ? "text-success" : d.diff < 0 ? "text-destructive" : "text-muted-foreground"}`}
+        {list.map((p, index) => {
+          const packFactor = getMajorPackFactor(p);
+          const isExpanded = Boolean(expandedPacks[p.id]);
+          return (
+            <div key={p.id} className={`p-3 ${p.id === scannedId ? "bg-primary/5" : ""}`}>
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="min-w-44 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-medium">{p.name}</span>
+                    {p.shelf && (
+                      <Badge variant="outline" className="text-[11px] font-normal">
+                        رف: {p.shelf}
+                      </Badge>
+                    )}
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    {!blindMode
+                      ? `الرصيد الدفتري: ${qty(p.id, warehouse)} ${p.unit}`
+                      : `الوحدة: ${p.unit}`}
+                    {p.barcode || p.custom_barcode ? (
+                      <span dir="ltr" className="ms-2 font-mono">
+                        {p.barcode ?? p.custom_barcode}
+                      </span>
+                    ) : null}
+                  </div>
+                  {!blindMode &&
+                    drafts[p.id] !== undefined &&
+                    drafts[p.id] !== "" &&
+                    (() => {
+                      const d = countDiff(qty(p.id, warehouse), Number(drafts[p.id]));
+                      return (
+                        <div
+                          className={`text-xs font-semibold ${
+                            d.diff > 0
+                              ? "text-success"
+                              : d.diff < 0
+                                ? "text-destructive"
+                                : "text-muted-foreground"
+                          }`}
+                        >
+                          {d.label}
+                          {d.diff ? ` ${Math.abs(d.diff)}` : ""}
+                        </div>
+                      );
+                    })()}
+                </div>
+                {packFactor && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={isExpanded ? "secondary" : "ghost"}
+                    className="h-8 gap-1 text-xs"
+                    title="إدخال بالكرتون والحبة"
+                    onClick={() => setExpandedPacks((prev) => ({ ...prev, [p.id]: !prev[p.id] }))}
+                  >
+                    <Layers className="size-3.5" />
+                    {p.major_unit || "كرتون"}+{p.unit || "حبة"}
+                  </Button>
+                )}
+                <div className="relative">
+                  <Input
+                    ref={(el) => {
+                      quantityRefs.current[p.id] = el;
+                    }}
+                    type="number"
+                    min="0"
+                    inputMode="numeric"
+                    className="w-28 pl-8"
+                    placeholder="الكمية الفعلية"
+                    value={drafts[p.id] ?? ""}
+                    disabled={Boolean(saving) || !canAction("stocktake.adjust")}
+                    onChange={(e) => setDrafts((d) => ({ ...d, [p.id]: e.target.value }))}
+                    onKeyDown={(e) => onQtyKeyDown(e, index, p.id)}
+                  />
+                  {drafts[p.id] !== undefined && drafts[p.id] !== "" && (
+                    <button
+                      type="button"
+                      aria-label="مسح الكمية"
+                      className="absolute left-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                      onClick={() => clearDraft(p.id)}
                     >
-                      {d.label}
-                      {d.diff ? ` ${Math.abs(d.diff)}` : ""}
-                    </div>
-                  );
-                })()}
-            </div>
-            <div className="relative">
-              <Input
-                ref={(el) => {
-                  quantityRefs.current[p.id] = el;
-                }}
-                type="number"
-                min="0"
-                inputMode="numeric"
-                className="w-28 pl-8"
-                placeholder="الكمية الفعلية"
-                value={drafts[p.id] ?? ""}
-                disabled={Boolean(saving) || !canAction("stocktake.adjust")}
-                onChange={(e) => setDrafts((d) => ({ ...d, [p.id]: e.target.value }))}
-                onKeyDown={(e) => onQtyKeyDown(e, index, p.id)}
-              />
-              {drafts[p.id] !== undefined && drafts[p.id] !== "" && (
-                <button
-                  type="button"
-                  aria-label="مسح الكمية"
-                  className="absolute left-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                  onClick={() => clearDraft(p.id)}
+                      <X className="size-4" />
+                    </button>
+                  )}
+                </div>
+                <Button
+                  size="icon"
+                  onClick={() => save(p.id)}
+                  disabled={
+                    !canAction("stocktake.adjust") ||
+                    !canField("quantity") ||
+                    saving === p.id ||
+                    !drafts[p.id]
+                  }
+                  aria-label="حفظ"
                 >
-                  <X className="size-4" />
-                </button>
-              )}
+                  {saving === p.id ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <Check className="size-4" />
+                  )}
+                </Button>
+              </div>
+              {packFactor && isExpanded && renderPackInputs(p)}
             </div>
-            <Button
-              size="icon"
-              onClick={() => save(p.id)}
-              disabled={
-                !canAction("stocktake.adjust") ||
-                !canField("quantity") ||
-                saving === p.id ||
-                !drafts[p.id]
-              }
-              aria-label="حفظ"
-            >
-              {saving === p.id ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <Check className="size-4" />
-              )}
-            </Button>
-          </div>
-        ))}
+          );
+        })}
         {list.length === 0 && (
-          <p className="p-8 text-center text-muted-foreground">أضف أصنافاً من شاشة المخزون أولاً</p>
+          <p className="p-8 text-center text-muted-foreground">
+            {products.length === 0
+              ? "أضف أصنافاً عبر زر «إدخال سريع» أو من شاشة المخزون"
+              : "لا توجد أصناف مطابقة لعوامل التصفية الحالية"}
+          </p>
         )}
       </div>
+
+      <QuickProductEntryDialog
+        open={quickOpen}
+        onOpenChange={(o) => {
+          setQuickOpen(o);
+          if (!o) {
+            setQuickBarcode(undefined);
+            void reload();
+          }
+        }}
+        initialBarcode={quickBarcode}
+        defaultWarehouseId={warehouse}
+        categories={categories}
+        warehouses={warehouses}
+        units={units}
+        onSaved={() => {
+          setUnknownBarcode(null);
+          void reload();
+        }}
+      />
+
+      <StocktakeMergeDialog
+        open={mergeOpen}
+        onOpenChange={setMergeOpen}
+        warehouseId={warehouse}
+        warehouseName={warehouseName}
+        kind={kind}
+        currentUserLabel={username ?? session?.user.email?.split("@")[0]}
+        drafts={drafts}
+        products={products}
+        onApplyMerge={(merged) => setDrafts(merged)}
+      />
+
+      <BarcodeLabelModal
+        open={labelsOpen}
+        onOpenChange={setLabelsOpen}
+        items={labelItems}
+        defaultStoreName={settings?.business_name || settings?.shop_name || "مخزوني ERP"}
+      />
 
       <ProductDialog
         open={addOpen}

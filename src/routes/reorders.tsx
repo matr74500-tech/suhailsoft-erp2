@@ -6,7 +6,16 @@ import { errorMessage } from "@/lib/utils";
 import { useAuth } from "@/lib/use-auth";
 import { useMemo, useRef, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowUpLeft, Eye, Loader2, Package, PackageCheck, ShoppingBag, Truck } from "lucide-react";
+import {
+  ArrowUpLeft,
+  ClipboardList,
+  Eye,
+  Loader2,
+  Package,
+  PackageCheck,
+  ShoppingBag,
+  Truck,
+} from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { useInventory } from "@/hooks/use-inventory";
@@ -14,6 +23,9 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { ReorderAiPanel } from "@/components/ReorderAiPanel";
 import { SmartReorderAssistant } from "@/components/SmartReorderAssistant";
+import { GroupedPurchaseOrderDialog } from "@/components/reorders/GroupedPurchaseOrderDialog";
+import { DemandForecastPanel } from "@/components/reorders/DemandForecastPanel";
+import type { ReorderItemForPo } from "@/lib/daily-ops";
 import {
   Sheet,
   SheetContent,
@@ -38,10 +50,14 @@ export const Route = createFileRoute("/reorders")({
 
 function ReordersPage() {
   const { canAction, canField, canPage } = useAuth();
-  const { reorders, products, warehouses, qty, minimums, loading, reload } = useInventory();
+  const { reorders, products, warehouses, qty, minimums, loading, reload, settings } =
+    useInventory();
   const [busy, setBusy] = useState<string | null>(null);
   const submitting = useRef(false);
   const [received, setReceived] = useState<Set<string>>(new Set());
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [poDialogOpen, setPoDialogOpen] = useState(false);
+  const [forecastPoOverride, setForecastPoOverride] = useState<ReorderItemForPo[] | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [warehouse, setWarehouse] = useState("all");
@@ -85,6 +101,34 @@ function ReordersPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, received]);
 
+  const pendingVisible = visible.filter(isPending);
+  const selectedPending = pendingVisible.filter((r) => selectedIds.has(r.id));
+  const allPendingSelected =
+    pendingVisible.length > 0 && pendingVisible.every((r) => selectedIds.has(r.id));
+  const poSourceReorders = selectedPending.length > 0 ? selectedPending : pendingVisible;
+  const shopName = settings?.business_name || settings?.shop_name || "مخزوني ERP";
+
+  function toggleSelected(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleSelectAllPending() {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allPendingSelected) {
+        for (const r of pendingVisible) next.delete(r.id);
+      } else {
+        for (const r of pendingVisible) next.add(r.id);
+      }
+      return next;
+    });
+  }
+
   async function receive(id: string) {
     if (submitting.current || received.has(id) || !canAction("reorders.receive")) return;
     submitting.current = true;
@@ -109,6 +153,16 @@ function ReordersPage() {
     <AppShell title="طلبات التوريد" roles={["storekeeper"]}>
       <ReorderAiPanel />
       <SmartReorderAssistant products={products} warehouses={warehouses} qty={qty} />
+      <DemandForecastPanel
+        products={products}
+        defaultWarehouseId={warehouse !== "all" ? warehouse : (warehouses[0]?.id ?? "")}
+        getStock={(productId) => qty(productId, warehouse !== "all" ? warehouse : undefined)}
+        canSeeCost={canField("cost")}
+        onCreateGroupedPo={(items) => {
+          setForecastPoOverride(items);
+          setPoDialogOpen(true);
+        }}
+      />
       <p className="text-sm text-muted-foreground mb-4">
         تُنشأ الطلبات تلقائياً عندما تنخفض كمية صنف إلى حد الطلب في أي مستودع.
       </p>
@@ -163,21 +217,45 @@ function ReordersPage() {
             </span>
           )}
         </div>
-        {(query || filter !== "all" || warehouse !== "all") && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-7"
-            onClick={() => {
-              setQuery("");
-              setFilter("all");
-              setWarehouse("all");
-            }}
-          >
-            مسح التصفية
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {pendingVisible.length > 0 && (
+            <>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-foreground">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-primary"
+                  checked={allPendingSelected}
+                  onChange={toggleSelectAllPending}
+                />
+                <span>تحديد الكل (قيد الانتظار)</span>
+              </label>
+              <Button
+                type="button"
+                size="sm"
+                className="h-8 gap-1.5 text-xs"
+                onClick={() => setPoDialogOpen(true)}
+              >
+                <ClipboardList className="size-3.5" />
+                <span>أوامر شراء مجمّعة حسب المورد ({poSourceReorders.length})</span>
+              </Button>
+            </>
+          )}
+          {(query || filter !== "all" || warehouse !== "all") && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7"
+              onClick={() => {
+                setQuery("");
+                setFilter("all");
+                setWarehouse("all");
+              }}
+            >
+              مسح التصفية
+            </Button>
+          )}
+        </div>
       </div>
 
       <div className="rounded-xl bg-card shadow-card divide-y">
@@ -195,6 +273,16 @@ function ReordersPage() {
             }}
             className="flex flex-wrap items-center gap-3 p-4 hover:bg-muted/35 transition-colors cursor-pointer"
           >
+            {isPending(r) && (
+              <input
+                type="checkbox"
+                aria-label={`تحديد طلب ${pName(r.product_id)}`}
+                className="size-4 shrink-0 accent-primary"
+                checked={selectedIds.has(r.id)}
+                onClick={(e) => e.stopPropagation()}
+                onChange={() => toggleSelected(r.id)}
+              />
+            )}
             <Truck
               className={`size-5 shrink-0 ${isPending(r) ? "text-warning" : "text-success"}`}
             />
@@ -396,6 +484,37 @@ function ReordersPage() {
           )}
         </SheetContent>
       </Sheet>
+
+      <GroupedPurchaseOrderDialog
+        open={poDialogOpen}
+        onOpenChange={(open) => {
+          setPoDialogOpen(open);
+          if (!open) setForecastPoOverride(null);
+        }}
+        reorders={
+          forecastPoOverride ??
+          poSourceReorders.map((r) => ({
+            id: r.id,
+            product_id: r.product_id,
+            warehouse_id: r.warehouse_id,
+            quantity: Number(r.quantity),
+          }))
+        }
+        products={products.map((p) => ({
+          id: p.id,
+          name: p.name,
+          cost: Number(p.cost || 0),
+          unit: p.unit,
+        }))}
+        warehouses={warehouses.map((w) => ({ id: w.id, name: w.name }))}
+        shopName={shopName}
+        canManagePo={canAction("purchase_orders.manage")}
+        onCreated={() => {
+          setSelectedIds(new Set());
+          setForecastPoOverride(null);
+          void reload();
+        }}
+      />
     </AppShell>
   );
 }

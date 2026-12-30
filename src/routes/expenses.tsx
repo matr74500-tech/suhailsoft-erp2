@@ -19,6 +19,8 @@ import { DocumentAttachmentsPanel } from "@/components/DocumentAttachmentsPanel"
 import { savePendingAttachments, type PendingAttachment } from "@/lib/document-attachments";
 import { DateRangePresets } from "@/components/DateRangePresets";
 import { SavedFilterViews } from "@/components/SavedFilterViews";
+import { ExpenseTemplatesBar } from "@/components/expenses/ExpenseTemplatesBar";
+import { todayISO, useSystemTimezone } from "@/lib/dates";
 import { useAuth } from "@/lib/use-auth";
 import { useInventory } from "@/hooks/use-inventory";
 import { useGridPreferences, type GridPreferences } from "@/hooks/use-grid-preferences";
@@ -90,6 +92,7 @@ const EXPENSE_GRID_DEFAULTS: GridPreferences<(typeof EXPENSE_TABS)[number]> = {
 function ExpensesPage() {
   const { canAction, can, session } = useAuth();
   const { currencies } = useInventory();
+  const tz = useSystemTimezone();
   const activeCurrencies = currencies.filter((c) => c.active);
   const { prefs: gridPrefs, updatePrefs: updateGridPrefs } = useGridPreferences(
     "expenses",
@@ -382,6 +385,23 @@ function ExpensesPage() {
             </Button>
           </div>
         </div>
+
+        <ExpenseTemplatesBar
+          userId={session?.user?.id}
+          expenseTypes={EXPENSE_TYPES}
+          expenseCategories={EXPENSE_CATEGORIES}
+          paymentMethods={PAYMENT_METHODS}
+          disabled={!canAction("expenses.manage")}
+          onApplyTemplate={(tpl) => {
+            setExpenseType(tpl.expenseType);
+            setCategory(tpl.category);
+            setDescription(tpl.description);
+            setAmount(tpl.amount > 0 ? String(tpl.amount) : "");
+            setPaymentMethod(tpl.paymentMethod);
+            setExpenseDate(todayISO(tz));
+            setOpenForm(true);
+          }}
+        />
 
         {/* Filters */}
         <div className="rounded-xl bg-card p-4 shadow-card space-y-3">

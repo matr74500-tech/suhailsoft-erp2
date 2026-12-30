@@ -9,6 +9,10 @@ import {
 import { resolveSaleSettings, useSaleSettings } from "@/hooks/use-sale-settings";
 import { useSaleWarehouse } from "@/hooks/use-sale-warehouse";
 import { unitFactor as warehouseUnitFactor } from "@/lib/product-units";
+import { cycleLineUnit, resolvePriceForUnit } from "@/lib/sale-unit-switch";
+import { useLineUnitShortcut } from "@/hooks/use-line-unit-shortcut";
+import { playScanBeep } from "@/lib/scan-sound";
+import { SaleLineUnitPicker } from "@/components/sales/SaleLineUnitPicker";
 import { useActiveSaleOwner } from "@/hooks/use-active-sale-owner";
 import { useUnconfirmedSales } from "@/hooks/use-unconfirmed-sales";
 import { UnconfirmedSalesNotice } from "@/components/UnconfirmedSalesNotice";
@@ -278,6 +282,7 @@ function SalesInvoiceScreen() {
   const [referenceNo, setReferenceNo] = useState("");
   const [showExtraMeta, setShowExtraMeta] = useState(false);
   const [editingLine, setEditingLine] = useState<string | null>(null);
+  const [selectedLineId, setSelectedLineId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isPosting, setIsPosting] = useState(false);
   const postingRef = useRef(false);
@@ -300,20 +305,58 @@ function SalesInvoiceScreen() {
 
   const scanMode = useScannerSettings("/sales");
 
-  function scanProduct(code: string) {
-    if (postingRef.current || isSaving) return;
+  const selectedLineIndex = useMemo(
+    () => cart.findIndex((item) => item.id === selectedLineId),
+    [cart, selectedLineId],
+  );
+
+  function applyLineUnit(lineId: string, nextUnitName: string) {
+    const target = cart.find((item) => item.id === lineId);
+    if (!target) return;
+    const resolved = resolvePriceForUnit(target.product, target.tier, nextUnitName, units);
+    updateLine(lineId, {
+      unitName: resolved.unitName,
+      tier: resolved.tier,
+      price: resolved.price,
+    });
+    setSelectedLineId(lineId);
+    toast.info(
+      `وحدة «${target.product.name}»: ${resolved.unitName}${resolved.factor !== 1 ? ` (×${resolved.factor})` : ""}`,
+    );
+  }
+
+  function cycleLineUnitAt(index: number, direction: "next" | "prev" = "next") {
+    const target = cart[index];
+    if (!target) return;
+    const cycled = cycleLineUnit(target.product, target.unitName, units, direction);
+    applyLineUnit(target.id, cycled.unitName);
+  }
+
+  const { awaitingDigit: awaitingUnitDigit } = useLineUnitShortcut({
+    enabled: !showNewCustomer && !isPosting && !isSaving,
+    lineCount: cart.length,
+    selectedIndex: selectedLineIndex,
+    onCycleLine: cycleLineUnitAt,
+  });
+
+  function scanProduct(rawCode: string): boolean {
+    if (postingRef.current || isSaving) return false;
+    const code = rawCode.trim();
+    if (!code) return false;
     const mode = scanMode();
-    if (mode === "handled") return;
-    if (mode === "search") {
-      setSearchQuery(code);
-      return;
-    }
+    if (mode === "handled") return false;
     const product = findByCode(products, code);
     if (!product) {
-      toast.error("الصنف غير موجود");
-      return;
+      playScanBeep("error");
+      toast.error(`الصنف غير موجود: ${code}`);
+      return false;
     }
-    void addToCart(product);
+    const added = addToCart(product);
+    if (added) {
+      setSearchQuery("");
+      requestAnimationFrame(() => barcodeRef.current?.focus());
+    }
+    return added;
   }
   const [status, setStatus] = useState<"draft" | "posted">("draft");
   const [heldInvoices, setHeldInvoices] = useHeldCarts<HeldInvoice>(session?.user.id, "invoice");
@@ -500,7 +543,7 @@ function SalesInvoiceScreen() {
       (receivedAmountYer === null ||
         (Number.isFinite(receivedAmountYer) && receivedAmountYer + 0.0001 >= displayTotals.total)));
 
-  async function addToCart(product: Product) {
+  function addToCart(product: Product): boolean {
     const unitName = product.unit;
     const resolvedTier = resolveProductTierPrice(product, activeTier, unitName);
     const price = resolvedTier.unitPrice;
@@ -509,12 +552,14 @@ function SalesInvoiceScreen() {
       ? pickWarehouse(product.id, warehouseUnitFactor(product, product.unit))
       : selectedWarehouse;
     if (!warehouseId && autoWarehouse) {
+      playScanBeep("error");
       toast.error("لا يوجد مستودع لديه رصيد يكفي الكمية المطلوبة");
-      return;
+      return false;
     }
     if (!warehouseId) {
+      playScanBeep("error");
       toast.error("اختر مستودعًا");
-      return;
+      return false;
     }
     if (
       canField("quantity") &&
@@ -522,8 +567,9 @@ function SalesInvoiceScreen() {
         warehouseUnitFactor(product, product.unit) >
         qty(product.id, warehouseId)
     ) {
+      playScanBeep("error");
       toast.error("الكمية تتجاوز مخزون هذا المستودع");
-      return;
+      return false;
     }
     const existing = cart.find(
       (i) =>
@@ -547,11 +593,14 @@ function SalesInvoiceScreen() {
             : i,
         ),
       );
+      setSelectedLineId(existing.id);
+      playScanBeep("repeat");
     } else {
+      const newId = crypto.randomUUID();
       setCart((c) => [
         ...c,
         {
-          id: crypto.randomUUID(),
+          id: newId,
           product,
           qty: 1,
           price,
@@ -564,8 +613,11 @@ function SalesInvoiceScreen() {
           note: "",
         },
       ]);
+      setSelectedLineId(newId);
+      playScanBeep("ok");
     }
     toast.success(`أضيف ${product.name}`);
+    return true;
   }
 
   function addProductBatch(batch: Product[]) {
@@ -1881,6 +1933,31 @@ function SalesInvoiceScreen() {
                       F6
                     </kbd>
                   </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={cart.length === 0}
+                    onClick={() =>
+                      cycleLineUnitAt(selectedLineIndex >= 0 ? selectedLineIndex : 0, "next")
+                    }
+                    className={cn(
+                      "h-7 gap-1.5 rounded-md px-2 text-xs font-semibold",
+                      awaitingUnitDigit
+                        ? "border-warning bg-warning-soft text-warning-foreground"
+                        : "border-border bg-card text-foreground hover:border-primary/40",
+                    )}
+                    title="تغيير وحدة الصنف: اضغط F7 ثم رقم الصنف (1–9)، أو حدّد الصنف ثم F7"
+                  >
+                    <span>
+                      {awaitingUnitDigit
+                        ? "اضغط رقم الصنف (1–9)"
+                        : "تحويل الوحدة"}
+                    </span>
+                    <kbd className="rounded border border-border bg-background px-1 font-mono text-[10px]">
+                      F7
+                    </kbd>
+                  </Button>
                   <span className="text-[11px] text-muted-foreground">المبالغ بالريال اليمني</span>
                 </div>
               </div>
@@ -1893,24 +1970,14 @@ function SalesInvoiceScreen() {
                   ariaLabel="البحث عن صنف أو مسح الباركود"
                   value={searchQuery}
                   onChange={setSearchQuery}
-                  products={products.filter(
-                    (product) =>
-                      selectedCategoryId === "all" || product.category_id === selectedCategoryId,
-                  )}
+                  products={products}
                   onScanDetected={scanProduct}
-                  focusAfterScan={() => receivedRef.current?.focus()}
-                  onSelectProduct={(product) => {
-                    void addToCart(product);
-                  }}
+                  onSelectProduct={(product) => addToCart(product)}
                   onEnterOrSelect={(product, code) => {
                     if (product) {
-                      void addToCart(product);
+                      addToCart(product);
                     } else if (code) {
-                      const categoryProducts = products.filter(
-                        (item) =>
-                          selectedCategoryId === "all" || item.category_id === selectedCategoryId,
-                      );
-                      const resolution = resolveUnifiedProductQuery(categoryProducts, code);
+                      const resolution = resolveUnifiedProductQuery(products, code);
                       if (resolution.kind === "multiple") {
                         toast.error("اختر صنفاً من النتائج");
                       } else {
@@ -2004,13 +2071,30 @@ function SalesInvoiceScreen() {
                     ) : (
                       cart.map((item, idx) => {
                         const effectiveItem = effectiveCart[idx] ?? item;
+                        const isSelected = item.id === selectedLineId;
                         return (
                           <TableRow
                             key={item.id}
-                            className="align-top transition-colors even:bg-muted/20 hover:bg-primary/5"
+                            onClick={() => setSelectedLineId(item.id)}
+                            aria-selected={isSelected}
+                            className={cn(
+                              "align-top transition-colors cursor-pointer even:bg-muted/20 hover:bg-primary/5",
+                              isSelected && "bg-primary/8 ring-1 ring-inset ring-primary/40",
+                            )}
                           >
                             <TableCell className="text-center font-medium text-muted-foreground tabular-nums">
-                              {idx + 1}
+                              <span
+                                className={cn(
+                                  "inline-flex size-6 items-center justify-center rounded font-bold",
+                                  isSelected
+                                    ? "bg-primary text-primary-foreground"
+                                    : awaitingUnitDigit && idx < 9
+                                      ? "bg-warning-soft text-warning-foreground ring-1 ring-warning"
+                                      : "text-muted-foreground",
+                                )}
+                              >
+                                {idx + 1}
+                              </span>
                             </TableCell>
                             <TableCell>
                               <div className="font-semibold text-foreground">
@@ -2046,34 +2130,13 @@ function SalesInvoiceScreen() {
                               />
                             </TableCell>
                             <TableCell>
-                              <Select
-                                value={item.unitName}
-                                onValueChange={(v) => {
-                                  const basePrice =
-                                    getPriceByKey(item.product, item.tier) ?? item.product.price;
-                                  updateLine(item.id, {
-                                    unitName: v,
-                                    price: basePrice * warehouseUnitFactor(item.product, v),
-                                  });
-                                }}
-                              >
-                                <SelectTrigger
-                                  aria-label={`وحدة الصنف ${item.product.name}`}
-                                  className="h-8 w-full text-xs"
-                                >
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value={item.product.unit}>
-                                    {item.product.unit}
-                                  </SelectItem>
-                                  {units.map((u) => (
-                                    <SelectItem key={u.id} value={u.name}>
-                                      {u.name}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
+                              <SaleLineUnitPicker
+                                product={item.product}
+                                unitName={item.unitName}
+                                extraUnits={units}
+                                onSelectUnit={(v) => applyLineUnit(item.id, v)}
+                                onCycleUnit={() => cycleLineUnitAt(idx, "next")}
+                              />
                             </TableCell>
                             <TableCell>
                               <Input

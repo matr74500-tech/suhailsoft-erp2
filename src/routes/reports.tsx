@@ -23,6 +23,11 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { TableSkeleton } from "@/components/ui/table-skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ProfitComparisonPanel } from "@/components/reports/ProfitComparisonPanel";
+import { ReconciliationHubPanel } from "@/components/reports/ReconciliationHubPanel";
+import { CashierAuditPanel } from "@/components/reports/CashierAuditPanel";
+import { BranchPnlPanel } from "@/components/reports/BranchPnlPanel";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/use-auth";
 import { useInventory } from "@/hooks/use-inventory";
@@ -264,205 +269,238 @@ function ReportsPage() {
 
   return (
     <AppShell title="تقارير المبيعات والحركة اليومية">
-      <div className="space-y-5">
-        <section className="rounded-xl bg-card p-5 shadow-card">
-          <div className="space-y-2.5">
-            <div className="max-w-xs space-y-1">
-              <Label htmlFor="report-date">التاريخ</Label>
-              <Input
-                id="report-date"
-                type="date"
-                value={businessDate}
-                onChange={(event) => setBusinessDate(event.target.value)}
-              />
-            </div>
-            <PointDatePresets
-              value={businessDate}
-              onChange={setBusinessDate}
-              className="no-print"
-            />
-          </div>
-          <p className="mt-3 text-xs text-muted-foreground">
-            تُجمّع الفواتير حسب تاريخ المستند، والحركة حسب توقيت النظام.
-          </p>
-          {failed && (
-            <div
-              role="alert"
-              className="mt-3 flex flex-wrap items-center gap-2 text-sm text-destructive"
-            >
-              تعذّر تحميل بيانات اليوم كاملة.{" "}
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setRetry((previous) => previous + 1)}
-              >
-                إعادة المحاولة
-              </Button>
-            </div>
-          )}
-          <div className="grid gap-3 sm:grid-cols-3 mt-4">
-            <div className="rounded-lg bg-muted p-4">
-              <div className="text-sm text-muted-foreground">إجمالي المبيعات (ر.ي)</div>
-              <strong className="text-xl">
-                {failed || loading || !businessDate ? "—" : totals.salesYer.toFixed(2)}
-              </strong>
-            </div>
-            <div className="rounded-lg bg-muted p-4">
-              <div className="text-sm text-muted-foreground">المبالغ المدفوعة (ر.ي)</div>
-              <strong className="text-xl">
-                {failed || loading || !businessDate ? "—" : totals.paidYer.toFixed(2)}
-              </strong>
-            </div>
-            <div className="rounded-lg bg-muted p-4">
-              <div className="text-sm text-muted-foreground">
-                صافي حركة الصندوق بعد التحويل إلى ر.ي
-              </div>
-              <strong className="text-xl">
-                {failed || loading || !businessDate ? "—" : totals.drawerYer.toFixed(2)}
-              </strong>
-            </div>
-          </div>
-          <div className="mt-4 flex flex-wrap gap-2 no-print">
-            <button
-              type="button"
-              className="rounded-lg bg-primary px-3 py-2 text-sm font-bold text-primary-foreground"
-              onClick={exportCash}
-              disabled={!canAction("reports.view") || loading || failed || !businessDate}
-            >
-              تصدير Excel
-            </button>
-            <button
-              type="button"
-              className="rounded-lg border px-3 py-2 text-sm font-bold"
-              onClick={() => window.print()}
-              disabled={!canAction("reports.view") || loading || failed || !businessDate}
-            >
-              طباعة PDF
-            </button>
-          </div>
-        </section>
+      <Tabs defaultValue="daily" dir="rtl" className="space-y-4">
+        <TabsList className="no-print flex h-auto w-full flex-wrap justify-start gap-1 bg-muted/60 p-1 sm:w-fit">
+          <TabsTrigger value="daily">التقرير اليومي</TabsTrigger>
+          <TabsTrigger value="profit">صافي الربح والمقارنة</TabsTrigger>
+          <TabsTrigger value="reconciliation">المطابقة الدورية</TabsTrigger>
+          <TabsTrigger value="cashiers">أداء الكاشيرين</TabsTrigger>
+          <TabsTrigger value="branches">أرباح الفروع</TabsTrigger>
+        </TabsList>
 
-        <section className="rounded-xl bg-card shadow-card">
-          <div className="flex items-center justify-between gap-3 border-b p-4 font-bold">
-            <h2 className="font-bold">فواتير البيع المرحلة ({invoices.length})</h2>
-            <div className="flex gap-2 no-print">
-              <button
-                type="button"
-                className="rounded-lg bg-primary px-3 py-2 text-sm font-bold text-primary-foreground"
-                onClick={exportInvoices}
-                disabled={!canAction("reports.view") || loading || failed || !businessDate}
-              >
-                تصدير Excel
-              </button>
-              <button
-                type="button"
-                className="rounded-lg border px-3 py-2 text-sm font-bold"
-                onClick={() => window.print()}
-                disabled={!canAction("reports.view") || loading || failed || !businessDate}
-              >
-                طباعة PDF
-              </button>
-            </div>
-          </div>
-          {loading ? (
-            <p className="p-8 text-center text-muted-foreground">جارٍ تحميل التقرير…</p>
-          ) : (
-            <div className="divide-y">
-              {invoices.map((invoice) => (
-                <div
-                  key={invoice.id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => setInspectedInvoice(invoice)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      setInspectedInvoice(invoice);
-                    }
-                  }}
-                  className="flex flex-wrap items-center justify-between gap-2 p-4 text-sm transition-colors hover:bg-muted/40 cursor-pointer"
-                >
-                  <div>
-                    <strong>فاتورة #{invoice.number}</strong> ·{" "}
-                    {invoice.customer_name || "عميل نقدي"}
-                    <div className="text-xs text-muted-foreground">
-                      {invoice.posted_at ? formatSystemDate(invoice.posted_at, tz) : ""} ·{" "}
-                      {invoice.payment_method}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <strong className="tabular-nums">
-                      {formatMoney(Number(invoice.total_yer))} · مدفوع{" "}
-                      {Number(invoice.paid_amount).toFixed(2)} {invoice.currency_code}
-                    </strong>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="size-8 shrink-0 no-print"
-                      aria-label={`معاينة فاتورة #${invoice.number}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setInspectedInvoice(invoice);
-                      }}
-                    >
-                      <Eye className="size-4 text-muted-foreground" />
-                    </Button>
-                  </div>
+        <TabsContent value="daily" className="mt-0 space-y-5">
+          <div className="space-y-5">
+            <section className="rounded-xl bg-card p-5 shadow-card">
+              <div className="space-y-2.5">
+                <div className="max-w-xs space-y-1">
+                  <Label htmlFor="report-date">التاريخ</Label>
+                  <Input
+                    id="report-date"
+                    type="date"
+                    value={businessDate}
+                    onChange={(event) => setBusinessDate(event.target.value)}
+                  />
                 </div>
-              ))}
-              {!failed && invoices.length === 0 && (
-                <p className="p-8 text-center text-muted-foreground">
-                  لا توجد فواتير مرحلة في هذا اليوم.
-                </p>
-              )}
-            </div>
-          )}
-        </section>
-
-        <section className="rounded-xl bg-card shadow-card">
-          <div className="flex items-center justify-between gap-3 border-b p-4 font-bold">
-            <h2 className="font-bold">الحركة اليومية للمخزون ({movements.length})</h2>
-            <div className="flex gap-2 no-print">
-              <button
-                type="button"
-                className="rounded-lg bg-primary px-3 py-2 text-sm font-bold text-primary-foreground"
-                onClick={exportMovements}
-                disabled={!canAction("reports.view") || loading || failed || !businessDate}
-              >
-                تصدير Excel
-              </button>
-              <button
-                type="button"
-                className="rounded-lg border px-3 py-2 text-sm font-bold"
-                onClick={() => window.print()}
-                disabled={!canAction("reports.view") || loading || failed || !businessDate}
-              >
-                طباعة PDF
-              </button>
-            </div>
-          </div>
-          <div className="divide-y">
-            {movements.map((movement) => (
-              <div key={movement.id} className="flex flex-wrap justify-between gap-2 p-4 text-sm">
-                <div>
-                  <strong>{productNames.get(movement.product_id) ?? movement.product_id}</strong> ·{" "}
-                  {movement.kind}
-                  <div className="text-xs text-muted-foreground">
-                    {movement.note ?? ""} · {formatSystemDate(movement.created_at, tz)}
-                  </div>
-                </div>
-                <strong className="tabular-nums">{Number(movement.quantity).toFixed(2)}</strong>
+                <PointDatePresets
+                  value={businessDate}
+                  onChange={setBusinessDate}
+                  className="no-print"
+                />
               </div>
-            ))}
-            {!loading && !failed && movements.length === 0 && (
-              <p className="p-8 text-center text-muted-foreground">
-                لا توجد حركات مخزون في هذا اليوم.
+              <p className="mt-3 text-xs text-muted-foreground">
+                تُجمّع الفواتير حسب تاريخ المستند، والحركة حسب توقيت النظام.
               </p>
-            )}
+              {failed && (
+                <div
+                  role="alert"
+                  className="mt-3 flex flex-wrap items-center gap-2 text-sm text-destructive"
+                >
+                  تعذّر تحميل بيانات اليوم كاملة.{" "}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setRetry((previous) => previous + 1)}
+                  >
+                    إعادة المحاولة
+                  </Button>
+                </div>
+              )}
+              <div className="grid gap-3 sm:grid-cols-3 mt-4">
+                <div className="rounded-lg bg-muted p-4">
+                  <div className="text-sm text-muted-foreground">إجمالي المبيعات (ر.ي)</div>
+                  <strong className="text-xl">
+                    {failed || loading || !businessDate ? "—" : totals.salesYer.toFixed(2)}
+                  </strong>
+                </div>
+                <div className="rounded-lg bg-muted p-4">
+                  <div className="text-sm text-muted-foreground">المبالغ المدفوعة (ر.ي)</div>
+                  <strong className="text-xl">
+                    {failed || loading || !businessDate ? "—" : totals.paidYer.toFixed(2)}
+                  </strong>
+                </div>
+                <div className="rounded-lg bg-muted p-4">
+                  <div className="text-sm text-muted-foreground">
+                    صافي حركة الصندوق بعد التحويل إلى ر.ي
+                  </div>
+                  <strong className="text-xl">
+                    {failed || loading || !businessDate ? "—" : totals.drawerYer.toFixed(2)}
+                  </strong>
+                </div>
+              </div>
+              <div className="mt-4 flex flex-wrap gap-2 no-print">
+                <button
+                  type="button"
+                  className="rounded-lg bg-primary px-3 py-2 text-sm font-bold text-primary-foreground"
+                  onClick={exportCash}
+                  disabled={!canAction("reports.view") || loading || failed || !businessDate}
+                >
+                  تصدير Excel
+                </button>
+                <button
+                  type="button"
+                  className="rounded-lg border px-3 py-2 text-sm font-bold"
+                  onClick={() => window.print()}
+                  disabled={!canAction("reports.view") || loading || failed || !businessDate}
+                >
+                  طباعة PDF
+                </button>
+              </div>
+            </section>
+
+            <section className="rounded-xl bg-card shadow-card">
+              <div className="flex items-center justify-between gap-3 border-b p-4 font-bold">
+                <h2 className="font-bold">فواتير البيع المرحلة ({invoices.length})</h2>
+                <div className="flex gap-2 no-print">
+                  <button
+                    type="button"
+                    className="rounded-lg bg-primary px-3 py-2 text-sm font-bold text-primary-foreground"
+                    onClick={exportInvoices}
+                    disabled={!canAction("reports.view") || loading || failed || !businessDate}
+                  >
+                    تصدير Excel
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded-lg border px-3 py-2 text-sm font-bold"
+                    onClick={() => window.print()}
+                    disabled={!canAction("reports.view") || loading || failed || !businessDate}
+                  >
+                    طباعة PDF
+                  </button>
+                </div>
+              </div>
+              {loading ? (
+                <p className="p-8 text-center text-muted-foreground">جارٍ تحميل التقرير…</p>
+              ) : (
+                <div className="divide-y">
+                  {invoices.map((invoice) => (
+                    <div
+                      key={invoice.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setInspectedInvoice(invoice)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setInspectedInvoice(invoice);
+                        }
+                      }}
+                      className="flex flex-wrap items-center justify-between gap-2 p-4 text-sm transition-colors hover:bg-muted/40 cursor-pointer"
+                    >
+                      <div>
+                        <strong>فاتورة #{invoice.number}</strong> ·{" "}
+                        {invoice.customer_name || "عميل نقدي"}
+                        <div className="text-xs text-muted-foreground">
+                          {invoice.posted_at ? formatSystemDate(invoice.posted_at, tz) : ""} ·{" "}
+                          {invoice.payment_method}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <strong className="tabular-nums">
+                          {formatMoney(Number(invoice.total_yer))} · مدفوع{" "}
+                          {Number(invoice.paid_amount).toFixed(2)} {invoice.currency_code}
+                        </strong>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="size-8 shrink-0 no-print"
+                          aria-label={`معاينة فاتورة #${invoice.number}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setInspectedInvoice(invoice);
+                          }}
+                        >
+                          <Eye className="size-4 text-muted-foreground" />
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                  {!failed && invoices.length === 0 && (
+                    <p className="p-8 text-center text-muted-foreground">
+                      لا توجد فواتير مرحلة في هذا اليوم.
+                    </p>
+                  )}
+                </div>
+              )}
+            </section>
+
+            <section className="rounded-xl bg-card shadow-card">
+              <div className="flex items-center justify-between gap-3 border-b p-4 font-bold">
+                <h2 className="font-bold">الحركة اليومية للمخزون ({movements.length})</h2>
+                <div className="flex gap-2 no-print">
+                  <button
+                    type="button"
+                    className="rounded-lg bg-primary px-3 py-2 text-sm font-bold text-primary-foreground"
+                    onClick={exportMovements}
+                    disabled={!canAction("reports.view") || loading || failed || !businessDate}
+                  >
+                    تصدير Excel
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded-lg border px-3 py-2 text-sm font-bold"
+                    onClick={() => window.print()}
+                    disabled={!canAction("reports.view") || loading || failed || !businessDate}
+                  >
+                    طباعة PDF
+                  </button>
+                </div>
+              </div>
+              <div className="divide-y">
+                {movements.map((movement) => (
+                  <div
+                    key={movement.id}
+                    className="flex flex-wrap justify-between gap-2 p-4 text-sm"
+                  >
+                    <div>
+                      <strong>
+                        {productNames.get(movement.product_id) ?? movement.product_id}
+                      </strong>{" "}
+                      · {movement.kind}
+                      <div className="text-xs text-muted-foreground">
+                        {movement.note ?? ""} · {formatSystemDate(movement.created_at, tz)}
+                      </div>
+                    </div>
+                    <strong className="tabular-nums">{Number(movement.quantity).toFixed(2)}</strong>
+                  </div>
+                ))}
+                {!loading && !failed && movements.length === 0 && (
+                  <p className="p-8 text-center text-muted-foreground">
+                    لا توجد حركات مخزون في هذا اليوم.
+                  </p>
+                )}
+              </div>
+            </section>
           </div>
-        </section>
-      </div>
+        </TabsContent>
+
+        <TabsContent value="profit" className="mt-0">
+          <ProfitComparisonPanel />
+        </TabsContent>
+
+        <TabsContent value="reconciliation" className="mt-0">
+          <ReconciliationHubPanel />
+        </TabsContent>
+
+        <TabsContent value="cashiers" className="mt-0">
+          <CashierAuditPanel />
+        </TabsContent>
+
+        <TabsContent value="branches" className="mt-0">
+          <BranchPnlPanel />
+        </TabsContent>
+      </Tabs>
 
       {/* Slide-Over Daily Sales Invoice Inspector */}
       <Sheet

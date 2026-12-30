@@ -15,7 +15,9 @@ import {
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { BarcodeScanner } from "@/components/BarcodeScanner";
+import { SmartTransferBalancerPanel } from "@/components/transfers/SmartTransferBalancerPanel";
 import { useInventory } from "@/hooks/use-inventory";
+import { useOptionalFeatures } from "@/lib/optional-features";
 import { supabase } from "@/integrations/supabase/client";
 import { matchesSearch } from "@/lib/arabic";
 import { patchCachedInventoryRow } from "@/lib/offline/inventory-cache";
@@ -78,7 +80,8 @@ function sortShelfNames(values: Iterable<string>): string[] {
 function TransfersPage() {
   const searchParams = Route.useSearch();
   const { session, canAction, canField, canPage } = useAuth();
-  const { products, warehouses, qty, shelfStock, reload } = useInventory();
+  const { features } = useOptionalFeatures(session?.user.id);
+  const { products, warehouses, minimums, qty, shelfStock, reload } = useInventory();
 
   const canSeeQty = canField("quantity");
   const canSeeShelf = canField("shelf");
@@ -431,6 +434,28 @@ function TransfersPage() {
   return (
     <AppShell title="التحويلات وإدارة الرفوف" roles={["storekeeper"]}>
       <div className="max-w-3xl space-y-4">
+        {features.smartTransferBalancer && canSeeQty && warehouses.length >= 2 && (
+          <SmartTransferBalancerPanel
+            products={products}
+            warehouses={warehouses}
+            minimums={minimums}
+            qty={qty}
+            onApplySuggestion={(suggestion) => {
+              setMode("warehouse");
+              setProduct(suggestion.productId);
+              setProductQuery(suggestion.productName);
+              setFrom(suggestion.fromWarehouseId);
+              setTo(suggestion.toWarehouseId);
+              setFromShelf("");
+              setToShelf("");
+              setAmount(String(suggestion.suggestedQty));
+              setLastStatus("");
+              toast.info(
+                `تم تجهيز اقتراح تحويل ${suggestion.suggestedQty} ${suggestion.unit} من ${suggestion.productName}`,
+              );
+            }}
+          />
+        )}
         {/* Mode Switcher */}
         <div
           role="tablist"

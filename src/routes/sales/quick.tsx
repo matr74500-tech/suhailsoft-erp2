@@ -10,6 +10,9 @@ import { loadSaleRewards, rewardDiscount } from "@/lib/loyalty-api";
 import { resolveSaleSettings, useSaleSettings } from "@/hooks/use-sale-settings";
 import { useSaleWarehouse } from "@/hooks/use-sale-warehouse";
 import { unitFactor as warehouseUnitFactor } from "@/lib/product-units";
+import { cycleLineUnit, resolvePriceForUnit } from "@/lib/sale-unit-switch";
+import { useLineUnitShortcut } from "@/hooks/use-line-unit-shortcut";
+import { SaleLineUnitPicker } from "@/components/sales/SaleLineUnitPicker";
 import { useActiveSaleOwner } from "@/hooks/use-active-sale-owner";
 import { useUnconfirmedSales } from "@/hooks/use-unconfirmed-sales";
 import { UnconfirmedSalesNotice } from "@/components/UnconfirmedSalesNotice";
@@ -196,11 +199,13 @@ function QuickSaleScreen() {
   const directPrint = useScreenDirectPrint("quick", session?.user.id);
   const unconfirmed = useUnconfirmedSales(session?.user.id);
   const isCurrentSaleOwner = useActiveSaleOwner(session?.user.id);
-  const { products, qty, settings, warehouses, exchangeRates, shelfStock, reload } = useInventory();
+  const { products, units = [], qty, settings, warehouses, exchangeRates, shelfStock, reload } =
+    useInventory();
   const tz = useSystemTimezone();
   const { confirmAction, confirmDialog } = useConfirmDialog();
   const { customers, offline, missingOffline, upsertCustomer } = useSalesCustomers();
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [selectedLineId, setSelectedLineId] = useState<string | null>(null);
 
   useEffect(() => {
     if (cart.length === 0) return;
@@ -699,6 +704,33 @@ function QuickSaleScreen() {
     );
   }
 
+  const selectedLineIndex = useMemo(
+    () => cart.findIndex((item) => item.id === selectedLineId),
+    [cart, selectedLineId],
+  );
+
+  function applyLineUnit(lineId: string, nextUnitName: string) {
+    const target = cart.find((item) => item.id === lineId);
+    if (!target) return;
+    const resolved = resolvePriceForUnit(target.product, target.tier, nextUnitName, units);
+    updateLine(lineId, {
+      unitName: resolved.unitName,
+      tier: resolved.tier,
+      price: resolved.price,
+    });
+    setSelectedLineId(lineId);
+    toast.info(
+      `وحدة «${target.product.name}»: ${resolved.unitName}${resolved.factor !== 1 ? ` (×${resolved.factor})` : ""}`,
+    );
+  }
+
+  function cycleLineUnitAt(index: number, direction: "next" | "prev" = "next") {
+    const target = cart[index];
+    if (!target) return;
+    const cycled = cycleLineUnit(target.product, target.unitName, units, direction);
+    applyLineUnit(target.id, cycled.unitName);
+  }
+
   function updateQty(id: string, delta: number) {
     setCart((c) =>
       c.map((item) => {
@@ -1169,6 +1201,18 @@ function QuickSaleScreen() {
     },
   });
 
+  const { awaitingDigit: awaitingUnitDigit } = useLineUnitShortcut({
+    enabled:
+      !showCustomerDialog &&
+      !showNewCustomerDialog &&
+      !showProductDialog &&
+      !showCalculator &&
+      !showHoldDialog,
+    lineCount: cart.length,
+    selectedIndex: selectedLineIndex,
+    onCycleLine: cycleLineUnitAt,
+  });
+
   const scanMode = useScannerSettings("/sales");
 
   function addScannedProduct(code: string) {
@@ -1348,6 +1392,27 @@ function QuickSaleScreen() {
                   <span>الشريحة: {getPriceTierLabel(activeTier)}</span>
                   <kbd className="rounded border border-primary/30 bg-card px-1 py-0 text-[10px] font-bold text-foreground">
                     F6
+                  </kbd>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={cart.length === 0}
+                  className={cn(
+                    "h-8 gap-1.5 rounded-md px-2.5 text-xs font-semibold shadow-2xs",
+                    awaitingUnitDigit
+                      ? "border-warning bg-warning-soft text-warning-foreground"
+                      : "border-border bg-card text-foreground hover:border-primary/40",
+                  )}
+                  onClick={() =>
+                    cycleLineUnitAt(selectedLineIndex >= 0 ? selectedLineIndex : 0, "next")
+                  }
+                  title="تحويل وحدة الصنف: اضغط F7 ثم رقم الصنف (1–9)، أو حدّد الصنف ثم F7"
+                >
+                  <span>{awaitingUnitDigit ? "اضغط رقم الصنف (1–9)" : "تحويل الوحدة"}</span>
+                  <kbd className="rounded border border-border bg-background px-1 py-0 text-[10px] font-bold text-foreground">
+                    F7
                   </kbd>
                 </Button>
                 <QuickServiceButton source="quick" disabled={isPosting} />
@@ -1660,13 +1725,28 @@ function QuickSaleScreen() {
                     const isNegotiatedLine =
                       negotiation.status === "adjusted" &&
                       (effectiveItem.price !== item.price || effectiveItem.tier !== item.tier);
+                    const isSelected = item.id === selectedLineId;
                     return (
                       <article
                         key={item.id}
-                        className="grid items-center gap-3 px-3 py-2.5 transition-colors hover:bg-muted/15 sm:grid-cols-[minmax(0,1fr)_auto_auto]"
+                        onClick={() => setSelectedLineId(item.id)}
+                        aria-selected={isSelected}
+                        className={cn(
+                          "grid cursor-pointer items-center gap-3 px-3 py-2.5 transition-colors hover:bg-muted/15 sm:grid-cols-[minmax(0,1fr)_auto_auto]",
+                          isSelected && "bg-primary/8 ring-1 ring-inset ring-primary/40",
+                        )}
                       >
                         <div className="flex min-w-0 gap-2.5">
-                          <span className="flex size-6 shrink-0 items-center justify-center rounded bg-muted text-xs font-semibold text-muted-foreground tabular-nums">
+                          <span
+                            className={cn(
+                              "flex size-6 shrink-0 items-center justify-center rounded text-xs font-semibold tabular-nums",
+                              isSelected
+                                ? "bg-primary text-primary-foreground"
+                                : awaitingUnitDigit && index < 9
+                                  ? "bg-warning-soft text-warning-foreground ring-1 ring-warning"
+                                  : "bg-muted text-muted-foreground",
+                            )}
+                          >
                             {index + 1}
                           </span>
                           <div className="min-w-0 flex-1 space-y-1">
@@ -1685,6 +1765,14 @@ function QuickSaleScreen() {
                             </div>
 
                             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                              <SaleLineUnitPicker
+                                product={item.product}
+                                unitName={item.unitName}
+                                extraUnits={units}
+                                compact
+                                onSelectUnit={(v) => applyLineUnit(item.id, v)}
+                                onCycleUnit={() => cycleLineUnitAt(index, "next")}
+                              />
                               <span className="inline-flex items-center gap-1">
                                 <span>سعر الوحدة:</span>
                                 {canAction("sales.override_price") ? (

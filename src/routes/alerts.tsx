@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   AlertTriangle,
+  ArrowLeftRight,
   ArrowUpLeft,
   CalendarClock,
   Moon,
@@ -13,9 +14,13 @@ import {
   PackageX,
   RotateCcw,
   ShoppingBag,
+  Tag,
   Warehouse as WhIcon,
 } from "lucide-react";
+import { BarcodeLabelModal, type BarcodePrintableItem } from "@/components/BarcodeLabelModal";
 import { ExpiryBadge } from "@/components/ExpiryBadge";
+import { Input } from "@/components/ui/input";
+import { computeDiscountedPrice, estimateStockValueAtRisk } from "@/lib/daily-ops";
 import { expiryStatus } from "@/lib/inventory-utils";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
@@ -60,11 +65,16 @@ function AlertsPage() {
   const canMinimum = canQuantity && canField("reorder_level");
   const canCreatePurchase = canPage("purchases") && canAction("purchases.post");
   const canViewInventory = canPage("inventory");
-  const { products, qty, stock, minimums, warehouses } = useInventory();
+  const { products, qty, stock, minimums, warehouses, settings } = useInventory();
   const [days, setDays] = useState("60");
   const [warehouseId, setWarehouseId] = useState("all");
   const [movementError, setMovementError] = useState(false);
   const [inspectedProduct, setInspectedProduct] = useState<Product | null>(null);
+  const [discountPct, setDiscountPct] = useState("20");
+  const [labelItems, setLabelItems] = useState<BarcodePrintableItem[]>([]);
+  const [labelOpen, setLabelOpen] = useState(false);
+  const canTransfers = canPage("transfers");
+  const storeName = settings?.business_name || settings?.shop_name || "مخزوني ERP";
   const warehouse = warehouseId === "all" ? undefined : warehouseId;
   const scope = useMemo(
     () => warehouseStockScope(warehouse, stock, minimums),
@@ -160,18 +170,49 @@ function AlertsPage() {
         return amount > 0 && limit > 0 && amount <= limit;
       })
     : [];
-  const stale =
-    moved && canQuantity
-      ? scopedProducts.filter(
-          (p) =>
-            qty(p.id, warehouse) > 0 &&
-            !moved.has(p.id) &&
-            Date.now() - new Date(p.created_at).getTime() > Number(days) * 864e5,
-        )
-      : [];
+  const stale = useMemo(
+    () =>
+      moved && canQuantity
+        ? scopedProducts.filter(
+            (p) =>
+              qty(p.id, warehouse) > 0 &&
+              !moved.has(p.id) &&
+              Date.now() - new Date(p.created_at).getTime() > Number(days) * 864e5,
+          )
+        : [],
+    [moved, canQuantity, scopedProducts, qty, warehouse, days],
+  );
   const expiring = scopedProducts
     .filter((p) => p.expiry_date)
     .sort((a, b) => String(a.expiry_date).localeCompare(String(b.expiry_date)));
+  const expiringUrgent = useMemo(
+    () => expiring.filter((p) => expiryStatus(p.expiry_date) !== "ok"),
+    [expiring],
+  );
+  const staleRisk = useMemo(
+    () => estimateStockValueAtRisk(stale, (id) => qty(id, warehouse)),
+    [stale, qty, warehouse],
+  );
+  const expiringRisk = useMemo(
+    () => estimateStockValueAtRisk(expiringUrgent, (id) => qty(id, warehouse)),
+    [expiringUrgent, qty, warehouse],
+  );
+  const parsedDiscount = Math.max(0, Math.min(95, Number(discountPct) || 0));
+
+  function openDiscountLabels(items: Product[]) {
+    if (!items.length) return;
+    setLabelItems(
+      items.map((p) => ({
+        id: p.id,
+        name: p.name,
+        barcode: p.barcode,
+        code: p.code,
+        price: computeDiscountedPrice(Number(p.price || 0), parsedDiscount),
+        qty: 1,
+      })),
+    );
+    setLabelOpen(true);
+  }
 
   const belowMin = useMemo(
     () =>
@@ -231,6 +272,87 @@ function AlertsPage() {
           </SelectContent>
         </Select>
       </div>
+
+      {canQuantity && (
+        <section
+          aria-label="رادار الأصناف الراكدة والقريبة من الانتهاء"
+          className="mb-4 rounded-xl border border-border bg-card p-4 shadow-card"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <h2 className="flex items-center gap-2 text-sm font-bold text-foreground">
+                <Tag className="size-4 text-primary" />
+                رادار الأصناف الراكدة والقريبة من الانتهاء
+              </h2>
+              <p className="text-xs text-muted-foreground tabular-nums">
+                {canField("cost") ? (
+                  <>
+                    قيمة الراكد بالتكلفة:{" "}
+                    <strong className="text-foreground">{formatMoney(staleRisk.costValue)}</strong>{" "}
+                    ({stale.length} صنف · {staleRisk.units} وحدة) · قيمة القريب من الانتهاء/المنتهي:{" "}
+                    <strong className="text-destructive">
+                      {formatMoney(expiringRisk.costValue)}
+                    </strong>{" "}
+                    ({expiringUrgent.length} صنف · {expiringRisk.units} وحدة)
+                  </>
+                ) : (
+                  <>
+                    الراكد: <strong className="text-foreground">{stale.length}</strong> صنف (
+                    {staleRisk.units} وحدة) · القريب من الانتهاء/المنتهي:{" "}
+                    <strong className="text-destructive">{expiringUrgent.length}</strong> صنف (
+                    {expiringRisk.units} وحدة)
+                  </>
+                )}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <span>خصم %</span>
+                <Input
+                  type="number"
+                  min={0}
+                  max={95}
+                  value={discountPct}
+                  onChange={(e) => setDiscountPct(e.target.value)}
+                  className="h-8 w-20 bg-background text-center tabular-nums"
+                  aria-label="نسبة الخصم لملصقات التصفية"
+                />
+              </label>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8 gap-1.5 text-xs"
+                disabled={stale.length === 0}
+                onClick={() => openDiscountLabels(stale)}
+              >
+                <Tag className="size-3.5" />
+                ملصقات خصم للراكدة ({stale.length})
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8 gap-1.5 text-xs"
+                disabled={expiringUrgent.length === 0}
+                onClick={() => openDiscountLabels(expiringUrgent)}
+              >
+                <CalendarClock className="size-3.5" />
+                ملصقات خصم للقريبة ({expiringUrgent.length})
+              </Button>
+              {canTransfers && (
+                <Button asChild size="sm" variant="secondary" className="h-8 gap-1.5 text-xs">
+                  <Link to="/transfers">
+                    <ArrowLeftRight className="size-3.5" />
+                    تحويل بين المستودعات
+                  </Link>
+                </Button>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
       <div className="grid md:grid-cols-3 gap-4">
         <StockAlertSection
           title="نفد من المخزون"
@@ -515,11 +637,35 @@ function AlertsPage() {
                     </Link>
                   </Button>
                 )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openDiscountLabels([inspectedProduct])}
+                >
+                  <Tag className="size-3.5 me-1" />
+                  طباعة ملصق خصم
+                </Button>
+                {canTransfers && (
+                  <Button asChild size="sm" variant="secondary">
+                    <Link to="/transfers">
+                      <ArrowLeftRight className="size-3.5 me-1" />
+                      تحويل بين المستودعات
+                    </Link>
+                  </Button>
+                )}
               </div>
             </div>
           )}
         </SheetContent>
       </Sheet>
+
+      <BarcodeLabelModal
+        open={labelOpen}
+        onOpenChange={setLabelOpen}
+        items={labelItems}
+        defaultStoreName={storeName}
+      />
     </AppShell>
   );
 }

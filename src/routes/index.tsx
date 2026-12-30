@@ -50,6 +50,13 @@ import { formatMoney } from "@/lib/money";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DashboardSearch } from "@/components/DashboardSearch";
+import { ClosingChecklistCard } from "@/components/daily/ClosingChecklistCard";
+import {
+  CustomizableKpiStrip,
+  type DashboardKpiItem,
+} from "@/components/dashboard/CustomizableKpiStrip";
+import { OfflineConflictAssistantCard } from "@/components/offline/OfflineConflictAssistantCard";
+import { useOptionalFeatures } from "@/lib/optional-features";
 import { TableSkeleton } from "@/components/ui/table-skeleton";
 import {
   Sheet,
@@ -288,15 +295,7 @@ type InspectorLine = Pick<
   Tables<"sales_items">,
   "id" | "product_id" | "quantity" | "unit_name" | "unit_price_yer" | "total_yer"
 >;
-type HomeMetric = {
-  label: string;
-  value: string;
-  unit: string;
-  icon: LucideIcon;
-  tone: string;
-  borderTone: string;
-  to?: "/sales" | "/inventory" | "/alerts" | "/reorders";
-};
+type HomeMetric = DashboardKpiItem;
 const money = (value: number) => formatMoney(value);
 
 function ShortcutTile({
@@ -359,6 +358,7 @@ function Dashboard() {
     reload: reloadInventory,
   } = useInventory();
   const { canPage, canField, can, session } = useAuth();
+  const { features: optionalFeatures } = useOptionalFeatures(session?.user.id);
   const { shortcuts: savedShortcuts, reload: reloadShortcuts } = useHomeShortcuts();
   const [activeSectionTab, setActiveSectionTab] = useState<"daily" | ModuleSectionId>("daily");
   const [shortcutQuery, setShortcutQuery] = useState("");
@@ -502,6 +502,7 @@ function Dashboard() {
     ...(salesAllowed
       ? [
           {
+            id: "today-sales",
             label: "مبيعات اليوم",
             value: salesLoading ? "…" : todaySales === null ? "—" : money(todaySales),
             unit:
@@ -518,6 +519,7 @@ function Dashboard() {
     ...(inventoryAllowed
       ? [
           {
+            id: "products-count",
             label: "الأصناف المسجّلة",
             value: inventoryLoading ? "…" : products.length.toLocaleString("en-US"),
             unit: `${warehouses.length} مستودعات`,
@@ -529,6 +531,7 @@ function Dashboard() {
           ...(canQuantity && canField("reorder_level")
             ? [
                 {
+                  id: "low-stock",
                   label: "أصناف عند حد الطلب",
                   value: inventoryLoading ? "…" : low.length.toLocaleString("en-US"),
                   unit: low.length > 0 ? "تحتاج متابعة" : "الأرصدة مستقرة",
@@ -550,6 +553,7 @@ function Dashboard() {
     ...(canPage("reorders")
       ? [
           {
+            id: "pending-reorders",
             label: "طلبات توريد معلّقة",
             value: inventoryLoading ? "…" : pending.toLocaleString("en-US"),
             unit: pending > 0 ? "بانتظار الاستلام" : "لا توجد طلبات",
@@ -563,6 +567,34 @@ function Dashboard() {
                 ? "hover:border-info/55 hover:bg-info-soft/30"
                 : "hover:border-success/50 hover:bg-success-soft/25",
             to: "/reorders" as const,
+          },
+        ]
+      : []),
+    ...(optionalFeatures.customDashboardKpis && salesAllowed
+      ? [
+          {
+            id: "recent-invoices-count",
+            label: "آخر الفواتير المسجلة",
+            value: salesLoading ? "…" : recentInvoices.length.toLocaleString("en-US"),
+            unit: "معروضة في السجل أدناه",
+            icon: FileText,
+            tone: "bg-secondary text-primary border border-primary/20",
+            borderTone: "hover:border-primary/50 hover:bg-secondary/25",
+            to: "/sales" as const,
+          },
+        ]
+      : []),
+    ...(optionalFeatures.customDashboardKpis && inventoryAllowed
+      ? [
+          {
+            id: "warehouses-count",
+            label: "المستودعات النشطة",
+            value: inventoryLoading ? "…" : warehouses.length.toLocaleString("en-US"),
+            unit: "مرتبطة بالرصيد المباشر",
+            icon: Warehouse,
+            tone: "bg-info-soft text-info border border-info/25",
+            borderTone: "hover:border-info/55 hover:bg-info-soft/30",
+            to: "/transfers" as const,
           },
         ]
       : []),
@@ -1025,72 +1057,17 @@ function Dashboard() {
           </div>
         </section>
 
-        {/* Elevated KPI Summary Strip */}
-        {metrics.length > 0 && (
-          <section
-            aria-label="متابعة النشاط"
-            className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4"
-          >
-            {metrics.map((metric) => {
-              const inner = (
-                <>
-                  <span
-                    className={cn(
-                      "flex size-12 shrink-0 items-center justify-center rounded-xl transition-transform duration-150 group-hover:scale-105",
-                      metric.tone,
-                    )}
-                    aria-hidden="true"
-                  >
-                    <metric.icon className="size-5" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-semibold text-muted-foreground">
-                      {metric.label}
-                    </div>
-                    <div className="mt-0.5 flex items-baseline gap-1.5">
-                      <span dir="ltr" className="text-start text-2xl font-bold tabular-nums">
-                        {metric.value}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 truncate text-xs text-muted-foreground">
-                      {metric.unit}
-                    </div>
-                  </div>
-                  {metric.to && (
-                    <ArrowUpLeft
-                      className="size-4 shrink-0 text-muted-foreground/50 transition-[transform,color] duration-150 group-hover:-translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-primary"
-                      aria-hidden="true"
-                    />
-                  )}
-                </>
-              );
-
-              if (!metric.to) {
-                return (
-                  <div
-                    key={metric.label}
-                    className="flex items-center gap-3.5 rounded-2xl border border-border bg-card p-4 shadow-card"
-                  >
-                    {inner}
-                  </div>
-                );
-              }
-
-              return (
-                <Link
-                  key={metric.label}
-                  to={metric.to}
-                  className={cn(
-                    "group flex items-center gap-3.5 rounded-2xl border border-border bg-card p-4 shadow-card transition-[transform,border-color,background-color] duration-150 hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
-                    metric.borderTone,
-                  )}
-                >
-                  {inner}
-                </Link>
-              );
-            })}
-          </section>
+        {/* Optional Offline Conflict Resolution Assistant */}
+        {optionalFeatures.offlineConflictAssistant && (
+          <OfflineConflictAssistantCard canOpenSyncCenter={canPage("settings")} />
         )}
+
+        {/* Elevated KPI Summary Strip (customizable when enabled in Settings) */}
+        <CustomizableKpiStrip
+          userId={session?.user.id}
+          items={metrics}
+          customizable={optionalFeatures.customDashboardKpis}
+        />
 
         {/* Full-Width Unified Tabbed Ledger (Recent Invoices / Low Stock) */}
         {(salesAllowed || canShortages) && (
@@ -1339,6 +1316,14 @@ function Dashboard() {
             )}
           </section>
         )}
+
+        <ClosingChecklistCard
+          userId={session?.user.id}
+          lowStockCount={low.length}
+          pendingReordersCount={pending}
+          products={products}
+          canAdmin={can("admin")}
+        />
 
         {/* Slide-Over Quick Invoice Inspector */}
         <Sheet

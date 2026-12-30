@@ -5,7 +5,9 @@ import { Printer, Search, Minus, Plus } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { BarcodeSvg } from "@/components/BarcodeSvg";
 import { BarcodeScanner } from "@/components/BarcodeScanner";
+import { PriceChangeLabelQueuePanel } from "@/components/labels/PriceChangeLabelQueuePanel";
 import { useInventory } from "@/hooks/use-inventory";
+import { useOptionalFeatures } from "@/lib/optional-features";
 import { matchesSearch } from "@/lib/arabic";
 import { formatMoney } from "@/lib/money";
 import { PRICE_TIERS, findByCode, type PriceKey } from "@/lib/inventory-utils";
@@ -58,7 +60,8 @@ const LAYOUTS = {
 type LayoutKey = keyof typeof LAYOUTS;
 
 function LabelsPage() {
-  const { canAction, canField } = useAuth();
+  const { canAction, canField, session } = useAuth();
+  const { features } = useOptionalFeatures(session?.user.id);
   const { products, settings } = useInventory();
   const [q, setQ] = useState("");
   const [sel, setSel] = useState<Record<string, number>>({});
@@ -142,6 +145,20 @@ function LabelsPage() {
 
   return (
     <AppShell title="طباعة ملصقات الباركود">
+      {features.priceChangeLabelQueue && (
+        <div className="mb-4">
+          <PriceChangeLabelQueuePanel
+            userId={session?.user.id}
+            onAddAllToPrint={(ids) => {
+              setSel((prev) => {
+                const next = { ...prev };
+                for (const id of ids) next[id] = Math.max(1, next[id] ?? 0);
+                return next;
+              });
+            }}
+          />
+        </div>
+      )}
       <div className="grid lg:grid-cols-[1fr_1.2fr] gap-5 no-print">
         <div className="space-y-3">
           <div className="flex gap-2">

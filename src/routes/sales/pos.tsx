@@ -8,6 +8,9 @@ import {
 import { resolveSaleSettings, useSaleSettings } from "@/hooks/use-sale-settings";
 import { useSaleWarehouse } from "@/hooks/use-sale-warehouse";
 import { unitFactor as warehouseUnitFactor } from "@/lib/product-units";
+import { cycleLineUnit, resolvePriceForUnit } from "@/lib/sale-unit-switch";
+import { useLineUnitShortcut } from "@/hooks/use-line-unit-shortcut";
+import { SaleLineUnitPicker } from "@/components/sales/SaleLineUnitPicker";
 import { useActiveSaleOwner } from "@/hooks/use-active-sale-owner";
 import { useUnconfirmedSales } from "@/hooks/use-unconfirmed-sales";
 import { UnconfirmedSalesNotice } from "@/components/UnconfirmedSalesNotice";
@@ -223,6 +226,7 @@ function POSScreen() {
   const { confirmAction, confirmDialog } = useConfirmDialog();
   const [productPage, setProductPage] = useState(1);
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [selectedLineId, setSelectedLineId] = useState<string | null>(null);
 
   useEffect(() => {
     if (cart.length === 0) return;
@@ -282,6 +286,7 @@ function POSScreen() {
 
   const {
     products,
+    units = [],
     categories,
     settings,
     loading: isLoading,
@@ -1095,6 +1100,56 @@ function POSScreen() {
     },
   });
 
+  const selectedLineIndex = useMemo(
+    () => cart.findIndex((item) => item.id === selectedLineId),
+    [cart, selectedLineId],
+  );
+
+  function applyLineUnit(lineId: string, nextUnitName: string) {
+    const target = cart.find((item) => item.id === lineId);
+    if (!target) return;
+    const resolved = resolvePriceForUnit(target.product, target.tier, nextUnitName, units);
+    const updated = {
+      ...target,
+      unitName: resolved.unitName,
+      tier: resolved.tier,
+      price: resolved.price,
+      lineTaxYER: calculateLineTax(resolved.price, target.qty, target.lineDiscountYER || 0, taxRate),
+    };
+    if (
+      canField("quantity") &&
+      !canIncreaseSaleReservation(target, updated, cart, qty)
+    ) {
+      toast.error("رصيد المستودع لا يكفي للكمية والوحدة المختارتين");
+      return;
+    }
+    setCart((c) => c.map((i) => (i.id === lineId ? updated : i)));
+    setSelectedLineId(lineId);
+    toast.info(
+      `وحدة «${target.product.name}»: ${resolved.unitName}${resolved.factor !== 1 ? ` (×${resolved.factor})` : ""}`,
+    );
+  }
+
+  function cycleLineUnitAt(index: number, direction: "next" | "prev" = "next") {
+    const target = cart[index];
+    if (!target) return;
+    const cycled = cycleLineUnit(target.product, target.unitName, units, direction);
+    applyLineUnit(target.id, cycled.unitName);
+  }
+
+  const { awaitingDigit: awaitingUnitDigit } = useLineUnitShortcut({
+    enabled:
+      !showCustomerDialog &&
+      !showNewCustomerDialog &&
+      !showCalculator &&
+      !showHoldDialog &&
+      !showMultiplierDialog &&
+      !showPayment,
+    lineCount: cart.length,
+    selectedIndex: selectedLineIndex,
+    onCycleLine: cycleLineUnitAt,
+  });
+
   function switchPriceTier(direction: "next" | "prev" = "next") {
     const nextTier = cyclePriceTier(activeTier, direction);
     setActiveTier(nextTier);
@@ -1296,6 +1351,27 @@ function POSScreen() {
                   <span>الشريحة: {getPriceTierLabel(activeTier)}</span>
                   <kbd className="rounded border border-primary/30 bg-card px-1 py-0 text-[10px] font-bold text-foreground">
                     F6
+                  </kbd>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={cart.length === 0}
+                  className={cn(
+                    "h-8 gap-1.5 rounded-md px-2.5 text-xs font-semibold shadow-2xs",
+                    awaitingUnitDigit
+                      ? "border-warning bg-warning-soft text-warning-foreground"
+                      : "border-border bg-card text-foreground hover:border-primary/40",
+                  )}
+                  onClick={() =>
+                    cycleLineUnitAt(selectedLineIndex >= 0 ? selectedLineIndex : 0, "next")
+                  }
+                  title="تحويل وحدة الصنف: اضغط F7 ثم رقم الصنف (1–9)، أو حدّد الصنف ثم F7"
+                >
+                  <span>{awaitingUnitDigit ? "اضغط رقم الصنف (1–9)" : "تحويل الوحدة"}</span>
+                  <kbd className="rounded border border-border bg-background px-1 py-0 text-[10px] font-bold text-foreground">
+                    F7
                   </kbd>
                 </Button>
                 <QuickServiceButton source="pos" disabled={isPosting} />
@@ -1652,12 +1728,30 @@ function POSScreen() {
                     const isNegotiatedLine =
                       negotiation.status === "adjusted" &&
                       (effectiveItem.price !== item.price || effectiveItem.tier !== item.tier);
+                    const isSelected = item.id === selectedLineId;
                     return (
                       <div
                         key={item.id}
-                        className="flex items-start gap-2 px-3 py-2 transition-colors hover:bg-muted/20"
+                        onClick={() => setSelectedLineId(item.id)}
+                        aria-selected={isSelected}
+                        className={cn(
+                          "flex cursor-pointer items-start gap-2 px-3 py-2 transition-colors hover:bg-muted/20",
+                          isSelected && "bg-primary/8 ring-1 ring-inset ring-primary/40",
+                        )}
                         role="listitem"
                       >
+                        <span
+                          className={cn(
+                            "mt-0.5 flex size-5 shrink-0 items-center justify-center rounded text-[11px] font-bold tabular-nums",
+                            isSelected
+                              ? "bg-primary text-primary-foreground"
+                              : awaitingUnitDigit && idx < 9
+                                ? "bg-warning-soft text-warning-foreground ring-1 ring-warning"
+                                : "bg-muted text-muted-foreground",
+                          )}
+                        >
+                          {idx + 1}
+                        </span>
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex items-start justify-between gap-2">
                             <div className="truncate text-xs font-semibold text-foreground">
@@ -1670,6 +1764,14 @@ function POSScreen() {
                               {(effectiveItem.price * effectiveItem.qty).toFixed(2)}
                             </div>
                           </div>
+                          <SaleLineUnitPicker
+                            product={item.product}
+                            unitName={item.unitName}
+                            extraUnits={units}
+                            compact
+                            onSelectUnit={(v) => applyLineUnit(item.id, v)}
+                            onCycleUnit={() => cycleLineUnitAt(idx, "next")}
+                          />
 
                           <div className="flex flex-wrap items-center justify-between gap-1.5">
                             <div className="flex items-center rounded-md border border-border bg-background">

@@ -8,6 +8,9 @@ import { createFileRoute } from "@tanstack/react-router";
 import { SettingsNav } from "@/components/SettingsNav";
 import { AppShell } from "@/components/AppShell";
 import { WhatsAppNotificationSettings } from "@/components/whatsapp-notifications-settings";
+import { QuickWhatsAppTemplatesEditor } from "@/components/whatsapp/QuickWhatsAppTemplatePicker";
+import { useAuth } from "@/lib/use-auth";
+import { useOptionalFeatures } from "@/lib/optional-features";
 import { Phone } from "lucide-react";
 
 export const Route = createFileRoute("/settings/whatsapp-notifications")({
@@ -27,6 +30,8 @@ export const Route = createFileRoute("/settings/whatsapp-notifications")({
 });
 
 function WhatsAppNotificationsPage() {
+  const { session } = useAuth();
+  const { features } = useOptionalFeatures(session?.user.id);
   return (
     <AppShell title="إشعارات واتساب العملاء">
       <SettingsNav current="/settings/whatsapp-notifications" />
@@ -44,6 +49,9 @@ function WhatsAppNotificationsPage() {
           للإعداد ولا تطلق رسائل من تلقاء نفسها.
         </p>
         <WhatsAppNotificationSettings />
+        {features.whatsappQuickTemplates && (
+          <QuickWhatsAppTemplatesEditor userId={session?.user.id} />
+        )}
       </div>
     </AppShell>
   );
