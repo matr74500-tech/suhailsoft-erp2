@@ -108,6 +108,9 @@ export default defineConfig({
       host: "0.0.0.0",
       port: 3000,
       allowedHosts: true,
+      warmup: {
+        clientFiles: ["./src/client.tsx", "./src/routes/__root.tsx", "./src/routes/login.tsx"],
+      },
     },
     optimizeDeps: {
       entries: ["src/client.tsx", "src/routes/**/*.tsx"],

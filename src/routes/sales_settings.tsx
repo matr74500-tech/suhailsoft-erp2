@@ -154,6 +154,11 @@ function SalesSettingsPage() {
       setSalesDefaults(cached.salesDefaults);
       setPrintSettings(cached.printSettings);
     };
+    if (!userId) {
+      await loadCached();
+      setLoading(false);
+      return;
+    }
     if (isBrowserOffline()) {
       await loadCached();
       setLoading(false);

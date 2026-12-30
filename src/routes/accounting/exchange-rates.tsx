@@ -62,7 +62,7 @@ export const Route = createFileRoute("/accounting/exchange-rates")({
   component: ExchangeRatesPage,
 });
 
-export function ExchangeRatesPage() {
+function ExchangeRatesPage() {
   const [rates, setRates] = useState<Tables<"exchange_rates">[]>([]);
   const [currencies, setCurrencies] = useState<{ code: string; name_ar: string }[]>([]);
   const [open, setOpen] = useState(false);
