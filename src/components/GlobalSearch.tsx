@@ -1,5 +1,5 @@
 import { useAuth } from "@/lib/use-auth";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { Package, Search } from "lucide-react";
 import { useInventory } from "@/hooks/use-inventory";
@@ -14,13 +14,22 @@ import { Input } from "@/components/ui/input";
 export function GlobalSearch({
   open,
   onOpenChange,
+  initialQuery,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
+  initialQuery?: string;
 }) {
   const { canField } = useAuth();
   const { products, warehouses, qty } = useInventory();
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(initialQuery ?? "");
+  const lastSyncedSeedRef = useRef(initialQuery ?? "");
+  useEffect(() => {
+    if (initialQuery !== undefined && initialQuery !== lastSyncedSeedRef.current) {
+      lastSyncedSeedRef.current = initialQuery;
+      setQ(initialQuery);
+    }
+  }, [initialQuery]);
   const navigate = useNavigate();
   const list = useMemo(() => {
     if (!q.trim()) return [];

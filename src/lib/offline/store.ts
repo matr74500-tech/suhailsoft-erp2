@@ -68,6 +68,12 @@ function isPendingItem(value: unknown): value is PendingItem {
   );
 }
 
+function notifyQueueChanged() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("offline-rpc-queue-changed"));
+  }
+}
+
 export function addToQueue<T extends TableName>(table: T, data: TablesInsert<T>) {
   const queue = getQueue();
   queue.push({
@@ -77,14 +83,17 @@ export function addToQueue<T extends TableName>(table: T, data: TablesInsert<T>)
     createdAt: Date.now(),
   });
   localStorage.setItem(KEY, JSON.stringify(queue));
+  notifyQueueChanged();
   return queue.length;
 }
 
 export function clearQueue() {
   localStorage.removeItem(KEY);
+  notifyQueueChanged();
 }
 
 export function removeFromQueue(id: string) {
   const queue = getQueue().filter((x) => x.id !== id);
   localStorage.setItem(KEY, JSON.stringify(queue));
+  notifyQueueChanged();
 }

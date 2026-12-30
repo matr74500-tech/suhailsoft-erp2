@@ -1090,12 +1090,12 @@ function AdminInventoryPage() {
 
       {/* Edit Dialog */}
       <Dialog open={!!editingProduct} onOpenChange={(v) => !v && closeEdit()}>
-        <DialogContent className="max-w-4xl max-h-[90vh]">
-          <DialogHeader>
+        <DialogContent className="flex max-w-4xl max-h-[min(88dvh,calc(100dvh-1.5rem))] flex-col gap-0 overflow-hidden p-0">
+          <DialogHeader className="shrink-0 border-b px-5 py-4">
             <DialogTitle>{t("editProductTitle")}</DialogTitle>
           </DialogHeader>
-          <div className="p-4">
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 max-h-[65vh] overflow-y-auto">
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
               {REQUIRED_FIELDS.map((field) => (
                 <div key={field.key} className="space-y-1">
                   <Label>

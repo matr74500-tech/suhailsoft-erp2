@@ -101,6 +101,58 @@ async function performSync(): Promise<{
   };
 }
 
+export async function syncMainQueueItem(id: string): Promise<{ ok: boolean; error?: string }> {
+  const { data: authData } = await supabase.auth.getSession();
+  if (!authData.session) return { ok: false, error: "سجّل الدخول أولًا لإتمام المزامنة" };
+  const item = getQueue().find((entry) => entry.id === id);
+  if (!item) return { ok: true };
+  try {
+    const { error } = await supabase.from(item.table).insert(item.data as never);
+    if (error) return { ok: false, error: error.message };
+    removeFromQueue(item.id);
+    if (typeof window !== "undefined") window.dispatchEvent(new Event(RPC_QUEUE_CHANGED));
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: errorMessage(error) };
+  }
+}
+
+export function removeMainQueueItem(id: string): void {
+  removeFromQueue(id);
+}
+
+export async function triggerSyncNow(): Promise<{
+  rpcSynced: number;
+  rpcRemaining: number;
+  rpcErrors: string[];
+  mainSynced: number;
+  mainRemaining: number;
+  mainErrors: string[];
+}> {
+  if (!navigator.onLine) {
+    return {
+      rpcSynced: 0,
+      rpcRemaining: (await getRpcQueue()).length,
+      rpcErrors: ["لا يوجد اتصال بالإنترنت حاليًا"],
+      mainSynced: 0,
+      mainRemaining: getQueue().length,
+      mainErrors: [],
+    };
+  }
+  syncState.isSyncing = true;
+  notifyListeners();
+  try {
+    const result = await performSync();
+    syncState.lastSyncAt = Date.now();
+    const hasErrors = result.rpcErrors.length > 0 || result.mainErrors.length > 0;
+    syncState.consecutiveFailures = hasErrors ? syncState.consecutiveFailures + 1 : 0;
+    return result;
+  } finally {
+    syncState.isSyncing = false;
+    notifyListeners();
+  }
+}
+
 export async function triggerSync(): Promise<void> {
   if (syncState.isSyncing) return;
   if (!navigator.onLine) return;

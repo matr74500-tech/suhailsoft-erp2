@@ -59,6 +59,7 @@ export const OFFLINE_ENTRY_POINTS = [
   "/settings_establishment",
   "/settings/email-sms-notifications",
   "/settings/whatsapp-notifications",
+  "/settings/sync-center",
   "/sales_settings",
   "/scanner_settings",
   "/share_settings",

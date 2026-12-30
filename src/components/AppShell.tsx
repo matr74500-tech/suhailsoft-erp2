@@ -50,6 +50,11 @@ import {
 } from "@/lib/app-sections";
 import { useRecentPages } from "@/hooks/use-recent-pages";
 import { cn } from "@/lib/utils";
+import {
+  isCapturableSearchKey,
+  isEditableElement,
+  hasOpenOverlayDialog,
+} from "@/lib/keyboard-capture";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { ThemeDensityCustomizer } from "@/components/ThemeDensityCustomizer";
 import { useTranslation } from "@/lib/i18n";
@@ -85,7 +90,7 @@ interface AppShellProps {
   requiredRoles?: Role[];
   roles?: string[];
   children: ReactNode;
-  searchContent?: (close: () => void) => ReactNode;
+  searchContent?: (close: () => void, initialQuery?: string) => ReactNode;
 }
 
 export function AppShellFn(props: AppShellProps) {
@@ -96,6 +101,18 @@ export function AppShellFn(props: AppShellProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchInitialQuery, setSearchInitialQuery] = useState("");
+  const pendingSearchSeedRef = useRef("");
+  const searchOpenRef = useRef(searchOpen);
+  searchOpenRef.current = searchOpen;
+
+  const handleSearchOpenChange = (open: boolean) => {
+    setSearchOpen(open);
+    if (!open) {
+      pendingSearchSeedRef.current = "";
+      setSearchInitialQuery("");
+    }
+  };
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [wipeLocal, setWipeLocal] = useState(true);
   const [navOpen, setNavOpen] = useState(false);
@@ -233,6 +250,67 @@ export function AppShellFn(props: AppShellProps) {
     return () => window.removeEventListener("keydown", onGlobalKey);
   }, [navOpen, navigate, canPage]);
 
+  // On Home page (/), typing or scanning a barcode automatically opens and feeds Global Search.
+  const canOpenGlobalSearch = Boolean(searchContent || canPage("inventory"));
+  const homeAutoSearchEnabled = location.pathname === "/" && canOpenGlobalSearch;
+  useEffect(() => {
+    if (!homeAutoSearchEnabled) return;
+    const onHomeAutoCapture = (e: KeyboardEvent) => {
+      if (e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (!searchOpenRef.current) {
+        if (
+          shortcutsOpen ||
+          navOpen ||
+          notificationsOpen ||
+          logoutOpen ||
+          branchMenuOpen ||
+          hasOpenOverlayDialog()
+        ) {
+          return;
+        }
+        if (isEditableElement(e.target)) return;
+        if (e.key === "F8") {
+          e.preventDefault();
+          pendingSearchSeedRef.current = "";
+          setSearchInitialQuery("");
+          setSearchOpen(true);
+          return;
+        }
+        if (isCapturableSearchKey(e)) {
+          e.preventDefault();
+          pendingSearchSeedRef.current = e.key;
+          setSearchInitialQuery(e.key);
+          setSearchOpen(true);
+        }
+        return;
+      }
+
+      // While the search dialog is still mounting its input, buffer fast scanner bursts.
+      const mountedSearchInput = document.querySelector(
+        '[aria-label="ابحث في النظام"], [placeholder="اسم، كود، أو باركود…"]',
+      );
+      if (mountedSearchInput || isEditableElement(e.target)) return;
+      if (e.key === "F8" || e.key === "Enter") {
+        e.preventDefault();
+        return;
+      }
+      if (isCapturableSearchKey(e) && pendingSearchSeedRef.current.length < 100) {
+        e.preventDefault();
+        pendingSearchSeedRef.current += e.key;
+        setSearchInitialQuery(pendingSearchSeedRef.current);
+      }
+    };
+    window.addEventListener("keydown", onHomeAutoCapture, true);
+    return () => window.removeEventListener("keydown", onHomeAutoCapture, true);
+  }, [
+    homeAutoSearchEnabled,
+    shortcutsOpen,
+    navOpen,
+    notificationsOpen,
+    logoutOpen,
+    branchMenuOpen,
+  ]);
+
   useEffect(() => {
     let mounted = true;
     const loadBranches = async () => {
@@ -342,7 +420,7 @@ export function AppShellFn(props: AppShellProps) {
     location.pathname === "/sales/invoice";
 
   return (
-    <div dir={dir} className="min-h-dvh overflow-x-clip bg-background print:block lg:flex">
+    <div dir={dir} className="min-h-dvh w-full overflow-x-clip bg-background print:block lg:flex">
       {/* Mobile Drawer Backdrop */}
       <div
         className={`no-print fixed inset-0 z-50 bg-scrim backdrop-blur-xs transition-opacity duration-200 print:hidden lg:hidden ${
@@ -763,7 +841,7 @@ export function AppShellFn(props: AppShellProps) {
               {(searchContent || canPage("inventory")) && (
                 <Button
                   variant="ghost"
-                  onClick={() => setSearchOpen(true)}
+                  onClick={() => handleSearchOpenChange(true)}
                   aria-label={searchLabel}
                   title={`${searchLabel} (⌘K)`}
                   className="size-9 shrink-0 rounded-lg border border-border/80 bg-muted/45 p-0 text-primary shadow-none transition-colors hover:border-primary/45 hover:bg-card hover:text-primary sm:w-auto sm:gap-2 sm:px-2.5 md:min-w-[140px] md:justify-between"
@@ -772,6 +850,25 @@ export function AppShellFn(props: AppShellProps) {
                   <kbd className="hidden shrink-0 rounded border border-border bg-card px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground sm:inline">
                     ⌘K
                   </kbd>
+                </Button>
+              )}
+
+              {canPage("cash") && (
+                <Button
+                  asChild
+                  variant={location.pathname === "/cash" ? "secondary" : "ghost"}
+                  size="sm"
+                  className="h-9 shrink-0 gap-1.5 rounded-lg border border-border/70 bg-muted/35 px-2 text-xs font-semibold text-foreground/90 transition-colors hover:border-primary/40 hover:bg-card hover:text-primary"
+                  title="بداية الوردية / تبديل المستلم ومطابقة الصندوق"
+                >
+                  <Link
+                    to="/cash"
+                    hash="shift-handover"
+                    aria-label="بداية الوردية / تبديل المستلم ومطابقة الصندوق"
+                  >
+                    <Wallet className="size-4 shrink-0 text-primary" aria-hidden="true" />
+                    <span className="hidden xl:inline">الوردية والصندوق</span>
+                  </Link>
                 </Button>
               )}
 
@@ -935,27 +1032,34 @@ export function AppShellFn(props: AppShellProps) {
             )}
         </div>
 
-        <main className="app-workspace mx-auto w-full max-w-[1600px] flex-1 p-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:p-4 sm:pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:p-5 md:pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-5 print:max-w-none print:p-0">
+        <main className="app-workspace w-full flex-1 p-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] sm:p-4 sm:pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:p-5 md:pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-5 print:max-w-none print:p-0">
           <OfflineQueue />
           {canPage("alerts") && <LowStockWatcher />}
           {searchOpen &&
             (searchContent ? (
-              <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
-                <DialogContent className="max-w-2xl" aria-describedby={undefined}>
+              <Dialog open={searchOpen} onOpenChange={handleSearchOpenChange}>
+                <DialogContent
+                  className="max-w-2xl max-h-[min(88dvh,calc(100dvh-1.5rem))] overflow-y-auto"
+                  aria-describedby={undefined}
+                >
                   <DialogHeader>
                     <DialogTitle>{searchLabel}</DialogTitle>
                   </DialogHeader>
-                  {searchContent(() => setSearchOpen(false))}
+                  {searchContent(() => handleSearchOpenChange(false), searchInitialQuery)}
                 </DialogContent>
               </Dialog>
             ) : (
-              <GlobalSearch open={searchOpen} onOpenChange={setSearchOpen} />
+              <GlobalSearch
+                open={searchOpen}
+                onOpenChange={handleSearchOpenChange}
+                initialQuery={searchInitialQuery}
+              />
             ))}
           <CommandPalette />
           <NotificationDrawer open={notificationsOpen} onOpenChange={setNotificationsOpen} />
           {shortcutsOpen && (
             <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
-              <DialogContent className="max-h-[80vh] max-w-2xl overflow-auto">
+              <DialogContent className="max-h-[min(88dvh,calc(100dvh-1.5rem))] max-w-2xl overflow-y-auto">
                 <DialogHeader>
                   <DialogTitle>اختصارات لوحة المفاتيح</DialogTitle>
                 </DialogHeader>

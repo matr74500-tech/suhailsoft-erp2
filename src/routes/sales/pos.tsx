@@ -16,6 +16,7 @@ import { PriceTierHint } from "@/components/PriceTierHint";
 import { CalculatorPad, CustomerSelector } from "@/components/sales/PosHelpers";
 import { NewSalesCustomerDialog } from "@/components/NewSalesCustomerDialog";
 import { usePrefixedBarcode } from "@/hooks/use-prefixed-barcode";
+import { useAutoFocusSearch } from "@/hooks/use-auto-focus-search";
 import { shareInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
 import { shareInvoiceImage } from "@/lib/invoice-image";
 import { invoiceLocation } from "@/lib/invoice-location";
@@ -36,11 +37,13 @@ import {
   saveSaleDraft,
 } from "@/lib/sales-documents";
 import { shareTextOrFile } from "@/lib/share";
+import { buildDocumentShareText, extractDocumentBranding } from "@/lib/document-branding";
 import {
-  buildDocumentShareText,
-  extractDocumentBranding,
-  renderBrandedThermalReceiptHtml,
-} from "@/lib/document-branding";
+  buildStyledThermalReceiptHtml,
+  executeDirectPrint,
+  useScreenDirectPrint,
+} from "@/lib/direct-print";
+import { DirectPrintBar } from "@/components/sales/DirectPrintBar";
 import { useState, useEffect, useRef, useCallback, useMemo, useEffectEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -211,6 +214,7 @@ function POSPage() {
 
 function POSScreen() {
   const { canPage, canAction, canField, session } = useAuth();
+  const directPrint = useScreenDirectPrint("pos", session?.user.id);
   const unconfirmed = useUnconfirmedSales(session?.user.id);
   const isCurrentSaleOwner = useActiveSaleOwner(session?.user.id);
   const user = session?.user;
@@ -709,7 +713,7 @@ function POSScreen() {
     }
   }
 
-  async function postSale(printAfterPosting = true) {
+  async function postSale(printAfterPosting = directPrint.config.autoPrint) {
     if (unconfirmed.invoiceIds.length) {
       toast.error("تحقق من الفواتير التي لم تُؤكد قبل ترحيل بيع جديد");
       return;
@@ -965,12 +969,7 @@ function POSScreen() {
     }
   }
 
-  function printReceipt(invoiceId: string, number: string) {
-    const win = window.open("", "_blank", "width=340,height=660");
-    if (!win) {
-      toast.error("تعذر فتح نافذة الطباعة؛ السماح بالنوافذ المنبثقة لهذا الموقع");
-      return;
-    }
+  function printReceipt(_invoiceId: string, number: string) {
     const branding = extractDocumentBranding(settings, "فاتورة مبيعات");
     const payLabel =
       paymentMethod === "cash"
@@ -996,16 +995,12 @@ function POSScreen() {
               ? [{ label: "المدفوع للفاتورة", value: displayTotals.total.toFixed(2) }]
               : []),
           ];
-    const receiptHtml = renderBrandedThermalReceiptHtml({
-      title: "فاتورة مبيعات",
-      number,
-      customer: selectedCustomer?.name || "نقدي",
-      branding,
-      items: effectiveCart.map((i) => ({
-        name: i.product.name,
-        quantity: i.qty,
-        total: i.price * i.qty,
-        location: canField("shelf")
+    const items = effectiveCart.map((i) => ({
+      name: i.product.name,
+      quantity: i.qty,
+      total: i.price * i.qty,
+      location:
+        canField("shelf") && directPrint.config.showLocation
           ? (invoiceLocation(
               i.product,
               i.warehouseId,
@@ -1015,20 +1010,44 @@ function POSScreen() {
               canField("quantity"),
             ) ?? "—")
           : null,
-        note: i.note || null,
-      })),
-      totals: [
-        { label: "المجموع", value: displayTotals.subtotal.toFixed(2) },
-        ...(displayTotals.discount > 0
-          ? [{ label: "الخصم", value: `-${displayTotals.discount.toFixed(2)}` }]
-          : []),
-        { label: `ضريبة (${taxRate}%)`, value: displayTotals.tax.toFixed(2) },
-        { label: "الإجمالي", value: displayTotals.total.toFixed(2), bold: true },
-      ],
-      paymentLines,
+      note: i.note || null,
+    }));
+    const receiptHtml = buildStyledThermalReceiptHtml(
+      {
+        title: "فاتورة مبيعات",
+        number,
+        customer: selectedCustomer?.name || "نقدي",
+        branding,
+        items,
+        totals: [
+          { label: "المجموع", value: displayTotals.subtotal.toFixed(2) },
+          ...(displayTotals.discount > 0
+            ? [{ label: "الخصم", value: `-${displayTotals.discount.toFixed(2)}` }]
+            : []),
+          { label: `ضريبة (${taxRate}%)`, value: displayTotals.tax.toFixed(2) },
+          { label: "الإجمالي", value: displayTotals.total.toFixed(2), bold: true },
+        ],
+        paymentLines,
+      },
+      directPrint.config,
+      session?.user.email?.split("@")[0] ?? null,
+    );
+    void executeDirectPrint({
+      config: directPrint.config,
+      html: receiptHtml,
+      escPos: {
+        shopName: branding.businessName,
+        title: "POS Sale",
+        number,
+        customer: selectedCustomer?.name || "Cash",
+        lines: items.map((i) => ({ name: i.name, qty: i.quantity, total: i.total })),
+        totalLabel: "Total",
+        totalValue: displayTotals.total.toFixed(2),
+        footer: directPrint.config.footerNote || branding.marketingSlogan || "Thank you",
+      },
+      onPopupBlocked: () =>
+        toast.error("تعذر فتح نافذة الطباعة؛ السماح بالنوافذ المنبثقة لهذا الموقع"),
     });
-    win.document.write(receiptHtml);
-    win.document.close();
   }
 
   const scanMode = useScannerSettings("/sales");
@@ -1055,6 +1074,26 @@ function POSScreen() {
     [barcodeInputRef, receivedInputRef],
     handleBarcodeScan,
   );
+
+  useAutoFocusSearch({
+    enabled:
+      !showCustomerDialog &&
+      !showNewCustomerDialog &&
+      !showCalculator &&
+      !showHoldDialog &&
+      !showMultiplierDialog &&
+      !showPayment,
+    inputRef: barcodeInputRef,
+    value: searchQuery,
+    onChange: (val) => {
+      setSearchQuery(val);
+      setProductPage(1);
+    },
+    ignoredKeys: ["*"],
+    onF8Scan: (code) => {
+      void handleBarcodeScan(code);
+    },
+  });
 
   function switchPriceTier(direction: "next" | "prev" = "next") {
     const nextTier = cyclePriceTier(activeTier, direction);
@@ -1292,6 +1331,11 @@ function POSScreen() {
                   <Grid className="size-3.5" />
                 </Button>
               </div>
+              <DirectPrintBar
+                screen="pos"
+                userId={session?.user.id}
+                branding={extractDocumentBranding(settings, "فاتورة مبيعات")}
+              />
             </>
           }
         />

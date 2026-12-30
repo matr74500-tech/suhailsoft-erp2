@@ -180,6 +180,7 @@ const PRIMARY_IDS = [
   "pos",
   "quick",
   "invoice",
+  "cash-shift",
   "receipt",
   "payment",
   "journal",
@@ -313,6 +314,7 @@ function ShortcutTile({
     <Link
       to={item.to}
       search={{ view: "pos", voucher: undefined, q: undefined, ...item.search }}
+      {...(item.hash ? { hash: item.hash } : {})}
       className={cn(
         "group relative flex min-h-[92px] flex-col justify-between gap-3 rounded-xl border border-border bg-card p-3.5 transition-[transform,border-color,background-color] duration-150 ease-out hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
         visual.cardHover,
@@ -378,6 +380,7 @@ function Dashboard() {
   const customersAllowed = canPage("customers");
   const returnsAllowed = canPage("returns");
   const expensesAllowed = canPage("expenses");
+  const cashAllowed = canPage("cash");
   const statementsAllowed = canPage("account_statements");
   const canQuantity = canField("quantity");
   const canShortages = inventoryAllowed && canQuantity && canField("reorder_level");
@@ -568,7 +571,7 @@ function Dashboard() {
   return (
     <AppShell
       title="الرئيسية"
-      searchContent={(close) => (
+      searchContent={(close, initialQuery) => (
         <DashboardSearch
           key={session?.user.id ?? "local"}
           shortcuts={shortcuts}
@@ -580,6 +583,7 @@ function Dashboard() {
           canPage={canPage}
           canField={canField}
           onNavigate={close}
+          {...(initialQuery !== undefined ? { initialQuery } : {})}
         />
       )}
     >
@@ -594,7 +598,7 @@ function Dashboard() {
             aria-label="إجراءات سريعة"
             className="flex flex-col gap-3 border-b border-border bg-muted/20 p-4 sm:p-5"
           >
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
                 <h2 className="font-display text-base font-bold text-foreground sm:text-lg">
                   العمليات السريعة
@@ -603,22 +607,42 @@ function Dashboard() {
                   وصول مباشر إلى أكثر الإجراءات استخدامًا خلال اليوم
                 </p>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="lg"
-                onClick={() => void refresh()}
-                disabled={refreshing}
-                aria-label={refreshing ? "جارٍ تحديث البيانات" : "تحديث البيانات"}
-                title={refreshing ? "جارٍ التحديث…" : "تحديث البيانات"}
-                className="h-11 shrink-0 gap-2 whitespace-nowrap rounded-xl border-border bg-card px-4 text-sm font-bold text-foreground shadow-none transition-[transform,border-color,background-color] duration-150 hover:border-primary/45 hover:bg-secondary/50 hover:text-primary active:scale-[0.98]"
-              >
-                <RefreshCw
-                  className={cn("size-4 shrink-0", refreshing && "animate-spin")}
-                  aria-hidden="true"
-                />
-                <span className="hidden sm:inline">{refreshing ? "جارٍ التحديث…" : "تحديث"}</span>
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                {cashAllowed && (
+                  <Button
+                    asChild
+                    variant="outline"
+                    size="lg"
+                    className="h-11 shrink-0 gap-2 whitespace-nowrap rounded-xl border-success/40 bg-success-soft px-3.5 text-sm font-bold text-success shadow-none transition-[transform,border-color,background-color] duration-150 hover:border-success hover:bg-success hover:text-success-foreground active:scale-[0.98]"
+                  >
+                    <Link
+                      to="/cash"
+                      hash="shift-handover"
+                      aria-label="بداية الوردية / تبديل المستلم وجرد الصندوق"
+                      title="الانتقال إلى بداية الوردية، استلام/تسليم المناوبة، وتحديد السيولة الموجودة في الصندوق"
+                    >
+                      <Wallet className="size-4 shrink-0" aria-hidden="true" />
+                      <span>بداية الوردية / تبديل المستلم</span>
+                    </Link>
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  onClick={() => void refresh()}
+                  disabled={refreshing}
+                  aria-label={refreshing ? "جارٍ تحديث البيانات" : "تحديث البيانات"}
+                  title={refreshing ? "جارٍ التحديث…" : "تحديث البيانات"}
+                  className="h-11 shrink-0 gap-2 whitespace-nowrap rounded-xl border-border bg-card px-4 text-sm font-bold text-foreground shadow-none transition-[transform,border-color,background-color] duration-150 hover:border-primary/45 hover:bg-secondary/50 hover:text-primary active:scale-[0.98]"
+                >
+                  <RefreshCw
+                    className={cn("size-4 shrink-0", refreshing && "animate-spin")}
+                    aria-hidden="true"
+                  />
+                  <span className="hidden sm:inline">{refreshing ? "جارٍ التحديث…" : "تحديث"}</span>
+                </Button>
+              </div>
             </div>
 
             <nav

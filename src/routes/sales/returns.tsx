@@ -1,5 +1,5 @@
 import { useConfirmDialog } from "@/components/ConfirmDialog";
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   Search,
@@ -46,6 +46,7 @@ import { useInventory, type Product } from "@/hooks/use-inventory";
 import { todayISO, useDefaultTodayDate, useSystemTimezone } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { useAuth } from "@/lib/use-auth";
+import { useAutoFocusSearch } from "@/hooks/use-auto-focus-search";
 import { findByCode, PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
@@ -83,7 +84,13 @@ import {
   TableFooter,
 } from "@/components/ui/table";
 import { cn, errorMessage } from "@/lib/utils";
-import { extractDocumentBranding, renderBrandedA4DocumentHtml } from "@/lib/document-branding";
+import { extractDocumentBranding } from "@/lib/document-branding";
+import {
+  buildStyledSalesDocumentHtml,
+  executeDirectPrint,
+  useScreenDirectPrint,
+} from "@/lib/direct-print";
+import { DirectPrintBar } from "@/components/sales/DirectPrintBar";
 import { formatCurrency, formatNumber } from "@/lib/arabic";
 
 export const Route = createFileRoute("/sales/returns")({
@@ -140,7 +147,8 @@ const RETURN_REASONS = [
 ] as const;
 
 function SalesReturnsPage() {
-  const { canAction, can } = useAuth();
+  const { canAction, can, session } = useAuth();
+  const directPrint = useScreenDirectPrint("returns", session?.user.id);
   const isAdmin = can("admin");
   const { products: inventoryProducts, settings } = useInventory();
   const tz = useSystemTimezone();
@@ -161,6 +169,7 @@ function SalesReturnsPage() {
   >("defective");
   const [notes, setNotes] = useState("");
   const [referenceNo, setReferenceNo] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [showInvoiceSearch, setShowInvoiceSearch] = useState(false);
   const [showProductSearch, setShowProductSearch] = useState(false);
@@ -171,6 +180,17 @@ function SalesReturnsPage() {
   const [returnId, setReturnId] = useState<string | null>(null);
   const [returnNumber, setReturnNumber] = useState<string>("");
   const [showCustomerDialog, setShowCustomerDialog] = useState(false);
+
+  useAutoFocusSearch({
+    enabled: !showProductSearch && !showInvoiceSearch && !showCustomerDialog,
+    inputRef: searchInputRef,
+    value: searchQuery,
+    onChange: (val) => {
+      setSearchQuery(val);
+      setShowInvoiceSearch(Boolean(selectedCustomer));
+      setShowProductSearch(!selectedCustomer && isAdmin);
+    },
+  });
 
   useEffect(() => {
     setProducts(inventoryProducts);
@@ -491,7 +511,7 @@ function SalesReturnsPage() {
       setReturnId(retId);
       setReturnNumber(retNum);
       toast.success(`تم ترحيل المرتجع - #${retNum}`);
-      printReturn(retId!, retNum!);
+      if (directPrint.config.autoPrint) printReturn(retId!, retNum!);
       resetForm();
     } catch (e: unknown) {
       toast.error(errorMessage(e));
@@ -500,67 +520,94 @@ function SalesReturnsPage() {
     }
   }
 
-  function printReturn(retId: string, num: string) {
-    const win = window.open("", "_blank", "width=840,height=1020");
-    if (!win) return;
+  function printReturn(_retId: string, num: string) {
     const branding = extractDocumentBranding(settings, "إشعار مرتجع مبيعات");
     const reasonLabel = RETURN_REASONS.find((r) => r.value === returnReason)?.label || returnReason;
-    const html = renderBrandedA4DocumentHtml({
-      title: "إشعار مرتجع مبيعات",
-      number: num,
-      statusLabel: reasonLabel,
-      accent: "crimson",
-      branding,
-      metaItems: [
-        { label: "العميل", value: selectedCustomer?.name || "نقدي" },
-        { label: "المندوب", value: reps.find((r) => r.id === selectedRep)?.name || "—" },
-        {
-          label: "المستودع",
-          value: warehouses.find((w) => w.id === selectedWarehouse)?.name || "—",
-        },
-        { label: "تاريخ المرتجع", value: invoiceDate },
-        { label: "سبب الإرجاع", value: reasonLabel },
-        {
-          label: "فاتورة أصلية",
-          value:
-            selectedInvoice?.number != null
-              ? String(selectedInvoice.number)
-              : "بدون فاتورة / متعددة",
-        },
-      ],
-      columns: [
-        { label: "#", align: "center" },
-        { label: "الصنف", align: "right" },
-        { label: "الوحدة", align: "center" },
-        { label: "الكمية", align: "center" },
-        { label: "السعر", align: "left" },
-        { label: "خصم%", align: "center" },
-        { label: "خصم", align: "left" },
-        { label: "الإجمالي", align: "left" },
-      ],
-      rows: cart.map((item, idx) => [
-        idx + 1,
-        item.note ? `${item.product.name}\n${item.note}` : item.product.name,
-        item.unitName,
-        item.qty,
-        item.price.toFixed(2),
-        `${item.lineDiscountPct}%`,
-        item.lineDiscountYER.toFixed(2),
-        (item.price * item.qty - item.lineDiscountYER).toFixed(2),
-      ]),
-      totals: [
-        { label: "المجموع", value: totals.subtotal.toFixed(2) },
-        ...(totals.discount > 0
-          ? [{ label: "الخصم", value: `-${totals.discount.toFixed(2)}` }]
-          : []),
-        { label: "الضريبة (15%)", value: totals.tax.toFixed(2) },
-        { label: "إجمالي المرتجع", value: totals.total.toFixed(2), highlight: true },
-      ],
-      notes: notes || null,
-      signatures: ["توقيع مسؤول المرتجعات", "توقيع العميل"],
+    const html = buildStyledSalesDocumentHtml(
+      {
+        title: "إشعار مرتجع مبيعات",
+        number: num,
+        statusLabel: reasonLabel,
+        accent: "crimson",
+        branding,
+        metaItems: [
+          { label: "العميل", value: selectedCustomer?.name || "نقدي" },
+          { label: "المندوب", value: reps.find((r) => r.id === selectedRep)?.name || "—" },
+          {
+            label: "المستودع",
+            value: warehouses.find((w) => w.id === selectedWarehouse)?.name || "—",
+          },
+          { label: "تاريخ المرتجع", value: invoiceDate },
+          { label: "سبب الإرجاع", value: reasonLabel },
+          {
+            label: "فاتورة أصلية",
+            value:
+              selectedInvoice?.number != null
+                ? String(selectedInvoice.number)
+                : "بدون فاتورة / متعددة",
+          },
+        ],
+        columns: [
+          { label: "#", align: "center" },
+          { label: "الصنف", align: "right" },
+          { label: "الوحدة", align: "center" },
+          { label: "الكمية", align: "center" },
+          { label: "السعر", align: "left" },
+          { label: "خصم%", align: "center" },
+          { label: "خصم", align: "left" },
+          { label: "الإجمالي", align: "left" },
+        ],
+        rows: cart.map((item, idx) => [
+          idx + 1,
+          item.note ? `${item.product.name}\n${item.note}` : item.product.name,
+          item.unitName,
+          item.qty,
+          item.price.toFixed(2),
+          `${item.lineDiscountPct}%`,
+          item.lineDiscountYER.toFixed(2),
+          (item.price * item.qty - item.lineDiscountYER).toFixed(2),
+        ]),
+        totals: [
+          { label: "المجموع", value: totals.subtotal.toFixed(2) },
+          ...(totals.discount > 0
+            ? [{ label: "الخصم", value: `-${totals.discount.toFixed(2)}` }]
+            : []),
+          { label: "الضريبة (15%)", value: totals.tax.toFixed(2) },
+          { label: "إجمالي المرتجع", value: totals.total.toFixed(2), highlight: true },
+        ],
+        notes: notes || null,
+        signatures: ["توقيع مسؤول المرتجعات", "توقيع العميل"],
+        thermalItems: cart.map((item) => ({
+          name: item.product.name,
+          quantity: item.qty,
+          total: item.price * item.qty - item.lineDiscountYER,
+          note: item.note || null,
+        })),
+        customerName: selectedCustomer?.name || "نقدي",
+        cashierName: session?.user.email?.split("@")[0] ?? null,
+      },
+      directPrint.config,
+    );
+    void executeDirectPrint({
+      config: directPrint.config,
+      html,
+      escPos: {
+        shopName: branding.businessName,
+        title: "Sales Return",
+        number: num,
+        customer: selectedCustomer?.name || "Cash",
+        lines: cart.map((item) => ({
+          name: item.product.name,
+          qty: item.qty,
+          total: item.price * item.qty - item.lineDiscountYER,
+        })),
+        totalLabel: "Return Total",
+        totalValue: totals.total.toFixed(2),
+        footer: directPrint.config.footerNote || branding.marketingSlogan || "Thank you",
+      },
+      onPopupBlocked: () =>
+        toast.error("تعذر فتح نافذة الطباعة؛ فعّل الطباعة المباشرة أو اسمح بالنوافذ المنبثقة"),
     });
-    win.document.write(html);
-    win.document.close();
   }
 
   function resetForm() {
@@ -622,9 +669,15 @@ function SalesReturnsPage() {
               onClick={postAndPrint}
               disabled={isPosting || cart.length === 0}
             >
-              <CheckCircle2 className="size-3.5" /> ترحيل وطباعة
+              <CheckCircle2 className="size-3.5" />{" "}
+              {directPrint.config.autoPrint ? "ترحيل وطباعة" : "ترحيل"}
             </Button>
           </div>
+          <DirectPrintBar
+            screen="returns"
+            userId={session?.user.id}
+            branding={extractDocumentBranding(settings, "إشعار مرتجع مبيعات")}
+          />
         </header>
         <main className="flex-1 overflow-auto p-3">
           <div className="grid gap-3 lg:grid-cols-3">
@@ -755,6 +808,7 @@ function SalesReturnsPage() {
                   <CardTitle className="text-lg">بنود المرتجع</CardTitle>
                   <div className="flex flex-wrap gap-2 w-full xl:w-auto">
                     <Input
+                      ref={searchInputRef}
                       placeholder="بحث صنف أو فاتورة..."
                       value={searchQuery}
                       onChange={(e) => {

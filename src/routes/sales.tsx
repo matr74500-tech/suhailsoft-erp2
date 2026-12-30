@@ -9,11 +9,19 @@ import {
   SalePostingOutcomeUnknownError,
 } from "@/lib/sales-documents";
 import { usePrefixedBarcode } from "@/hooks/use-prefixed-barcode";
+import { useAutoFocusSearch } from "@/hooks/use-auto-focus-search";
 import { SaleLineWarehouse } from "@/components/SaleLineWarehouse";
 import { shelfLocation } from "@/lib/shelf-location";
 import { catalogMatcher } from "@/lib/catalog-search";
 import { availableProductsFirst } from "@/lib/sales-product-order";
 import { resolveDocumentFontStacks } from "@/lib/typography";
+import { extractDocumentBranding } from "@/lib/document-branding";
+import {
+  buildStyledSalesDocumentHtml,
+  executeDirectPrint,
+  useScreenDirectPrint,
+} from "@/lib/direct-print";
+import { DirectPrintBar } from "@/components/sales/DirectPrintBar";
 import {
   useState,
   useRef,
@@ -183,6 +191,7 @@ function SalesPage() {
 
 function SalesScreen() {
   const { canAction, canField, canPage, session } = useAuth();
+  const directPrint = useScreenDirectPrint("sales", session?.user.id);
   const { confirmAction, confirmDialog } = useConfirmDialog();
   const unconfirmed = useUnconfirmedSales(session?.user.id);
   const isCurrentSaleOwner = useActiveSaleOwner(session?.user.id);
@@ -581,7 +590,7 @@ function SalesScreen() {
   }
 
   const switchPriceTierEvent = useEffectEvent(switchPriceTier);
-  const postSaleWithoutPrintEvent = useEffectEvent(() => postCurrentSale());
+  const postSaleWithoutPrintEvent = useEffectEvent(() => postCurrentSale(false));
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.target instanceof Element && event.target.closest("[data-service-order-dialog]"))
@@ -790,6 +799,19 @@ function SalesScreen() {
   );
 
   usePrefixedBarcode(!customerDialogOpen && !busy, [salesSearchRef, receivedInputRef], onScan);
+
+  useAutoFocusSearch({
+    enabled: !customerDialogOpen && !busy,
+    inputRef: salesSearchRef,
+    value: q,
+    onChange: (val) => {
+      setQ(val);
+      setShowSearchDropdown(Boolean(val.trim()));
+    },
+    onF8Scan: (code) => {
+      void onScan(code);
+    },
+  });
 
   function updateCartItem(index: number, patch: Partial<CartItem>) {
     setCart((items) => items.map((item, i) => (i === index ? { ...item, ...patch } : item)));
@@ -1165,7 +1187,107 @@ function SalesScreen() {
     }
   }
 
-  async function postDraft(id: string) {
+  function printCurrentDocument(docNum?: string) {
+    const branding = extractDocumentBranding(settings, "فاتورة مبيعات");
+    const cust = customers.find((c) => c.id === customerId);
+    const num = docNum || (draftId ? draftId.slice(0, 8) : "معاينة");
+    const showShelf = canField("shelf") && directPrint.config.showLocation;
+    const html = buildStyledSalesDocumentHtml(
+      {
+        title: "فاتورة مبيعات",
+        number: num,
+        accent: "navy",
+        branding,
+        metaItems: [
+          { label: "العميل", value: cust?.name || "نقدي" },
+          { label: "الدفع", value: paymentMethod },
+          { label: "التاريخ", value: documentDate },
+        ],
+        columns: [
+          { label: "#", align: "center" },
+          { label: "الصنف", align: "right" },
+          { label: "المستودع", align: "right" },
+          ...(showShelf ? [{ label: "الرف", align: "center" as const }] : []),
+          { label: "الكمية", align: "center" },
+          { label: "السعر", align: "left" },
+          { label: "الإجمالي", align: "left" },
+        ],
+        rows: effectiveCart.map((item, idx) => [
+          idx + 1,
+          item.product.name,
+          warehouses.find((w) => w.id === (item.warehouseId || warehouse))?.name ?? "—",
+          ...(showShelf
+            ? [
+                shelfLocation(
+                  item.product,
+                  item.warehouseId || warehouse,
+                  shelfStock,
+                  true,
+                  canField("quantity"),
+                ) ?? "—",
+              ]
+            : []),
+          item.qty,
+          item.price.toFixed(2),
+          (item.qty * item.price).toFixed(2),
+        ]),
+        totals: [
+          { label: "المجموع الفرعي", value: `${effectiveSubtotalYer.toFixed(2)} ر.ي` },
+          ...(effectiveDiscountYer > 0
+            ? [{ label: "الخصم", value: `-${effectiveDiscountYer.toFixed(2)} ر.ي` }]
+            : []),
+          ...(Number(tax || 0) > 0
+            ? [{ label: "الضريبة", value: `${Number(tax || 0).toFixed(2)} ر.ي` }]
+            : []),
+          {
+            label: "الإجمالي",
+            value: `${displayFinalAmount.toFixed(2)} ${currentCurrency?.code ?? currency}`,
+            highlight: true,
+          },
+        ],
+        thermalItems: effectiveCart.map((item) => ({
+          name: item.product.name,
+          quantity: item.qty,
+          total: item.qty * item.price,
+          location: showShelf
+            ? (shelfLocation(
+                item.product,
+                item.warehouseId || warehouse,
+                shelfStock,
+                true,
+                canField("quantity"),
+              ) ?? "—")
+            : null,
+          note: item.note || null,
+        })),
+        customerName: cust?.name || "نقدي",
+        cashierName: session?.user.email?.split("@")[0] ?? null,
+      },
+      directPrint.config,
+    );
+    void executeDirectPrint({
+      config: directPrint.config,
+      html,
+      escPos: {
+        shopName: branding.businessName,
+        title: "Sales Invoice",
+        number: num,
+        customer: cust?.name || "Cash",
+        lines: effectiveCart.map((item) => ({
+          name: item.product.name,
+          qty: item.qty,
+          total: item.qty * item.price,
+        })),
+        totalLabel: "Total",
+        totalValue: `${displayFinalAmount.toFixed(2)} ${currentCurrency?.code ?? currency}`,
+        footer: directPrint.config.footerNote || branding.marketingSlogan || "Thank you",
+      },
+      onPopupBlocked: () =>
+        toast.error("تعذر فتح نافذة الطباعة؛ فعّل الطباعة المباشرة أو اسمح بالنوافذ المنبثقة"),
+    });
+  }
+
+  async function postDraft(id: string, printAfterPosting = directPrint.config.autoPrint) {
     if (unconfirmed.invoiceIds.length) {
       toast.error("تحقق من الفواتير التي لم تُؤكد قبل ترحيل بيع جديد");
       return;
@@ -1185,6 +1307,9 @@ function SalesScreen() {
       if (result === "queued") {
         toast.success("تم حفظ طلب ترحيل الفاتورة محليًا للمزامنة");
         return;
+      }
+      if (printAfterPosting) {
+        printCurrentDocument(id.slice(0, 8));
       }
       toast.success("تم ترحيل الفاتورة وتحديث المخزون والصندوق");
       setDraftId(null);
@@ -1231,13 +1356,13 @@ function SalesScreen() {
     });
   }
 
-  async function postSavedDraft() {
+  async function postSavedDraft(printAfterPosting = directPrint.config.autoPrint) {
     if (!draftId || !receivedAmountIsValid()) return;
     if (!(await confirmInvoiceCashCustomerIfUnset())) return;
     setBusy(true);
     try {
       await assertSaleCanBeSaved(draftId);
-      if (isCurrentSaleOwner()) await postDraft(draftId);
+      if (isCurrentSaleOwner()) await postDraft(draftId, printAfterPosting);
     } catch (error) {
       if (isCurrentSaleOwner())
         toast.error(error instanceof Error ? error.message : "تعذّر التحقق من المزامنة");
@@ -1293,7 +1418,7 @@ function SalesScreen() {
     void postCurrentSale();
   }
 
-  async function postCurrentSale() {
+  async function postCurrentSale(printAfterPosting = directPrint.config.autoPrint) {
     if (
       busy ||
       rateMissing ||
@@ -1319,7 +1444,7 @@ function SalesScreen() {
     setBusy(true);
     try {
       const id = await saveDraft();
-      if (id && isCurrentSaleOwner()) await postDraft(id);
+      if (id && isCurrentSaleOwner()) await postDraft(id, printAfterPosting);
     } finally {
       setBusy(false);
     }
@@ -1656,10 +1781,17 @@ function SalesScreen() {
         dir="rtl"
         className="space-y-4"
       >
-        <TabsList className="grid w-full grid-cols-2 max-w-md">
-          <TabsTrigger value="pos">بيع سريع</TabsTrigger>
-          <TabsTrigger value="invoice">فاتورة مفصّلة</TabsTrigger>
-        </TabsList>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <TabsList className="grid w-full grid-cols-2 max-w-md">
+            <TabsTrigger value="pos">بيع سريع</TabsTrigger>
+            <TabsTrigger value="invoice">فاتورة مفصّلة</TabsTrigger>
+          </TabsList>
+          <DirectPrintBar
+            screen="sales"
+            userId={session?.user.id}
+            branding={extractDocumentBranding(settings, "فاتورة مبيعات")}
+          />
+        </div>
 
         <TabsContent value="pos" className="space-y-4">
           <QuickServiceButton source="quick" disabled={busy} />
@@ -2127,7 +2259,7 @@ function SalesScreen() {
                       variant="outline"
                       className="w-full"
                       disabled={busy || !canAction("sales.post")}
-                      onClick={postSavedDraft}
+                      onClick={() => void postSavedDraft()}
                     >
                       ترحيل المسودة
                     </Button>
@@ -2135,11 +2267,17 @@ function SalesScreen() {
                   <Button
                     className="w-full h-12 text-base font-bold bg-primary text-primary-foreground hover:bg-primary/90 shadow-lg"
                     disabled={busy || rateMissing || !cart.length || !canAction("sales.post")}
-                    onClick={postCurrentSale}
-                    title="حفظ وترحيل البيع بدون طباعة (F9)"
+                    onClick={() => void postCurrentSale()}
+                    title="حفظ وترحيل البيع (F9 بدون طباعة)"
                     aria-keyshortcuts="F9"
                   >
-                    <span>{busy ? "جاري الحفظ والترحيل..." : "حفظ وترحيل البيع"}</span>
+                    <span>
+                      {busy
+                        ? "جاري الحفظ والترحيل..."
+                        : directPrint.config.autoPrint
+                          ? "حفظ وترحيل وطباعة"
+                          : "حفظ وترحيل البيع"}
+                    </span>
                     {!busy && (
                       <kbd
                         aria-hidden="true"
@@ -2624,8 +2762,8 @@ function SalesScreen() {
                 />
                 <span>إظهار الشريحة على الفاتورة</span>
               </div>
-              <Button variant="outline" onClick={() => window.print()}>
-                <Printer className="size-4 me-1.5" /> طباعة حرارية
+              <Button variant="outline" onClick={() => printCurrentDocument()}>
+                <Printer className="size-4 me-1.5" /> طباعة
               </Button>
               <Button
                 variant="outline"
@@ -2637,19 +2775,21 @@ function SalesScreen() {
               {draftId && (
                 <Button
                   variant="outline"
-                  onClick={postSavedDraft}
+                  onClick={() => void postSavedDraft()}
                   disabled={busy || !canAction("sales.post")}
                 >
                   ترحيل المسودة
                 </Button>
               )}
               <Button
-                onClick={postCurrentSale}
+                onClick={() => void postCurrentSale()}
                 disabled={busy || rateMissing || !cart.length || !canAction("sales.post")}
-                title="حفظ وترحيل الفاتورة بدون طباعة (F9)"
+                title="حفظ وترحيل الفاتورة (F9 بدون طباعة)"
                 aria-keyshortcuts="F9"
               >
-                <span>حفظ وترحيل الفاتورة</span>
+                <span>
+                  {directPrint.config.autoPrint ? "حفظ وترحيل وطباعة" : "حفظ وترحيل الفاتورة"}
+                </span>
                 <kbd
                   aria-hidden="true"
                   className="ms-1 rounded border border-current/25 bg-background/20 px-1 py-0.5 font-mono text-[10px] leading-none"

@@ -81,7 +81,10 @@ export function PermissionEditor({
   ];
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent dir="rtl" className="max-w-3xl max-h-[90vh] overflow-y-auto">
+      <DialogContent
+        dir="rtl"
+        className="max-w-3xl max-h-[min(88dvh,calc(100dvh-1.5rem))] overflow-y-auto"
+      >
         <DialogHeader>
           <DialogTitle>صلاحيات {user.username}</DialogTitle>
         </DialogHeader>

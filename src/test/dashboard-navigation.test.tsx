@@ -88,6 +88,13 @@ it("renders top icon buttons, section tabs, direct shortcuts, and instant search
     "href",
     "/cash",
   );
+  expect(within(quickBar).getByText("بداية الوردية والمناوبة").closest("a")).toHaveAttribute(
+    "href",
+    "/cash",
+  );
+
+  const shiftShortcut = screen.getByRole("link", { name: /بداية الوردية \/ تبديل المستلم/ });
+  expect(shiftShortcut).toHaveAttribute("href", "/cash");
 
   const searchInput = within(quickBar).getByLabelText("تصفية الشاشات والعمليات");
   fireEvent.change(searchInput, { target: { value: "قائمة الدخل" } });

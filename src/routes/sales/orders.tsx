@@ -61,6 +61,7 @@ import { useInventory, type Product } from "@/hooks/use-inventory";
 import { todayISO, useDefaultTodayDate, useSystemTimezone } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { useAuth } from "@/lib/use-auth";
+import { useAutoFocusSearch } from "@/hooks/use-auto-focus-search";
 import { findByCode, PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
@@ -96,11 +97,13 @@ import {
 } from "@/components/ui/table";
 import { NewSalesCustomerDialog } from "@/components/NewSalesCustomerDialog";
 import { buildWhatsAppUrl } from "@/lib/share";
+import { buildDocumentShareText, extractDocumentBranding } from "@/lib/document-branding";
 import {
-  buildDocumentShareText,
-  extractDocumentBranding,
-  renderBrandedA4DocumentHtml,
-} from "@/lib/document-branding";
+  buildStyledSalesDocumentHtml,
+  executeDirectPrint,
+  useScreenDirectPrint,
+} from "@/lib/direct-print";
+import { DirectPrintBar } from "@/components/sales/DirectPrintBar";
 import { cn, errorMessage } from "@/lib/utils";
 import { formatCurrency, formatNumber } from "@/lib/arabic";
 import {
@@ -189,6 +192,7 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
 
 function SalesOrdersPage() {
   const { canAction, session } = useAuth();
+  const directPrint = useScreenDirectPrint("orders", session?.user.id);
   const user = session?.user;
   const { products: inventoryProducts, qty, settings } = useInventory();
   const tz = useSystemTimezone();
@@ -211,6 +215,7 @@ function SalesOrdersPage() {
   const [recordsError, setRecordsError] = useState("");
   const mutation = useRef(false);
   const pendingId = useRef<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [showProductSearch, setShowProductSearch] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -226,6 +231,16 @@ function SalesOrdersPage() {
     (SalesOrder & { sales_order_items?: Tables<"sales_order_items">[] }) | null
   >(null);
   const [filterStatus, setFilterStatus] = useState<string>("all");
+
+  useAutoFocusSearch({
+    enabled: !showProductSearch && !showCustomerDialog && !showNewCustomerDialog && !inspectedOrder,
+    inputRef: searchInputRef,
+    value: searchQuery,
+    onChange: (val) => {
+      setSearchQuery(val);
+      setShowProductSearch(true);
+    },
+  });
 
   const loadOrders = useCallback(async () => {
     let query = supabase
@@ -418,6 +433,9 @@ function SalesOrdersPage() {
       setOrderNumber(String(saved.number));
       setStatus(target);
       toast.success(target === status ? "تم حفظ المستند وبنوده" : "تم حفظ المستند وتحديث حالته");
+      if (directPrint.config.autoPrint) {
+        printOrder(saved.id, String(saved.number));
+      }
       void loadOrders();
     } catch (error) {
       toast.error(errorMessage(error));
@@ -509,63 +527,91 @@ function SalesOrdersPage() {
     }
   }
 
-  function printOrder() {
-    if (!orderId) return;
-    const win = window.open("", "_blank", "width=800,height=1000");
-    if (!win) return;
+  function printOrder(targetId: string | null = orderId, targetNumber: string = orderNumber) {
+    if (!targetId) return;
     const statusConfig = ORDER_STATUSES.find((s) => s.value === status) || ORDER_STATUSES[0];
     const branding = extractDocumentBranding(settings, "أمر بيع");
-    const html = renderBrandedA4DocumentHtml({
-      title: "أمر / طلب بيع",
-      number: String(orderNumber || orderId),
-      statusLabel: statusConfig.label,
-      accent: "blue",
-      branding,
-      metaItems: [
-        { label: "العميل", value: selectedCustomer?.name || "نقدي" },
-        { label: "المندوب", value: reps.find((r) => r.id === selectedRep)?.name || "—" },
-        {
-          label: "المستودع",
-          value: warehouses.find((w) => w.id === selectedWarehouse)?.name || "—",
-        },
-        { label: "تاريخ الأمر", value: orderDate },
-        { label: "تاريخ التسليم المتوقع", value: deliveryDate || "—" },
-        { label: "الحالة", value: statusConfig.label },
-      ],
-      columns: [
-        { label: "#", align: "center" },
-        { label: "الصنف", align: "right" },
-        { label: "الوحدة", align: "center" },
-        { label: "الكمية", align: "center" },
-        { label: "السعر", align: "left" },
-        { label: "خصم%", align: "center" },
-        { label: "خصم", align: "left" },
-        { label: "الإجمالي", align: "left" },
-      ],
-      rows: cart.map((item, idx) => [
-        idx + 1,
-        item.note ? `${item.product.name}\n${item.note}` : item.product.name,
-        item.unitName,
-        item.qty,
-        item.price.toFixed(2),
-        `${item.lineDiscountPct}%`,
-        item.lineDiscountYER.toFixed(2),
-        (item.price * item.qty - item.lineDiscountYER).toFixed(2),
-      ]),
-      totals: [
-        { label: "المجموع", value: totals.subtotal.toFixed(2) },
-        ...(totals.discount > 0
-          ? [{ label: "الخصم", value: `-${totals.discount.toFixed(2)}` }]
-          : []),
-        { label: "الضريبة (15%)", value: totals.tax.toFixed(2) },
-        { label: "الإجمالي", value: totals.total.toFixed(2), highlight: true },
-      ],
-      terms: terms || null,
-      notes: notes || null,
-      signatures: ["توقيع المبيعات", "اعتماد العميل"],
+    const docNumber = String(targetNumber || targetId);
+    const html = buildStyledSalesDocumentHtml(
+      {
+        title: "أمر / طلب بيع",
+        number: docNumber,
+        statusLabel: statusConfig.label,
+        accent: "blue",
+        branding,
+        metaItems: [
+          { label: "العميل", value: selectedCustomer?.name || "نقدي" },
+          { label: "المندوب", value: reps.find((r) => r.id === selectedRep)?.name || "—" },
+          {
+            label: "المستودع",
+            value: warehouses.find((w) => w.id === selectedWarehouse)?.name || "—",
+          },
+          { label: "تاريخ الأمر", value: orderDate },
+          { label: "تاريخ التسليم المتوقع", value: deliveryDate || "—" },
+          { label: "الحالة", value: statusConfig.label },
+        ],
+        columns: [
+          { label: "#", align: "center" },
+          { label: "الصنف", align: "right" },
+          { label: "الوحدة", align: "center" },
+          { label: "الكمية", align: "center" },
+          { label: "السعر", align: "left" },
+          { label: "خصم%", align: "center" },
+          { label: "خصم", align: "left" },
+          { label: "الإجمالي", align: "left" },
+        ],
+        rows: cart.map((item, idx) => [
+          idx + 1,
+          item.note ? `${item.product.name}\n${item.note}` : item.product.name,
+          item.unitName,
+          item.qty,
+          item.price.toFixed(2),
+          `${item.lineDiscountPct}%`,
+          item.lineDiscountYER.toFixed(2),
+          (item.price * item.qty - item.lineDiscountYER).toFixed(2),
+        ]),
+        totals: [
+          { label: "المجموع", value: totals.subtotal.toFixed(2) },
+          ...(totals.discount > 0
+            ? [{ label: "الخصم", value: `-${totals.discount.toFixed(2)}` }]
+            : []),
+          { label: "الضريبة (15%)", value: totals.tax.toFixed(2) },
+          { label: "الإجمالي", value: totals.total.toFixed(2), highlight: true },
+        ],
+        terms: terms || null,
+        notes: notes || null,
+        signatures: ["توقيع المبيعات", "اعتماد العميل"],
+        thermalItems: cart.map((item) => ({
+          name: item.product.name,
+          quantity: item.qty,
+          total: item.price * item.qty - item.lineDiscountYER,
+          note: item.note || null,
+        })),
+        customerName: selectedCustomer?.name || "نقدي",
+        cashierName: session?.user.email?.split("@")[0] ?? null,
+      },
+      directPrint.config,
+    );
+    void executeDirectPrint({
+      config: directPrint.config,
+      html,
+      escPos: {
+        shopName: branding.businessName,
+        title: "Sales Order",
+        number: docNumber,
+        customer: selectedCustomer?.name || "Cash",
+        lines: cart.map((item) => ({
+          name: item.product.name,
+          qty: item.qty,
+          total: item.price * item.qty - item.lineDiscountYER,
+        })),
+        totalLabel: "Total",
+        totalValue: totals.total.toFixed(2),
+        footer: directPrint.config.footerNote || branding.marketingSlogan || "Thank you",
+      },
+      onPopupBlocked: () =>
+        toast.error("تعذر فتح نافذة الطباعة؛ فعّل الطباعة المباشرة أو اسمح بالنوافذ المنبثقة"),
     });
-    win.document.write(html);
-    win.document.close();
   }
 
   function duplicateOrder() {
@@ -628,7 +674,7 @@ function SalesOrdersPage() {
               variant="outline"
               size="sm"
               className="h-8 rounded-md border-primary/35 bg-primary/10 px-2.5 text-xs font-semibold text-primary hover:bg-primary/20"
-              onClick={printOrder}
+              onClick={() => printOrder()}
               disabled={!orderId}
             >
               <Printer className="size-3.5" /> طباعة
@@ -648,9 +694,15 @@ function SalesOrdersPage() {
               onClick={saveDraft}
               disabled={isSaving || !canAction("sales.draft") || status === "invoiced"}
             >
-              <CheckCircle2 className="size-3.5" /> حفظ
+              <CheckCircle2 className="size-3.5" />{" "}
+              {directPrint.config.autoPrint ? "حفظ وطباعة" : "حفظ"}
             </Button>
           </div>
+          <DirectPrintBar
+            screen="orders"
+            userId={session?.user.id}
+            branding={extractDocumentBranding(settings, "أمر بيع")}
+          />
         </header>
         <main className="flex-1 overflow-auto p-3">
           <div className="grid gap-3 lg:grid-cols-3">
@@ -767,6 +819,7 @@ function SalesOrdersPage() {
                   <CardTitle className="text-lg">بنود الأمر</CardTitle>
                   <div className="flex flex-wrap gap-2 w-full xl:w-auto">
                     <Input
+                      ref={searchInputRef}
                       placeholder="بحث صنف..."
                       value={searchQuery}
                       onChange={(e) => {
@@ -944,7 +997,7 @@ function SalesOrdersPage() {
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={printOrder}
+                    onClick={() => printOrder()}
                     disabled={!orderId}
                     className="col-span-2 h-8 border-primary/35 bg-primary/10 text-xs font-semibold text-primary hover:bg-primary/20"
                   >

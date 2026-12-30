@@ -18,6 +18,7 @@ import { PriceTierHint } from "@/components/PriceTierHint";
 import { BarcodeScanner } from "@/components/BarcodeScanner";
 import { NewSalesCustomerDialog } from "@/components/NewSalesCustomerDialog";
 import { usePrefixedBarcode } from "@/hooks/use-prefixed-barcode";
+import { useAutoFocusSearch } from "@/hooks/use-auto-focus-search";
 import { shareInvoiceImage } from "@/lib/invoice-image";
 import { catalogMatcher } from "@/lib/catalog-search";
 import { useHeldCarts } from "@/hooks/use-held-carts";
@@ -59,6 +60,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { SalesDocumentHeader, SalesTotals } from "@/components/SalesWorkspace";
+import { DirectPrintBar } from "@/components/sales/DirectPrintBar";
 import { AppShell } from "@/components/AppShell";
 import { QuickServiceButton } from "@/components/services/ServiceOrderForm";
 import { todayISO, formatSystemDate, useSystemTimezone } from "@/lib/dates";
@@ -87,11 +89,12 @@ import {
   saveSaleDraft,
 } from "@/lib/sales-documents";
 import { buildWhatsAppUrl } from "@/lib/share";
+import { buildDocumentShareText, extractDocumentBranding } from "@/lib/document-branding";
 import {
-  buildDocumentShareText,
-  extractDocumentBranding,
-  renderBrandedThermalReceiptHtml,
-} from "@/lib/document-branding";
+  buildStyledThermalReceiptHtml,
+  executeDirectPrint,
+  useScreenDirectPrint,
+} from "@/lib/direct-print";
 import { getWhatsAppSettings, notifySalePosted } from "@/lib/whatsapp-notifications";
 import { getEmailSMSSettings, notifySalePostedEmailSMS } from "@/lib/email-sms-notifications";
 import { shareInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
@@ -190,6 +193,7 @@ function QuickSalePage() {
 
 function QuickSaleScreen() {
   const { canAction, canField, session } = useAuth();
+  const directPrint = useScreenDirectPrint("quick", session?.user.id);
   const unconfirmed = useUnconfirmedSales(session?.user.id);
   const isCurrentSaleOwner = useActiveSaleOwner(session?.user.id);
   const { products, qty, settings, warehouses, exchangeRates, shelfStock, reload } = useInventory();
@@ -750,7 +754,7 @@ function QuickSaleScreen() {
     });
   }
 
-  async function postSale(printAfterPosting = true) {
+  async function postSale(printAfterPosting = directPrint.config.autoPrint) {
     if (unconfirmed.invoiceIds.length) {
       toast.error("تحقق من الفواتير التي لم تُؤكد قبل ترحيل بيع جديد");
       return;
@@ -1030,9 +1034,7 @@ function QuickSaleScreen() {
     }
   }
 
-  function printReceipt(invId: string, num: string) {
-    const win = window.open("", "_blank", "width=340,height=660");
-    if (!win) return;
+  function printReceipt(_invId: string, num: string) {
     const branding = extractDocumentBranding(settings, "فاتورة مبيعات");
     const payLabel =
       paymentMethod === "cash"
@@ -1042,16 +1044,12 @@ function QuickSaleScreen() {
           : paymentMethod === "wallet"
             ? "محفظة"
             : "آجل";
-    const receiptHtml = renderBrandedThermalReceiptHtml({
-      title: "فاتورة بيع سريع",
-      number: num,
-      customer: selectedCustomer?.name || "نقدي",
-      branding,
-      items: effectiveCart.map((i) => ({
-        name: i.product.name,
-        quantity: i.qty,
-        total: i.price * i.qty,
-        location: canField("shelf")
+    const items = effectiveCart.map((i) => ({
+      name: i.product.name,
+      quantity: i.qty,
+      total: i.price * i.qty,
+      location:
+        canField("shelf") && directPrint.config.showLocation
           ? (invoiceLocation(
               i.product,
               i.warehouseId,
@@ -1061,38 +1059,62 @@ function QuickSaleScreen() {
               canField("quantity"),
             ) ?? "—")
           : null,
-        discountNote:
-          i.lineDiscountYER > 0
-            ? `خصم ${i.lineDiscountPct}%: -${i.lineDiscountYER.toFixed(2)}`
-            : null,
-        note: i.note || null,
-      })),
-      totals: [
-        { label: "المجموع", value: displayTotals.subtotal.toFixed(2) },
-        ...(displayTotals.discount > 0
-          ? [{ label: "خصم السطور", value: `-${displayTotals.discount.toFixed(2)}` }]
-          : []),
-        ...(displayTotals.invoiceDiscount > 0
-          ? [{ label: "خصم الفاتورة", value: `-${displayTotals.invoiceDiscount.toFixed(2)}` }]
-          : []),
-        ...(taxEnabled
-          ? [{ label: `الضريبة (${taxRate}%)`, value: displayTotals.tax.toFixed(2) }]
-          : []),
-        { label: "الإجمالي", value: displayTotals.total.toFixed(2), bold: true },
-      ],
-      paymentLines: [
-        {
-          label: payLabel,
-          value: paymentMethod === "credit" ? "0.00" : displayTotals.total.toFixed(2),
-        },
-        ...(paymentMethod === "cash"
-          ? [{ label: "المدفوع للفاتورة", value: displayTotals.total.toFixed(2) }]
-          : []),
-      ],
-      notes: notes || null,
+      discountNote:
+        i.lineDiscountYER > 0
+          ? `خصم ${i.lineDiscountPct}%: -${i.lineDiscountYER.toFixed(2)}`
+          : null,
+      note: i.note || null,
+    }));
+    const receiptHtml = buildStyledThermalReceiptHtml(
+      {
+        title: "فاتورة بيع سريع",
+        number: num,
+        customer: selectedCustomer?.name || "نقدي",
+        branding,
+        items,
+        totals: [
+          { label: "المجموع", value: displayTotals.subtotal.toFixed(2) },
+          ...(displayTotals.discount > 0
+            ? [{ label: "خصم السطور", value: `-${displayTotals.discount.toFixed(2)}` }]
+            : []),
+          ...(displayTotals.invoiceDiscount > 0
+            ? [{ label: "خصم الفاتورة", value: `-${displayTotals.invoiceDiscount.toFixed(2)}` }]
+            : []),
+          ...(taxEnabled
+            ? [{ label: `الضريبة (${taxRate}%)`, value: displayTotals.tax.toFixed(2) }]
+            : []),
+          { label: "الإجمالي", value: displayTotals.total.toFixed(2), bold: true },
+        ],
+        paymentLines: [
+          {
+            label: payLabel,
+            value: paymentMethod === "credit" ? "0.00" : displayTotals.total.toFixed(2),
+          },
+          ...(paymentMethod === "cash"
+            ? [{ label: "المدفوع للفاتورة", value: displayTotals.total.toFixed(2) }]
+            : []),
+        ],
+        notes: notes || null,
+      },
+      directPrint.config,
+      session?.user.email?.split("@")[0] ?? null,
+    );
+    void executeDirectPrint({
+      config: directPrint.config,
+      html: receiptHtml,
+      escPos: {
+        shopName: branding.businessName,
+        title: "Quick Sale",
+        number: num,
+        customer: selectedCustomer?.name || "Cash",
+        lines: items.map((i) => ({ name: i.name, qty: i.quantity, total: i.total })),
+        totalLabel: "Total",
+        totalValue: displayTotals.total.toFixed(2),
+        footer: directPrint.config.footerNote || branding.marketingSlogan || "Thank you",
+      },
+      onPopupBlocked: () =>
+        toast.error("تعذر فتح نافذة الطباعة؛ فعّل الطباعة المباشرة أو اسمح بالنوافذ المنبثقة"),
     });
-    win.document.write(receiptHtml);
-    win.document.close();
   }
 
   function handleProductSearch(e: React.KeyboardEvent<HTMLInputElement>, barcodeOnly = false) {
@@ -1130,6 +1152,22 @@ function QuickSaleScreen() {
     [barcodeInputRef, receivedInputRef],
     addScannedProduct,
   );
+
+  useAutoFocusSearch({
+    enabled:
+      !showCustomerDialog &&
+      !showNewCustomerDialog &&
+      !showProductDialog &&
+      !showCalculator &&
+      !showHoldDialog,
+    inputRef: barcodeInputRef,
+    value: searchQuery,
+    onChange: setSearchQuery,
+    ignoredKeys: ["*"],
+    onF8Scan: (code) => {
+      void addScannedProduct(code);
+    },
+  });
 
   const scanMode = useScannerSettings("/sales");
 
@@ -1334,6 +1372,11 @@ function QuickSaleScreen() {
                   الفواتير المعلقة ({heldCarts.length})
                 </Button>
               </div>
+              <DirectPrintBar
+                screen="quick"
+                userId={session?.user.id}
+                branding={extractDocumentBranding(settings, "فاتورة مبيعات")}
+              />
             </>
           }
         />
@@ -2098,9 +2141,13 @@ function QuickSaleScreen() {
                     <CheckCircle2 className="size-4" />
                     {isPosting
                       ? "جارٍ إتمام البيع…"
-                      : paymentMethod === "credit"
-                        ? "إتمام البيع الآجل وطباعة"
-                        : "إتمام البيع وطباعة"}
+                      : directPrint.config.autoPrint
+                        ? paymentMethod === "credit"
+                          ? "إتمام البيع الآجل وطباعة"
+                          : "إتمام البيع وطباعة"
+                        : paymentMethod === "credit"
+                          ? "إتمام البيع الآجل"
+                          : "إتمام البيع"}
                   </Button>
                   <Button
                     variant="outline"

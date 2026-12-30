@@ -115,7 +115,7 @@ function ConflictCard({
 }
 
 export function OfflineBanner() {
-  const { session, canField } = useAuth();
+  const { session, canField, canPage } = useAuth();
   const { sales, online, pendingCount, syncError, storageError, conflicts, manuals, update } =
     useOfflineSync();
   const ownSales = storageError
@@ -131,6 +131,7 @@ export function OfflineBanner() {
       : [];
   const hasConflicts = visibleConflicts.length > 0;
   const hasManuals = visibleManuals.length > 0;
+  const canOpenSyncCenter = typeof canPage === "function" && canPage("settings");
   if (online && !hasConflicts && !hasManuals && pendingCount === 0 && !syncError && !storageError)
     return null;
   const isWarning = online && !syncError && !storageError;
@@ -144,17 +145,29 @@ export function OfflineBanner() {
           : "sticky top-0 z-50 bg-destructive px-3 py-1.5 text-center text-[13px] font-medium text-destructive-foreground"
       }
     >
-      {storageError
-        ? storageError
-        : !online
-          ? `أنت الآن دون اتصال؛ العمليات المحفوظة محليًا: ${pendingCount} — ستتم مزامنتها عند عودة الإنترنت.`
-          : pendingCount > 0
-            ? syncError
-              ? `تعذّرت مزامنة بعض العمليات (${pendingCount} عملية). ${syncError}`
-              : `جارٍ محاولة إعادة المزامنة: ${pendingCount} عملية بانتظار التنفيذ`
-            : syncError
-              ? `تعذرت مزامنة بعض العمليات. ${syncError}`
-              : "جميع العمليات تمت مزامنتها"}
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        <span>
+          {storageError
+            ? storageError
+            : !online
+              ? `أنت الآن دون اتصال؛ العمليات المحفوظة محليًا: ${pendingCount} — ستتم مزامنتها عند عودة الإنترنت.`
+              : pendingCount > 0
+                ? syncError
+                  ? `تعذّرت مزامنة بعض العمليات (${pendingCount} عملية). ${syncError}`
+                  : `جارٍ محاولة إعادة المزامنة: ${pendingCount} عملية بانتظار التنفيذ`
+                : syncError
+                  ? `تعذرت مزامنة بعض العمليات. ${syncError}`
+                  : "جميع العمليات تمت مزامنتها"}
+        </span>
+        {canOpenSyncCenter && (
+          <a
+            href="/settings/sync-center"
+            className="inline-flex items-center rounded border border-current/30 bg-background/15 px-2 py-0.5 text-xs font-bold underline-offset-2 hover:underline"
+          >
+            فتح مركز المزامنة
+          </a>
+        )}
+      </div>
       {ownSales.length > 0 && (
         <details className="max-h-48 overflow-auto">
           <summary className="cursor-pointer">

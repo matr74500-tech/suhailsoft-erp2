@@ -18,7 +18,15 @@ import { Label } from "@/components/ui/label";
 import { useAuth } from "@/lib/use-auth";
 import { formatMoney, formatNumber } from "@/lib/money";
 import { standardizeSearchDigits } from "@/lib/dashboard-search";
-import { GOOGLE_FONTS_STYLESHEET_URL, resolveDocumentFontStacks } from "@/lib/typography";
+import type { DocumentBranding } from "@/lib/document-branding";
+import {
+  buildStyledSalesDocumentHtml,
+  buildStyledThermalReceiptHtml,
+  executeDirectPrint,
+  useScreenDirectPrint,
+  type ScreenPrintConfig,
+} from "@/lib/direct-print";
+import { DirectPrintBar } from "@/components/sales/DirectPrintBar";
 import {
   SERVICE_MATERIAL_POLICY,
   SERVICE_PAYMENTS,
@@ -69,32 +77,70 @@ const filterDefaults = {
 };
 const selectStyle = "h-10 w-full rounded-md border bg-background px-2 text-sm";
 
-function printText(title: string, lines: string[]) {
-  const view = window.open("", "_blank", "width=700,height=850");
-  if (!view) {
-    toast.error("اسمح بفتح نافذة الطباعة");
-    return;
-  }
-  view.opener = null;
-  const fonts = resolveDocumentFontStacks();
-  view.document.title = title;
-  view.document.documentElement.dir = "rtl";
-  view.document.documentElement.lang = "ar";
-  const link = view.document.createElement("link");
-  link.rel = "stylesheet";
-  link.href = GOOGLE_FONTS_STYLESHEET_URL;
-  const style = view.document.createElement("style");
-  style.textContent = `body{font-family:${fonts.sans};font-size:13px;font-variant-numeric:tabular-nums;line-height:1.65;color:#0f172a;padding:24px;margin:0}h1{font-family:${fonts.display};font-size:20px;font-weight:800;color:#1e3a5f;border-bottom:2px solid #cbd5e1;padding-bottom:8px;margin:0 0 14px}p{margin:6px 0;padding:6px 10px;border-radius:6px;background:#f8fafc;border:1px solid #e2e8f0}`;
-  view.document.head.append(link, style);
-  const heading = view.document.createElement("h1");
-  heading.textContent = title;
-  view.document.body.append(heading);
-  for (const line of lines) {
-    const row = view.document.createElement("p");
-    row.textContent = line;
-    view.document.body.append(row);
-  }
-  view.print();
+function printText(
+  title: string,
+  lines: string[],
+  config: ScreenPrintConfig,
+  branding?: DocumentBranding,
+) {
+  const activeBranding: DocumentBranding = branding ?? {
+    businessName: "الأعمال والخدمات",
+    businessActivity: null,
+    address: null,
+    phone: null,
+    logoUrl: null,
+    marketingSlogan: null,
+  };
+  const isThermal = config.paperFormat === "thermal_80" || config.paperFormat === "thermal_58";
+  const html = isThermal
+    ? buildStyledThermalReceiptHtml(
+        {
+          title,
+          number: title.match(/#(\S+)/)?.[1] ?? "SVC",
+          customer: "عميل خدمات",
+          branding: activeBranding,
+          items: lines.map((line) => ({
+            name: line,
+            quantity: 1,
+            total: 0,
+          })),
+          totals: [],
+          notes: lines.join("\n"),
+        },
+        config,
+      )
+    : buildStyledSalesDocumentHtml(
+        {
+          title,
+          number: title.match(/#(\S+)/)?.[1] ?? "SVC",
+          accent: "teal",
+          branding: activeBranding,
+          metaItems: [{ label: "نوع المستند", value: "الأعمال والخدمات" }],
+          columns: [
+            { label: "#", align: "center" },
+            { label: "البيان", align: "right" },
+          ],
+          rows: lines.map((line, index) => [index + 1, line]),
+          totals: [],
+        },
+        config,
+      );
+
+  void executeDirectPrint({
+    config,
+    html,
+    escPos: {
+      shopName: activeBranding.businessName,
+      title,
+      number: title.match(/#(\S+)/)?.[1] ?? "SVC",
+      customer: "Service",
+      lines: lines.slice(0, 12).map((line) => ({ name: line.slice(0, 28), qty: 1, total: 0 })),
+      totalLabel: "Lines",
+      totalValue: String(lines.length),
+      footer: config.footerNote || activeBranding.marketingSlogan || "Thank you",
+    },
+    onPopupBlocked: () => toast.error("اسمح بفتح نافذة الطباعة أو فعّل الطباعة المباشرة"),
+  });
 }
 
 function TypeEditor({ type, onSaved }: { type: ServiceType | null; onSaved: () => void }) {
@@ -221,6 +267,7 @@ function ServiceLedger({
 
   const { session } = useAuth();
   const userId = session?.user.id;
+  const directPrint = useScreenDirectPrint("services", userId);
   const cacheKey = `service-orders:${page}`;
 
   useEffect(() => {
@@ -362,7 +409,7 @@ function ServiceLedger({
   }
 
   return (
-    <main dir="rtl" className="mx-auto max-w-7xl space-y-5 p-4">
+    <main dir="rtl" className="w-full space-y-5 p-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">الأعمال والخدمات</h1>
@@ -381,18 +428,23 @@ function ServiceLedger({
             variant="outline"
             disabled={loading}
             onClick={() =>
-              printText("كشف الأعمال والخدمات · الصفحة " + (page + 1), [
-                `إجماليات النتائج المعتمدة: الإيراد ${formatMoney(data.revenue_yer)}، التكاليف ${formatMoney(data.cost_yer)}، الصافي ${formatMoney(data.net_yer)}`,
-                ...data.rows.map(
-                  (r) =>
-                    `#${r.number} · ${r.service_date} · ${r.service_name} · ${r.received_by} · ${serviceLabel(SERVICE_STATUS, r.status)} · ${formatMoney(r.net_profit, r.currency_code)}`,
-                ),
-              ])
+              printText(
+                "كشف الأعمال والخدمات · الصفحة " + (page + 1),
+                [
+                  `إجماليات النتائج المعتمدة: الإيراد ${formatMoney(data.revenue_yer)}، التكاليف ${formatMoney(data.cost_yer)}، الصافي ${formatMoney(data.net_yer)}`,
+                  ...data.rows.map(
+                    (r) =>
+                      `#${r.number} · ${r.service_date} · ${r.service_name} · ${r.received_by} · ${serviceLabel(SERVICE_STATUS, r.status)} · ${formatMoney(r.net_profit, r.currency_code)}`,
+                  ),
+                ],
+                directPrint.config,
+              )
             }
           >
             <Printer />
             طباعة الكشف
           </Button>
+          <DirectPrintBar screen="services" userId={userId} />
         </div>
       </header>
       <section
@@ -545,14 +597,18 @@ function ServiceLedger({
                   variant="outline"
                   size="sm"
                   onClick={() =>
-                    printText(`إيصال عمل #${row.number}`, [
-                      row.service_name,
-                      row.service_date,
-                      `المستلم: ${row.received_by}`,
-                      `الكمية: ${row.quantity}`,
-                      `المبلغ: ${formatMoney(row.revenue, row.currency_code)}`,
-                      `الدفع: ${serviceLabel(SERVICE_PAYMENTS, row.payment_method)} · الحالة: ${serviceLabel(SERVICE_STATUS, row.status)}`,
-                    ])
+                    printText(
+                      `إيصال عمل #${row.number}`,
+                      [
+                        row.service_name,
+                        row.service_date,
+                        `المستلم: ${row.received_by}`,
+                        `الكمية: ${row.quantity}`,
+                        `المبلغ: ${formatMoney(row.revenue, row.currency_code)}`,
+                        `الدفع: ${serviceLabel(SERVICE_PAYMENTS, row.payment_method)} · الحالة: ${serviceLabel(SERVICE_STATUS, row.status)}`,
+                      ],
+                      directPrint.config,
+                    )
                   }
                 >
                   طباعة إيصال

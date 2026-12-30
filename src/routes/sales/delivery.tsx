@@ -61,15 +61,18 @@ import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { NewSalesCustomerDialog } from "@/components/NewSalesCustomerDialog";
 import { buildWhatsAppUrl } from "@/lib/share";
+import { buildDocumentShareText, extractDocumentBranding } from "@/lib/document-branding";
 import {
-  buildDocumentShareText,
-  extractDocumentBranding,
-  renderBrandedA4DocumentHtml,
-} from "@/lib/document-branding";
+  buildStyledSalesDocumentHtml,
+  executeDirectPrint,
+  useScreenDirectPrint,
+} from "@/lib/direct-print";
+import { DirectPrintBar } from "@/components/sales/DirectPrintBar";
 import { useInventory, type Product } from "@/hooks/use-inventory";
 import { todayISO, useDefaultTodayDate, useSystemTimezone } from "@/lib/dates";
 import { formatMoney } from "@/lib/money";
 import { useAuth } from "@/lib/use-auth";
+import { useAutoFocusSearch } from "@/hooks/use-auto-focus-search";
 import { findByCode, PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
@@ -204,6 +207,7 @@ type DeliveryNoteRow = DeliveryNote & {
 
 function DeliveryNotesPage() {
   const { canAction, canPage, session } = useAuth();
+  const directPrint = useScreenDirectPrint("delivery", session?.user.id);
   const user = session?.user;
   const { products: inventoryProducts, qty, settings } = useInventory();
   const tz = useSystemTimezone();
@@ -230,6 +234,7 @@ function DeliveryNotesPage() {
   const [recordsError, setRecordsError] = useState("");
   const mutation = useRef(false);
   const pendingId = useRef<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [showInvoiceSearch, setShowInvoiceSearch] = useState(false);
   const [showProductSearch, setShowProductSearch] = useState(false);
@@ -242,6 +247,22 @@ function DeliveryNotesPage() {
   const [showCustomerDialog, setShowCustomerDialog] = useState(false);
   const [showNewCustomerDialog, setShowNewCustomerDialog] = useState(false);
   const [inspectedNote, setInspectedNote] = useState<DeliveryNoteRow | null>(null);
+
+  useAutoFocusSearch({
+    enabled:
+      !showProductSearch &&
+      !showInvoiceSearch &&
+      !showCustomerDialog &&
+      !showNewCustomerDialog &&
+      !inspectedNote,
+    inputRef: searchInputRef,
+    value: searchQuery,
+    onChange: (val) => {
+      setSearchQuery(val);
+      setShowInvoiceSearch(Boolean(selectedCustomer));
+      setShowProductSearch(!selectedCustomer);
+    },
+  });
   const [filterStatus, setFilterStatus] = useState<string>("all");
 
   const loadDeliveryNotes = useCallback(async () => {
@@ -481,6 +502,9 @@ function DeliveryNotesPage() {
       setDeliveryNumber(String(saved.number));
       setStatus(target);
       toast.success(target === status ? "تم حفظ المستند وبنوده" : "تم حفظ المستند وتحديث حالته");
+      if (directPrint.config.autoPrint) {
+        printDelivery(saved.id, String(saved.number));
+      }
       void loadDeliveryNotes();
     } catch (error) {
       toast.error(errorMessage(error));
@@ -560,62 +584,93 @@ function DeliveryNotesPage() {
     }
   }
 
-  function printDelivery() {
-    if (!deliveryId) return;
-    const win = window.open("", "_blank", "width=840,height=1020");
-    if (!win) return;
+  function printDelivery(
+    targetId: string | null = deliveryId,
+    targetNumber: string = deliveryNumber,
+  ) {
+    if (!targetId) return;
     const statusConfig = DELIVERY_STATUSES.find((s) => s.value === status) || DELIVERY_STATUSES[0];
     const branding = extractDocumentBranding(settings, "إذن تسليم");
-    const html = renderBrandedA4DocumentHtml({
-      title: "إذن تسليم بضاعة",
-      number: String(deliveryNumber || deliveryId),
-      statusLabel: statusConfig.label,
-      accent: "emerald",
-      branding,
-      metaItems: [
-        { label: "العميل", value: selectedCustomer?.name || "نقدي" },
-        { label: "المندوب", value: reps.find((r) => r.id === selectedRep)?.name || "—" },
-        {
-          label: "المستودع",
-          value: warehouses.find((w) => w.id === selectedWarehouse)?.name || "—",
-        },
-        { label: "تاريخ التسليم", value: deliveryDate },
-        {
-          label: "السائق / المركبة",
-          value: [driverName, vehicleNo].filter(Boolean).join(" — ") || "—",
-        },
-        {
-          label: "فاتورة مصدر",
-          value: selectedInvoice?.number != null ? String(selectedInvoice.number) : "متعددة",
-        },
-        { label: "عنوان التسليم", value: deliveryAddress || "—" },
-      ],
-      columns: [
-        { label: "#", align: "center" },
-        { label: "الصنف", align: "right" },
-        { label: "الوحدة", align: "center" },
-        { label: "الكمية", align: "center" },
-        { label: "السعر", align: "left" },
-        { label: "الإجمالي", align: "left" },
-      ],
-      rows: cart.map((item, idx) => [
-        idx + 1,
-        item.note ? `${item.product.name}\n${item.note}` : item.product.name,
-        item.unitName,
-        item.qty,
-        item.price.toFixed(2),
-        (item.price * item.qty).toFixed(2),
-      ]),
-      totals: [
-        { label: "إجمالي عدد الأصناف", value: String(totals.totalQty) },
-        { label: "إجمالي القيمة", value: totals.subtotal.toFixed(2), highlight: true },
-      ],
-      extraSectionHtml: `<div class="note-box"><strong>إقرار استلام:</strong> أقرّ بأنني استلمت الأصناف الموضحة أعلاه كاملةً وبحالة جيدة.</div>`,
-      notes: notes || null,
-      signatures: ["توقيع أمين المستودع", "توقيع السائق", "توقيع المستلم"],
+    const docNumber = String(targetNumber || targetId);
+    const html = buildStyledSalesDocumentHtml(
+      {
+        title: "إذن تسليم بضاعة",
+        number: docNumber,
+        statusLabel: statusConfig.label,
+        accent: "emerald",
+        branding,
+        metaItems: [
+          { label: "العميل", value: selectedCustomer?.name || "نقدي" },
+          { label: "المندوب", value: reps.find((r) => r.id === selectedRep)?.name || "—" },
+          {
+            label: "المستودع",
+            value: warehouses.find((w) => w.id === selectedWarehouse)?.name || "—",
+          },
+          { label: "تاريخ التسليم", value: deliveryDate },
+          {
+            label: "السائق / المركبة",
+            value: [driverName, vehicleNo].filter(Boolean).join(" — ") || "—",
+          },
+          {
+            label: "فاتورة مصدر",
+            value: selectedInvoice?.number != null ? String(selectedInvoice.number) : "متعددة",
+          },
+          { label: "عنوان التسليم", value: deliveryAddress || "—" },
+        ],
+        columns: [
+          { label: "#", align: "center" },
+          { label: "الصنف", align: "right" },
+          { label: "الوحدة", align: "center" },
+          { label: "الكمية", align: "center" },
+          { label: "السعر", align: "left" },
+          { label: "الإجمالي", align: "left" },
+        ],
+        rows: cart.map((item, idx) => [
+          idx + 1,
+          item.note ? `${item.product.name}\n${item.note}` : item.product.name,
+          item.unitName,
+          item.qty,
+          item.price.toFixed(2),
+          (item.price * item.qty).toFixed(2),
+        ]),
+        totals: [
+          { label: "إجمالي عدد الأصناف", value: String(totals.totalQty) },
+          { label: "إجمالي القيمة", value: totals.subtotal.toFixed(2), highlight: true },
+        ],
+        extraSectionHtml: `<div class="note-box"><strong>إقرار استلام:</strong> أقرّ بأنني استلمت الأصناف الموضحة أعلاه كاملةً وبحالة جيدة.</div>`,
+        notes: notes || null,
+        signatures: ["توقيع أمين المستودع", "توقيع السائق", "توقيع المستلم"],
+        thermalItems: cart.map((item) => ({
+          name: item.product.name,
+          quantity: item.qty,
+          total: item.price * item.qty,
+          note: item.note || null,
+        })),
+        customerName: selectedCustomer?.name || "نقدي",
+        cashierName: session?.user.email?.split("@")[0] ?? null,
+      },
+      directPrint.config,
+    );
+    void executeDirectPrint({
+      config: directPrint.config,
+      html,
+      escPos: {
+        shopName: branding.businessName,
+        title: "Delivery Note",
+        number: docNumber,
+        customer: selectedCustomer?.name || "Cash",
+        lines: cart.map((item) => ({
+          name: item.product.name,
+          qty: item.qty,
+          total: item.price * item.qty,
+        })),
+        totalLabel: "Total",
+        totalValue: totals.subtotal.toFixed(2),
+        footer: directPrint.config.footerNote || branding.marketingSlogan || "Thank you",
+      },
+      onPopupBlocked: () =>
+        toast.error("تعذر فتح نافذة الطباعة؛ فعّل الطباعة المباشرة أو اسمح بالنوافذ المنبثقة"),
     });
-    win.document.write(html);
-    win.document.close();
   }
 
   function duplicateDelivery() {
@@ -681,7 +736,7 @@ function DeliveryNotesPage() {
               variant="outline"
               size="sm"
               className="h-8 rounded-md border-primary/35 bg-primary/10 px-2.5 text-xs font-semibold text-primary hover:bg-primary/20"
-              onClick={printDelivery}
+              onClick={() => printDelivery()}
               disabled={!deliveryId}
             >
               <Printer className="size-3.5" /> طباعة
@@ -701,12 +756,18 @@ function DeliveryNotesPage() {
               onClick={saveDraft}
               disabled={isSaving}
             >
-              <CheckCircle2 className="size-3.5" /> حفظ
+              <CheckCircle2 className="size-3.5" />{" "}
+              {directPrint.config.autoPrint ? "حفظ وطباعة" : "حفظ"}
               <kbd className="ms-1.5 hidden rounded border border-success-foreground/30 px-1 text-[10px] font-mono sm:inline">
                 Ctrl+Enter
               </kbd>
             </Button>
           </div>
+          <DirectPrintBar
+            screen="delivery"
+            userId={session?.user.id}
+            branding={extractDocumentBranding(settings, "إذن تسليم")}
+          />
         </header>
         <main className="flex-1 overflow-auto p-3">
           <div className="grid gap-3 lg:grid-cols-3">
@@ -831,6 +892,7 @@ function DeliveryNotesPage() {
                   <CardTitle className="text-lg">أصناف التسليم</CardTitle>
                   <div className="flex flex-wrap gap-2 w-full xl:w-auto">
                     <Input
+                      ref={searchInputRef}
                       placeholder="بحث صنف أو فاتورة..."
                       value={searchQuery}
                       onChange={(e) => {
@@ -987,7 +1049,7 @@ function DeliveryNotesPage() {
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={printDelivery}
+                    onClick={() => printDelivery()}
                     disabled={!deliveryId}
                     className="col-span-2 h-8 border-primary/35 bg-primary/10 text-xs font-semibold text-primary hover:bg-primary/20"
                   >

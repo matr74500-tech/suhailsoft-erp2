@@ -680,12 +680,12 @@ function SalesCustomersPage() {
 
       {/* Create/Edit Form */}
       <Dialog open={showForm} onOpenChange={setShowForm}>
-        <DialogContent className="max-w-2xl max-h-[90vh]">
-          <DialogHeader>
+        <DialogContent className="flex max-w-2xl max-h-[min(88dvh,calc(100dvh-1.5rem))] flex-col gap-0 overflow-hidden p-0">
+          <DialogHeader className="shrink-0 border-b px-5 py-4">
             <DialogTitle>{editingCustomer ? "تعديل عميل" : "عميل جديد"}</DialogTitle>
           </DialogHeader>
-          <div className="max-h-[65vh] overflow-y-auto p-4">
-            <div className="grid grid-cols-2 gap-4 max-h-[60vh] overflow-y-auto">
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-4">
                 <Label>الاسم *</Label>
                 <Input
@@ -830,7 +830,7 @@ function SalesCustomersPage() {
               </div>
             </div>
           </div>
-          <DialogFooter>
+          <DialogFooter className="shrink-0 border-t px-5 py-3">
             <Button variant="outline" onClick={() => setShowForm(false)}>
               إلغاء
             </Button>
@@ -843,11 +843,11 @@ function SalesCustomersPage() {
 
       {/* View Customer Details */}
       <Dialog open={!!viewingCustomer} onOpenChange={(v) => !v && setViewingCustomer(null)}>
-        <DialogContent className="max-w-3xl max-h-[90vh]">
-          <DialogHeader>
+        <DialogContent className="flex max-w-3xl max-h-[min(88dvh,calc(100dvh-1.5rem))] flex-col gap-0 overflow-hidden p-0">
+          <DialogHeader className="shrink-0 border-b px-5 py-4">
             <DialogTitle>تفاصيل العميل: {viewingCustomer?.name}</DialogTitle>
           </DialogHeader>
-          <div className="max-h-[65vh] space-y-4 overflow-y-auto p-4">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
               <div>
                 <p className="text-muted-foreground">الهاتف</p>

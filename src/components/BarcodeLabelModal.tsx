@@ -96,7 +96,7 @@ export function BarcodeLabelModal({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="max-w-4xl max-h-[92vh] flex flex-col p-6 print:p-0 print:border-none print:shadow-none print:max-w-none print:m-0"
+        className="max-w-4xl max-h-[min(88dvh,calc(100dvh-1.5rem))] flex flex-col overflow-hidden p-4 sm:p-6 print:p-0 print:border-none print:shadow-none print:max-w-none print:m-0"
         dir="rtl"
       >
         {/* Printable section hidden in normal view, displayed during print */}

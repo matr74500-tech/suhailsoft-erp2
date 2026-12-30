@@ -15,6 +15,7 @@ import {
   type QueuedRpc,
 } from "./rpc-queue";
 import { uploadProductImage } from "./product-image";
+import { describeRpcOperation, recordSyncHistory } from "./sync-center";
 
 type TableName = keyof Database["public"]["Tables"];
 
@@ -152,10 +153,21 @@ async function runQueuedRpc(options?: SyncOptions): Promise<SyncResult> {
   const force = new Set(options?.forceIds ?? []);
   const selected = new Set([...(options?.onlyIds ?? []), ...(options?.forceIds ?? [])]);
   const pending = new Set(queue.map((item) => item.id));
-  const fail = async (id: string, message: string) => {
+  const fail = async (id: string, message: string, item?: QueuedRpc) => {
     errors.push(message);
     failedIds.push(id);
     await recordRpcFailure(id);
+    if (item) {
+      const meta = describeRpcOperation(item.name);
+      recordSyncHistory(ownerId, {
+        operationId: item.id,
+        title: meta.title,
+        categoryLabel: meta.categoryLabel,
+        summary: item.name,
+        outcome: "failed",
+        detail: message,
+      });
+    }
   };
   for (const item of candidates) {
     if (selected.size && !selected.has(item.id)) continue;
@@ -194,12 +206,20 @@ async function runQueuedRpc(options?: SyncOptions): Promise<SyncResult> {
           .update({ image_url: imageUrl })
           .eq("id", productId);
         if (error) {
-          await fail(item.id, `رفع صورة الصنف: ${error.message}`);
+          await fail(item.id, `رفع صورة الصنف: ${error.message}`, item);
           continue;
         }
         await removeRpc(item.id);
         pending.delete(item.id);
         synced++;
+        const imgMeta = describeRpcOperation(item.name);
+        recordSyncHistory(ownerId, {
+          operationId: item.id,
+          title: imgMeta.title,
+          categoryLabel: imgMeta.categoryLabel,
+          summary: String(productId).slice(0, 8),
+          outcome: "synced",
+        });
         continue;
       }
       // عند التحديثات على المنتجات/الأسعار والإعدادات: أوقف عندما يكون الخادم أحدث من التعديل المحلي
@@ -233,14 +253,22 @@ async function runQueuedRpc(options?: SyncOptions): Promise<SyncResult> {
           failedIds.push(item.id);
           continue;
         }
-        await fail(item.id, `${item.name}: ${error.message}`);
+        await fail(item.id, `${item.name}: ${error.message}`, item);
         continue;
       }
       await removeRpc(item.id);
       pending.delete(item.id);
       synced++;
+      const opMeta = describeRpcOperation(item.name);
+      recordSyncHistory(ownerId, {
+        operationId: item.id,
+        title: opMeta.title,
+        categoryLabel: opMeta.categoryLabel,
+        summary: String(item.args["_id"] ?? item.id).slice(0, 8),
+        outcome: force.has(item.id) ? "resolved_local" : "synced",
+      });
     } catch (error) {
-      await fail(item.id, `${item.name}: ${errorMessage(error)}`);
+      await fail(item.id, `${item.name}: ${errorMessage(error)}`, item);
     }
   }
   return { synced, remaining: (await getRpcQueue()).length, errors, failedIds };

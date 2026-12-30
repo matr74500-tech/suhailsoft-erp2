@@ -14,12 +14,14 @@ import { toast } from "sonner";
 import { useAuth } from "@/lib/use-auth";
 import { errorMessage } from "@/lib/utils";
 import { syncQueuedRpc } from "@/lib/offline/rpc-sync";
+import { describeRpcOperation } from "@/lib/offline/sync-center";
 
 export function OfflineQueue() {
-  const { session } = useAuth();
+  const { session, canPage } = useAuth();
   const [queue, setQueue] = useState<QueuedRpc[]>([]);
   const [loading, setLoading] = useState(true);
   const [readError, setReadError] = useState("");
+  const canOpenSyncCenter = typeof canPage === "function" && canPage("settings");
 
   useEffect(() => {
     let active = true;
@@ -134,9 +136,14 @@ export function OfflineQueue() {
                 className="flex items-center justify-between gap-2 p-2 rounded border bg-card text-xs"
               >
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-1">
-                    <AlertTriangle className="size-3 text-warning-foreground" />
-                    <span className="font-medium truncate">{item.name}</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <AlertTriangle className="size-3 shrink-0 text-warning-foreground" />
+                    <span className="font-semibold truncate">
+                      {describeRpcOperation(item.name).title}
+                    </span>
+                    <span dir="ltr" className="font-mono text-[10px] text-muted-foreground">
+                      {item.name}
+                    </span>
                   </div>
                   <div className="text-[10px] text-muted-foreground truncate">
                     محاولات: {item.attempts ?? 0} ·
@@ -176,10 +183,15 @@ export function OfflineQueue() {
             );
           })}
         </div>
-        <div className="mt-3 pt-2 border-t">
-          <Button size="sm" variant="outline" onClick={refreshQueue} className="w-full">
+        <div className="mt-3 flex flex-wrap gap-2 border-t pt-2">
+          <Button size="sm" variant="outline" onClick={refreshQueue} className="flex-1">
             تحديث الطابور
           </Button>
+          {canOpenSyncCenter && (
+            <Button asChild size="sm" variant="default" className="flex-1">
+              <a href="/settings/sync-center">فتح مركز المزامنة</a>
+            </Button>
+          )}
         </div>
       </div>
     </div>

@@ -98,7 +98,10 @@ export function SmartReorderAssistant({ products, warehouses, qty }: SmartReorde
 
       {/* Dialog Preview & Batch Reorder Execution */}
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-3xl max-h-[85vh] flex flex-col p-6" dir="rtl">
+        <DialogContent
+          className="max-w-3xl max-h-[min(88dvh,calc(100dvh-1.5rem))] flex flex-col overflow-hidden p-4 sm:p-6"
+          dir="rtl"
+        >
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-lg">
               <Sparkles className="size-5 text-primary" />

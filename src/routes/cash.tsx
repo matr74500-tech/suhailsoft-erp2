@@ -202,6 +202,16 @@ function CashPage() {
   );
 
   useEffect(() => {
+    if (typeof window === "undefined" || window.location.hash !== "#shift-handover") return;
+    const timer = requestAnimationFrame(() => {
+      document
+        .getElementById("shift-handover")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    return () => cancelAnimationFrame(timer);
+  }, []);
+
+  useEffect(() => {
     let active = true;
     setOpeningAmounts({});
     setCountedAmounts({});
@@ -564,9 +574,17 @@ function CashPage() {
         />
         <ElectronicWalletClosure businessDate={businessDate} />
         {/* Shifts (ورديات الكاشير والمستلم) */}
-        <section className="rounded-xl bg-card p-5 shadow-card space-y-4">
+        <section
+          id="shift-handover"
+          className="scroll-mt-16 rounded-xl border border-primary/20 bg-card p-5 shadow-card space-y-4"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-bold">ورديات الصندوق</h2>
+            <div>
+              <h2 className="font-bold">بداية الوردية / تبديل المستلم ومطابقة الصندوق</h2>
+              <p className="text-xs text-muted-foreground">
+                تحديد السيولة الافتتاحية في الدرج عند الاستلام ومطابقة النقد الفعلي عند التسليم
+              </p>
+            </div>
             {openShift && (
               <span className="rounded-full bg-success/15 px-3 py-1 text-xs font-semibold text-success">
                 وردية مفتوحة

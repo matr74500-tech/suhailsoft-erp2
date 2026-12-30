@@ -17,10 +17,17 @@ import { PriceTierHint } from "@/components/PriceTierHint";
 import { UnifiedSearchInput } from "@/components/UnifiedSearchInput";
 import { resolveUnifiedProductQuery } from "@/lib/unified-search";
 import { usePrefixedBarcode } from "@/hooks/use-prefixed-barcode";
+import { useAutoFocusSearch } from "@/hooks/use-auto-focus-search";
 import { NewSalesCustomerDialog } from "@/components/NewSalesCustomerDialog";
 import { createInvoicePdf, shareInvoicePdf, type InvoicePdfData } from "@/lib/invoice-pdf";
 import { shareInvoiceImage } from "@/lib/invoice-image";
-import { extractDocumentBranding, renderBrandedA4DocumentHtml } from "@/lib/document-branding";
+import { extractDocumentBranding } from "@/lib/document-branding";
+import {
+  buildStyledSalesDocumentHtml,
+  executeDirectPrint,
+  useScreenDirectPrint,
+} from "@/lib/direct-print";
+import { DirectPrintBar } from "@/components/sales/DirectPrintBar";
 import { invoiceLocation } from "@/lib/invoice-location";
 import { shelfLocation } from "@/lib/shelf-location";
 import { useSalesCustomers, type SalesCustomer as Customer } from "@/hooks/use-sales-customers";
@@ -193,6 +200,7 @@ function SalesInvoicePage() {
 
 function SalesInvoiceScreen() {
   const { canAction, canField, session } = useAuth();
+  const directPrint = useScreenDirectPrint("invoice", session?.user.id);
   const unconfirmed = useUnconfirmedSales(session?.user.id);
   const isCurrentSaleOwner = useActiveSaleOwner(session?.user.id);
   const user = session?.user;
@@ -281,6 +289,14 @@ function SalesInvoiceScreen() {
     [barcodeRef, receivedRef],
     scanProduct,
   );
+
+  useAutoFocusSearch({
+    enabled: !showNewCustomer && !isPosting && !isSaving,
+    inputRef: barcodeRef,
+    value: searchQuery,
+    onChange: setSearchQuery,
+    onF8Scan: scanProduct,
+  });
 
   const scanMode = useScannerSettings("/sales");
 
@@ -722,7 +738,7 @@ function SalesInvoiceScreen() {
   }
 
   async function postAndPrint() {
-    await postInvoice(true);
+    await postInvoice(directPrint.config.autoPrint);
   }
 
   function invoicePreviewData(number: string, documentStatus: string): InvoicePdfData {
@@ -1054,14 +1070,9 @@ function SalesInvoiceScreen() {
     );
   }
 
-  function printInvoice(invId: string, num: string) {
-    const win = window.open("", "_blank", "width=840,height=1020");
-    if (!win) {
-      toast.error("تعذر فتح نافذة الطباعة؛ السماح بالنوافذ المنبثقة لهذا الموقع");
-      return;
-    }
+  function printInvoice(_invId: string, num: string) {
     const branding = extractDocumentBranding(settings, "فاتورة مبيعات");
-    const showShelf = canField("shelf");
+    const showShelf = canField("shelf") && directPrint.config.showLocation;
     const columns: Array<{ label: string; align?: "right" | "center" | "left" }> = [
       { label: "#", align: "center" },
       { label: "الصنف", align: "right" },
@@ -1098,44 +1109,82 @@ function SalesInvoiceScreen() {
             .map((p) => `${escapePrint(p.method)}: ${(Number(p.amount) || 0).toFixed(2)}`)
             .join(" | ")}</div>`
         : "";
-    const html = renderBrandedA4DocumentHtml({
-      title: "فاتورة مبيعات",
-      number: num,
-      accent: "navy",
-      branding,
-      metaItems: [
-        { label: "العميل", value: selectedCustomer?.name || "نقدي" },
-        { label: "المندوب", value: reps.find((r) => r.id === selectedRep)?.name || "—" },
-        {
-          label: "المستودع",
-          value: warehouses.find((w) => w.id === selectedWarehouse)?.name || "—",
-        },
-        { label: "تاريخ الفاتورة", value: invoiceDate },
-        { label: "تاريخ الاستحقاق", value: dueDate || "—" },
-        ...(referenceNo.trim() ? [{ label: "رقم المرجع", value: referenceNo.trim() }] : []),
-        {
-          label: "الشروط والعملة",
-          value: `${paymentTerms === "cash" ? "نقدي" : paymentTerms === "credit" ? "آجل" : "شبكة"} · ${currency} (${exchangeRate})`,
-        },
-      ],
-      columns,
-      rows,
-      totals: [
-        { label: "المجموع", value: `${displayTotals.subtotal.toFixed(2)} ${currency}` },
-        { label: "الخصم", value: `-${displayTotals.discount.toFixed(2)} ${currency}` },
-        { label: `الضريبة (${taxRate}%)`, value: `${displayTotals.tax.toFixed(2)} ${currency}` },
-        {
-          label: "الإجمالي المستحق",
-          value: `${displayTotals.total.toFixed(2)} ${currency}`,
-          highlight: true,
-        },
-      ],
-      extraSectionHtml: splitHtml,
-      notes: notes || null,
-      signatures: ["توقيع المحاسب / البائع", "توقيع المستلم / العميل"],
+    const html = buildStyledSalesDocumentHtml(
+      {
+        title: "فاتورة مبيعات",
+        number: num,
+        accent: "navy",
+        branding,
+        metaItems: [
+          { label: "العميل", value: selectedCustomer?.name || "نقدي" },
+          { label: "المندوب", value: reps.find((r) => r.id === selectedRep)?.name || "—" },
+          {
+            label: "المستودع",
+            value: warehouses.find((w) => w.id === selectedWarehouse)?.name || "—",
+          },
+          { label: "تاريخ الفاتورة", value: invoiceDate },
+          { label: "تاريخ الاستحقاق", value: dueDate || "—" },
+          ...(referenceNo.trim() ? [{ label: "رقم المرجع", value: referenceNo.trim() }] : []),
+          {
+            label: "الشروط والعملة",
+            value: `${paymentTerms === "cash" ? "نقدي" : paymentTerms === "credit" ? "آجل" : "شبكة"} · ${currency} (${exchangeRate})`,
+          },
+        ],
+        columns,
+        rows,
+        totals: [
+          { label: "المجموع", value: `${displayTotals.subtotal.toFixed(2)} ${currency}` },
+          { label: "الخصم", value: `-${displayTotals.discount.toFixed(2)} ${currency}` },
+          { label: `الضريبة (${taxRate}%)`, value: `${displayTotals.tax.toFixed(2)} ${currency}` },
+          {
+            label: "الإجمالي المستحق",
+            value: `${displayTotals.total.toFixed(2)} ${currency}`,
+            highlight: true,
+          },
+        ],
+        extraSectionHtml: splitHtml,
+        notes: notes || null,
+        signatures: ["توقيع المحاسب / البائع", "توقيع المستلم / العميل"],
+        thermalItems: effectiveCart.map((item) => ({
+          name: item.product.name,
+          quantity: item.qty,
+          total: item.price * item.qty - item.lineDiscountYER,
+          location: showShelf
+            ? (shelfLocation(
+                item.product,
+                item.warehouseId,
+                shelfStock,
+                true,
+                canField("quantity"),
+              ) ?? "—")
+            : null,
+          note: item.note || null,
+        })),
+        customerName: selectedCustomer?.name || "نقدي",
+        cashierName: session?.user.email?.split("@")[0] ?? null,
+      },
+      directPrint.config,
+    );
+    void executeDirectPrint({
+      config: directPrint.config,
+      html,
+      escPos: {
+        shopName: branding.businessName,
+        title: "Sales Invoice",
+        number: num,
+        customer: selectedCustomer?.name || "Cash",
+        lines: effectiveCart.map((item) => ({
+          name: item.product.name,
+          qty: item.qty,
+          total: item.price * item.qty - item.lineDiscountYER,
+        })),
+        totalLabel: "Total",
+        totalValue: `${displayTotals.total.toFixed(2)} ${currency}`,
+        footer: directPrint.config.footerNote || branding.marketingSlogan || "Thank you",
+      },
+      onPopupBlocked: () =>
+        toast.error("تعذر فتح نافذة الطباعة؛ السماح بالنوافذ المنبثقة لهذا الموقع"),
     });
-    win.document.write(html);
-    win.document.close();
   }
 
   function holdInvoice() {
@@ -1393,6 +1442,11 @@ function SalesInvoiceScreen() {
                   </Button>
                 </div>
               </div>
+              <DirectPrintBar
+                screen="invoice"
+                userId={session?.user.id}
+                branding={extractDocumentBranding(settings, "فاتورة مبيعات")}
+              />
             </>
           }
         />
@@ -2347,7 +2401,11 @@ function SalesInvoiceScreen() {
                 }
               >
                 <CheckCircle2 className="size-4" />
-                {isPosting ? "جارٍ الترحيل…" : "ترحيل الفاتورة وطباعة"}
+                {isPosting
+                  ? "جارٍ الترحيل…"
+                  : directPrint.config.autoPrint
+                    ? "ترحيل الفاتورة وطباعة"
+                    : "ترحيل الفاتورة"}
               </Button>
               <Button
                 variant="outline"

@@ -2,9 +2,10 @@ import { SaleWarehouseSettings } from "@/components/SaleWarehouseSettings";
 import { SettingsNav } from "@/components/SettingsNav";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { ShoppingCart, Printer, Loader2, Save, Sparkles } from "lucide-react";
+import { ShoppingCart, Printer, Loader2, Save, Sparkles, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
+import { DirectPrintSettingsPanel } from "@/components/sales/DirectPrintSettingsPanel";
 import { useAuth } from "@/lib/use-auth";
 import { errorMessage } from "@/lib/utils";
 import { useInventory } from "@/hooks/use-inventory";
@@ -138,7 +139,13 @@ function SalesSettingsPage() {
   const [printSettings, setPrintSettings] = useState<PrintSetting[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [activeTab, setActiveTab] = useState("sales");
+  const [activeTab, setActiveTab] = useState(() => {
+    if (typeof window !== "undefined") {
+      const tab = new URLSearchParams(window.location.search).get("tab");
+      if (tab === "direct_print" || tab === "print" || tab === "sales") return tab;
+    }
+    return "sales";
+  });
 
   const [formData, setFormData] = useState<Record<string, SalesDefaultsForm>>({});
 
@@ -413,13 +420,16 @@ function SalesSettingsPage() {
         {session?.user.id && canAction("settings.manage") && (
           <SaleWarehouseSettings owner={session.user.id} warehouses={warehouses} />
         )}
-        <Tabs defaultValue="sales" onValueChange={setActiveTab} className="w-full">
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
           <TabsList className="flex-wrap">
             <TabsTrigger value="sales">
               <ShoppingCart className="size-4 mr-2" /> إعدادات المبيعات الافتراضية
             </TabsTrigger>
             <TabsTrigger value="print">
               <Printer className="size-4 mr-2" /> إعدادات الطباعة
+            </TabsTrigger>
+            <TabsTrigger value="direct_print">
+              <Zap className="size-4 mr-2" /> الطباعة المباشرة لكل شاشة
             </TabsTrigger>
           </TabsList>
 
@@ -997,6 +1007,10 @@ function SalesSettingsPage() {
                 );
               })}
             </div>
+          </TabsContent>
+
+          <TabsContent value="direct_print">
+            <DirectPrintSettingsPanel userId={userId} />
           </TabsContent>
         </Tabs>
       </div>

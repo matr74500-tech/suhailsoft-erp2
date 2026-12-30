@@ -10,6 +10,7 @@ export type DashboardShortcut = {
   icon: string;
   group: Exclude<SectionId, "home">;
   search?: { voucher?: "receipt" | "payment"; view?: "pos" | "invoice" };
+  hash?: string;
 };
 
 const CURATED_SHORTCUTS: (Omit<DashboardShortcut, "group"> & { group: string })[] = [
@@ -63,6 +64,14 @@ const CURATED_SHORTCUTS: (Omit<DashboardShortcut, "group"> & { group: string })[
     search: { voucher: "payment" },
   },
   { id: "cash", label: "الصندوق والإقفال", to: "/cash", icon: "Wallet", group: "accounting" },
+  {
+    id: "cash-shift",
+    label: "بداية الوردية والمناوبة",
+    to: "/cash",
+    icon: "Wallet",
+    group: "finance",
+    hash: "shift-handover",
+  },
   { id: "expenses", label: "المصروفات", to: "/expenses", icon: "CreditCard", group: "accounting" },
   {
     id: "journal",
@@ -200,6 +209,13 @@ const CURATED_SHORTCUTS: (Omit<DashboardShortcut, "group"> & { group: string })[
     group: "settings",
   },
   { id: "settings", label: "الإعدادات", to: "/settings", icon: "Settings", group: "tools" },
+  {
+    id: "sync-center",
+    label: "مركز المزامنة",
+    to: "/settings/sync-center",
+    icon: "RefreshCw",
+    group: "settings",
+  },
   {
     id: "dashboard",
     label: "لوحة التحكم المتقدمة",

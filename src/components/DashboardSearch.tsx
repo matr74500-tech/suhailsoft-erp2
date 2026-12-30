@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type FormEvent } from "react";
+import { isCapturableSearchKey, isEditableElement } from "@/lib/keyboard-capture";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowUpLeft,
@@ -82,6 +83,7 @@ type Props = {
   userId?: string | undefined;
   canPage: (page: string) => boolean;
   canField: (field: string) => boolean;
+  initialQuery?: string;
 };
 
 type Snapshot = { key: string; results: SearchResult[]; failed: boolean };
@@ -97,12 +99,74 @@ export function DashboardSearch({
   userId,
   canPage,
   canField,
+  initialQuery,
 }: Props) {
-  const [rawQuery, setRawQuery] = useState("");
+  const [rawQuery, setRawQuery] = useState(initialQuery ?? "");
   const [filter, setFilter] = useState<Filter>("all");
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const section = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const lastSyncedSeedRef = useRef(initialQuery ?? "");
+
+  useEffect(() => {
+    if (initialQuery !== undefined && initialQuery !== lastSyncedSeedRef.current) {
+      lastSyncedSeedRef.current = initialQuery;
+      setRawQuery(initialQuery);
+    }
+  }, [initialQuery]);
+
+  const f8BufferRef = useRef<string | null>(null);
+  const f8TimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const handleDialogKey = useEffectEvent((event: KeyboardEvent) => {
+    if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.key === "F8") {
+      event.preventDefault();
+      event.stopPropagation();
+      f8BufferRef.current = "";
+      if (f8TimerRef.current) clearTimeout(f8TimerRef.current);
+      f8TimerRef.current = setTimeout(() => {
+        f8BufferRef.current = null;
+      }, 3000);
+      return;
+    }
+    if (f8BufferRef.current !== null) {
+      if (event.key === "Shift") return;
+      if (event.key === "Enter") {
+        event.preventDefault();
+        event.stopPropagation();
+        const code = f8BufferRef.current.trim();
+        f8BufferRef.current = null;
+        if (f8TimerRef.current) clearTimeout(f8TimerRef.current);
+        f8TimerRef.current = undefined;
+        if (code) {
+          setRawQuery(code);
+          input.current?.focus();
+        }
+        return;
+      }
+      if (event.key.length === 1 && f8BufferRef.current.length < 128) {
+        event.preventDefault();
+        event.stopPropagation();
+        f8BufferRef.current += event.key;
+        return;
+      }
+      f8BufferRef.current = null;
+    }
+    if (!isEditableElement(event.target) && isCapturableSearchKey(event)) {
+      event.preventDefault();
+      setRawQuery((prev) => `${prev}${event.key}`);
+      input.current?.focus();
+    }
+  });
+
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => handleDialogKey(event);
+    window.addEventListener("keydown", listener, true);
+    return () => {
+      window.removeEventListener("keydown", listener, true);
+      if (f8TimerRef.current) clearTimeout(f8TimerRef.current);
+    };
+  }, []);
 
   const options = {
     sales: canPage("sales"),

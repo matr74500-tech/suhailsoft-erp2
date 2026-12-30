@@ -1,9 +1,12 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Barcode, ImagePlus, Loader2, Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { errorMessage } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import { BarcodeScanner } from "@/components/BarcodeScanner";
+import { ContactPickerButton } from "@/components/ContactPickerButton";
+import { dedupeDoubleBarcode, normalizeBarcodeScan } from "@/lib/barcode-dedupe";
+import { isCapturableSearchKey, isEditableElement } from "@/lib/keyboard-capture";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
@@ -50,8 +53,11 @@ const isMissingFunction = (error: { code?: string } | null) =>
 export function ProductDialog(props: Props) {
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent dir="rtl" className="max-w-3xl max-h-[92vh] overflow-y-auto">
-        <DialogHeader>
+      <DialogContent
+        dir="rtl"
+        className="flex max-w-2xl max-h-[min(88dvh,calc(100dvh-1.5rem))] flex-col gap-0 overflow-hidden p-0"
+      >
+        <DialogHeader className="shrink-0 px-4 pt-4 pb-3 sm:px-5">
           <DialogTitle>{props.product ? "تعديل صنف" : "صنف جديد"}</DialogTitle>
         </DialogHeader>
         {props.open && <ProductForm key={props.product?.id ?? props.barcode ?? "new"} {...props} />}
@@ -73,7 +79,26 @@ function ProductForm({
   const { canField, canAction, session } = useAuth();
   const visibleFields = fields.filter((fd) => canField(`attribute:${fd.name}`));
   const [busy, setBusy] = useState(false);
-  const [code, setCode] = useState(p?.barcode ?? barcode ?? "");
+  const initialBarcode = normalizeBarcodeScan(p?.barcode ?? barcode ?? "");
+  const [code, setCode] = useState(initialBarcode);
+  const barcodeInputRef = useRef<HTMLInputElement>(null);
+  const lastScannedRef = useRef<string | null>(initialBarcode || null);
+
+  const applyScannedBarcode = useCallback((raw: string) => {
+    const clean = dedupeDoubleBarcode(raw, lastScannedRef.current);
+    if (!clean) return false;
+    const isRepeat = lastScannedRef.current === clean;
+    lastScannedRef.current = clean;
+    setCode(clean);
+    if (isRepeat) {
+      toast.info("تم مسح هذا الباركود مسبقاً؛ بقي الكود مسجلاً مرة واحدة");
+    }
+    requestAnimationFrame(() => {
+      barcodeInputRef.current?.focus();
+      barcodeInputRef.current?.select();
+    });
+    return true;
+  }, []);
   const [category, setCategory] = useState(p?.category_id ?? NONE);
   const [warehouse, setWarehouse] = useState(p?.warehouse_id ?? NONE);
   const [unit, setUnit] = useState(p?.unit ?? units[0]?.name ?? "حبة");
@@ -146,6 +171,101 @@ function ProductForm({
       active = false;
     };
   }, [p, session?.user.id]);
+
+  // Route hardware barcode scans (F8-prefixed anywhere, or unfocused scan bursts) to manufacturer barcode field.
+  const canBarcode = canField("barcode");
+  useEffect(() => {
+    if (!canBarcode) return;
+    let f8Buffer: string | null = null;
+    let f8Timer: ReturnType<typeof setTimeout> | undefined;
+    let burstBuffer = "";
+    let burstTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const resetF8 = () => {
+      f8Buffer = null;
+      if (f8Timer) clearTimeout(f8Timer);
+      f8Timer = undefined;
+    };
+    const resetBurst = () => {
+      burstBuffer = "";
+      if (burstTimer) clearTimeout(burstTimer);
+      burstTimer = undefined;
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey) {
+        resetF8();
+        resetBurst();
+        return;
+      }
+
+      if (event.key === "F8") {
+        event.preventDefault();
+        event.stopPropagation();
+        resetBurst();
+        f8Buffer = "";
+        if (f8Timer) clearTimeout(f8Timer);
+        f8Timer = setTimeout(resetF8, 3000);
+        return;
+      }
+
+      if (f8Buffer !== null) {
+        if (event.key === "Shift") return;
+        if (event.key === "Enter") {
+          event.preventDefault();
+          event.stopPropagation();
+          const scanned = f8Buffer;
+          resetF8();
+          if (scanned.trim()) applyScannedBarcode(scanned);
+          return;
+        }
+        if (event.key.length === 1 && f8Buffer.length < 128) {
+          event.preventDefault();
+          event.stopPropagation();
+          f8Buffer += event.key;
+          return;
+        }
+        resetF8();
+      }
+
+      // Skip when focus is already inside a text input/select/textarea or inside a sub-dialog (e.g. camera/contacts)
+      if (isEditableElement(event.target)) return;
+      if (
+        event.target instanceof Element &&
+        event.target.closest('[role="listbox"], [role="menu"]')
+      ) {
+        return;
+      }
+
+      if (event.key === "Enter" && burstBuffer) {
+        event.preventDefault();
+        event.stopPropagation();
+        const scanned = burstBuffer;
+        resetBurst();
+        applyScannedBarcode(scanned);
+        return;
+      }
+
+      if (isCapturableSearchKey(event) && burstBuffer.length < 128) {
+        event.preventDefault();
+        event.stopPropagation();
+        burstBuffer += event.key;
+        if (burstTimer) clearTimeout(burstTimer);
+        burstTimer = setTimeout(() => {
+          const captured = burstBuffer;
+          resetBurst();
+          if (captured) applyScannedBarcode(captured);
+        }, 120);
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      resetF8();
+      resetBurst();
+    };
+  }, [canBarcode, applyScannedBarcode]);
 
   // Seed editable state from the loaded product meta (edit mode only).
   useEffect(() => {
@@ -714,544 +834,597 @@ function ProductForm({
   }
 
   return (
-    <form onSubmit={submit} className="grid grid-cols-2 gap-4">
-      <div className="col-span-2 flex gap-3 items-start">
-        {canField("image_url") && (
-          <div
-            className="flex flex-col items-center gap-1.5 shrink-0"
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              const dropped = e.dataTransfer.files?.[0];
-              if (dropped) pickImage(dropped);
-            }}
-          >
-            <label className="relative size-24 rounded-lg border-2 border-dashed grid place-items-center cursor-pointer overflow-hidden bg-muted hover:border-primary/60 transition-colors">
-              {image ? (
-                <img
-                  src={image}
-                  alt="صورة الصنف"
-                  referrerPolicy="no-referrer"
-                  className="size-full object-cover"
-                />
-              ) : (
-                <ImagePlus className="size-7 text-muted-foreground" />
-              )}
-              <input
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(e) => {
-                  pickImage(e.target.files?.[0]);
-                  e.target.value = "";
+    <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5">
+        <div className="grid grid-cols-2 gap-3.5 sm:gap-4">
+          <div className="col-span-2 flex gap-3 items-start">
+            {canField("image_url") && (
+              <div
+                className="flex flex-col items-center gap-1.5 shrink-0"
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const dropped = e.dataTransfer.files?.[0];
+                  if (dropped) pickImage(dropped);
                 }}
-              />
-              {image && (
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  type="button"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    setImage(null);
-                  }}
-                  className="absolute top-1 left-1 rounded-full bg-card p-0.5"
-                  aria-label="حذف الصورة"
-                >
-                  <X className="size-3" />
-                </Button>
-              )}
-            </label>
-            <label className="inline-flex cursor-pointer items-center gap-1 rounded-md border bg-background px-2 py-1 text-[11px] font-medium hover:bg-muted transition-colors">
-              <ImagePlus className="size-3 text-primary" />
-              <span>تصوير / رفع</span>
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                className="hidden"
-                onChange={(e) => {
-                  pickImage(e.target.files?.[0]);
-                  e.target.value = "";
-                }}
-              />
-            </label>
-          </div>
-        )}
-        <div className="flex-1 space-y-2">
-          {canField("name") && (
-            <div className="space-y-1">
-              <Label>اسم الصنف *</Label>
-              <Input name="name" required defaultValue={p?.name} />
-            </div>
-          )}
-          {p && (
-            <div className="text-xs text-muted-foreground">
-              الكود: <b dir="ltr">{p.code}</b> · الباركود الخاص: <b dir="ltr">{p.custom_barcode}</b>
-            </div>
-          )}
-          {!p && (
-            <div className="text-xs text-muted-foreground">
-              كود الصنف والباركود الخاص (628…) يتولدان تلقائياً عند الحفظ.
-            </div>
-          )}
-        </div>
-      </div>
-      {canField("description") && (
-        <div className="col-span-2 space-y-1">
-          <Label>الوصف والمواصفات</Label>
-          <Textarea name="description" rows={2} defaultValue={p?.description ?? ""} />
-        </div>
-      )}
-      {canField("model_no") && (
-        <div className="col-span-2 space-y-1">
-          <Label>رقم الصنف / الموديل</Label>
-          <Input name="model_no" dir="ltr" defaultValue={p?.model_no ?? ""} />
-        </div>
-      )}
-      {canField("barcode") && (
-        <div className="col-span-2 space-y-1">
-          <Label>الباركود الأساسي (المصنع)</Label>
-          <div className="flex gap-2">
-            <div className="relative flex-1">
-              <Barcode className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-              <Input
-                className="pr-10"
-                dir="ltr"
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-              />
-            </div>
-            <BarcodeScanner onDetected={setCode} />
-          </div>
-        </div>
-      )}
-      {canField("category_id") && (
-        <div className="col-span-2">
-          <CreatablePick
-            label="القسم / الفئة"
-            value={category}
-            onChange={setCategory}
-            items={localCategories.map((c) => [c.id, c.name] as [string, string])}
-            allowNone
-            canCreate={canCreateCatalog}
-            adding={addingCategory}
-            onToggleAdd={() => setAddingCategory((v) => !v)}
-            draft={newCategory}
-            onDraft={setNewCategory}
-            onConfirm={createCategory}
-            busy={creating === "category"}
-            placeholder="اسم الفئة الجديدة"
-          />
-        </div>
-      )}
-      {canField("warehouse_id") && (
-        <div className="col-span-2">
-          <Pick
-            label="المستودع الافتراضي"
-            value={warehouse}
-            onChange={setWarehouse}
-            items={warehouses.map((w) => [w.id, w.name])}
-          />
-        </div>
-      )}
-      {canField("shelf") && (
-        <div className="col-span-2 space-y-1">
-          <Label>موقع الرف / الخزنة</Label>
-          <Input
-            name="shelf"
-            placeholder="مثال: رف A3، دولاب العرض 2"
-            defaultValue={p?.shelf ?? ""}
-          />
-        </div>
-      )}
-      {canField("unit") && (
-        <div className="col-span-2">
-          <CreatablePick
-            label="الوحدة الأساسية"
-            value={unit}
-            onChange={setUnit}
-            items={localUnits.map((u) => [u.name, u.name] as [string, string])}
-            allowNone={false}
-            canCreate={canCreateCatalog}
-            adding={addingUnit}
-            onToggleAdd={() => setAddingUnit((v) => !v)}
-            draft={newUnit}
-            onDraft={setNewUnit}
-            onConfirm={createUnit}
-            busy={creating === "unit"}
-            placeholder="اسم الوحدة الجديدة"
-          />
-        </div>
-      )}
-      {canField("major_unit") && (
-        <div className="col-span-2">
-          <Pick
-            label="الوحدة الكبرى"
-            value={major}
-            onChange={setMajor}
-            items={localUnits.map((u) => [u.name, u.name])}
-          />
-        </div>
-      )}
-      {canField("pack_capacity") && (
-        <div className="col-span-2 space-y-1">
-          <Label>سعة العبوة (كم وحدة أساسية)</Label>
-          <Input
-            name="pack_capacity"
-            type="number"
-            min="1"
-            step="any"
-            defaultValue={p?.pack_capacity ?? 1}
-          />
-        </div>
-      )}
-
-      {/* Additional units with per-unit conversion factor (no fixed 5-unit limit). */}
-      {canField("unit") && (
-        <div className="col-span-2 space-y-2 rounded-lg border bg-muted/40 p-3">
-          <div className="flex items-center justify-between">
-            <Label>وحدات إضافية (اختياري) — معامل التحويل لكل وحدة</Label>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => setExtraUnits((list) => [...list, { unit_name: "", factor: "1" }])}
-            >
-              <Plus className="size-4 ml-1" /> وحدة
-            </Button>
-          </div>
-          {extraUnits.length === 0 && (
-            <p className="text-xs text-muted-foreground">
-              أضف أي عدد من الوحدات (أكثر من 5) وحدّد كم وحدة أساسية تعادلها كل وحدة.
-            </p>
-          )}
-          <div className="space-y-2">
-            {extraUnits.map((row, index) => (
-              <div key={index} className="flex items-end gap-2">
-                <div className="flex-1 space-y-1">
-                  <Label className="text-xs">الوحدة {index + 1}</Label>
-                  <Select
-                    value={row.unit_name || NONE}
-                    onValueChange={(v) =>
-                      setExtraUnits((list) =>
-                        list.map((r, i) =>
-                          i === index ? { ...r, unit_name: v === NONE ? "" : v } : r,
-                        ),
-                      )
-                    }
-                  >
-                    <SelectTrigger className="bg-card">
-                      <SelectValue placeholder="اختر وحدة" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={NONE}>—</SelectItem>
-                      {localUnits.map((u) => (
-                        <SelectItem key={u.name} value={u.name}>
-                          {u.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+              >
+                <label className="relative size-24 rounded-lg border-2 border-dashed grid place-items-center cursor-pointer overflow-hidden bg-muted hover:border-primary/60 transition-colors">
+                  {image ? (
+                    <img
+                      src={image}
+                      alt="صورة الصنف"
+                      referrerPolicy="no-referrer"
+                      className="size-full object-cover"
+                    />
+                  ) : (
+                    <ImagePlus className="size-7 text-muted-foreground" />
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      pickImage(e.target.files?.[0]);
+                      e.target.value = "";
+                    }}
+                  />
+                  {image && (
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        setImage(null);
+                      }}
+                      className="absolute top-1 left-1 rounded-full bg-card p-0.5"
+                      aria-label="حذف الصورة"
+                    >
+                      <X className="size-3" />
+                    </Button>
+                  )}
+                </label>
+                <label className="inline-flex cursor-pointer items-center gap-1 rounded-md border bg-background px-2 py-1 text-[11px] font-medium hover:bg-muted transition-colors">
+                  <ImagePlus className="size-3 text-primary" />
+                  <span>تصوير / رفع</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    onChange={(e) => {
+                      pickImage(e.target.files?.[0]);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+              </div>
+            )}
+            <div className="flex-1 space-y-2">
+              {canField("name") && (
+                <div className="space-y-1">
+                  <Label>اسم الصنف *</Label>
+                  <Input name="name" required defaultValue={p?.name} />
                 </div>
-                <div className="w-32 space-y-1">
-                  <Label className="text-xs">معامل التحويل</Label>
+              )}
+              {p && (
+                <div className="text-xs text-muted-foreground">
+                  الكود: <b dir="ltr">{p.code}</b> · الباركود الخاص:{" "}
+                  <b dir="ltr">{p.custom_barcode}</b>
+                </div>
+              )}
+              {!p && (
+                <div className="text-xs text-muted-foreground">
+                  كود الصنف والباركود الخاص (628…) يتولدان تلقائياً عند الحفظ.
+                </div>
+              )}
+            </div>
+          </div>
+          {canField("description") && (
+            <div className="col-span-2 space-y-1">
+              <Label>الوصف والمواصفات</Label>
+              <Textarea name="description" rows={2} defaultValue={p?.description ?? ""} />
+            </div>
+          )}
+          {canField("model_no") && (
+            <div className="col-span-2 space-y-1">
+              <Label>رقم الصنف / الموديل</Label>
+              <Input name="model_no" dir="ltr" defaultValue={p?.model_no ?? ""} />
+            </div>
+          )}
+          {canField("barcode") && (
+            <div className="col-span-2 space-y-1">
+              <Label htmlFor="product-manufacturer-barcode">الباركود الأساسي (المصنع)</Label>
+              <div className="flex flex-wrap gap-2 sm:flex-nowrap">
+                <div className="relative min-w-0 flex-1">
+                  <Barcode className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
                   <Input
-                    type="number"
-                    min="0"
-                    step="any"
-                    className="bg-card"
-                    value={row.factor}
-                    onChange={(e) =>
-                      setExtraUnits((list) =>
-                        list.map((r, i) => (i === index ? { ...r, factor: e.target.value } : r)),
-                      )
-                    }
+                    id="product-manufacturer-barcode"
+                    ref={barcodeInputRef}
+                    className="pr-10"
+                    dir="ltr"
+                    value={code}
+                    onChange={(e) => {
+                      const next = dedupeDoubleBarcode(e.target.value, lastScannedRef.current);
+                      setCode(next);
+                      if (!next) lastScannedRef.current = null;
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const clean = dedupeDoubleBarcode(code, lastScannedRef.current);
+                        if (clean) {
+                          lastScannedRef.current = clean;
+                          setCode(clean);
+                          e.currentTarget.select();
+                        }
+                      }
+                    }}
                   />
                 </div>
-                <Button
-                  type="button"
-                  size="icon"
-                  variant="ghost"
-                  aria-label="حذف الوحدة"
-                  onClick={() => setExtraUnits((list) => list.filter((_, i) => i !== index))}
-                >
-                  <Trash2 className="size-4" />
-                </Button>
+                <BarcodeScanner
+                  onDetected={(scanned) => {
+                    applyScannedBarcode(scanned);
+                    return false;
+                  }}
+                />
               </div>
-            ))}
-          </div>
-        </div>
-      )}
+            </div>
+          )}
+          {canField("category_id") && (
+            <div className="col-span-2">
+              <CreatablePick
+                label="القسم / الفئة"
+                value={category}
+                onChange={setCategory}
+                items={localCategories.map((c) => [c.id, c.name] as [string, string])}
+                allowNone
+                canCreate={canCreateCatalog}
+                adding={addingCategory}
+                onToggleAdd={() => setAddingCategory((v) => !v)}
+                draft={newCategory}
+                onDraft={setNewCategory}
+                onConfirm={createCategory}
+                busy={creating === "category"}
+                placeholder="اسم الفئة الجديدة"
+              />
+            </div>
+          )}
+          {canField("warehouse_id") && (
+            <div className="col-span-2">
+              <Pick
+                label="المستودع الافتراضي"
+                value={warehouse}
+                onChange={setWarehouse}
+                items={warehouses.map((w) => [w.id, w.name])}
+              />
+            </div>
+          )}
+          {canField("shelf") && (
+            <div className="col-span-2 space-y-1">
+              <Label>موقع الرف / الخزنة</Label>
+              <Input
+                name="shelf"
+                placeholder="مثال: رف A3، دولاب العرض 2"
+                defaultValue={p?.shelf ?? ""}
+              />
+            </div>
+          )}
+          {canField("unit") && (
+            <div className="col-span-2">
+              <CreatablePick
+                label="الوحدة الأساسية"
+                value={unit}
+                onChange={setUnit}
+                items={localUnits.map((u) => [u.name, u.name] as [string, string])}
+                allowNone={false}
+                canCreate={canCreateCatalog}
+                adding={addingUnit}
+                onToggleAdd={() => setAddingUnit((v) => !v)}
+                draft={newUnit}
+                onDraft={setNewUnit}
+                onConfirm={createUnit}
+                busy={creating === "unit"}
+                placeholder="اسم الوحدة الجديدة"
+              />
+            </div>
+          )}
+          {canField("major_unit") && (
+            <div className="col-span-2">
+              <Pick
+                label="الوحدة الكبرى"
+                value={major}
+                onChange={setMajor}
+                items={localUnits.map((u) => [u.name, u.name])}
+              />
+            </div>
+          )}
+          {canField("pack_capacity") && (
+            <div className="col-span-2 space-y-1">
+              <Label>سعة العبوة (كم وحدة أساسية)</Label>
+              <Input
+                name="pack_capacity"
+                type="number"
+                min="1"
+                step="any"
+                defaultValue={p?.pack_capacity ?? 1}
+              />
+            </div>
+          )}
 
-      {canField("cost") && (
-        <div className="col-span-2 space-y-1">
-          <Label>تكلفة الشراء</Label>
-          <Input
-            disabled={!canAction("prices.update")}
-            name="cost"
-            type="number"
-            step="0.01"
-            min="0"
-            defaultValue={p?.cost ?? ""}
-          />
-        </div>
-      )}
-      <div className="col-span-2 grid grid-cols-2 sm:grid-cols-5 gap-2 rounded-lg bg-muted p-3">
-        {PRICE_TIERS.filter((t) => canField(t.key)).map((t) => (
-          <div key={t.key} className="space-y-1">
-            <Label className="text-xs">{t.label}</Label>
-            <Input
-              name={t.key}
-              type="number"
-              step="0.01"
-              min="0"
-              className="bg-card"
-              disabled={!canAction("prices.update")}
-              defaultValue={p?.[t.key] ?? ""}
-            />
-          </div>
-        ))}
-      </div>
-      {canField("reorder_level") && (
-        <div className="col-span-2 space-y-1">
-          <Label>حد الطلب (تنبيه النفاد)</Label>
-          <Input name="reorder_level" type="number" min="0" defaultValue={p?.reorder_level ?? ""} />
-        </div>
-      )}
-      {canField("reorder_qty") && (
-        <div className="col-span-2 space-y-1">
-          <Label>كمية إعادة التوريد</Label>
-          <Input name="reorder_qty" type="number" min="0" defaultValue={p?.reorder_qty ?? ""} />
-        </div>
-      )}
-      {canField("expiry_date") && (
-        <div className="col-span-2 space-y-1">
-          <Label>تاريخ الانتهاء (اختياري)</Label>
-          <Input name="expiry_date" type="date" dir="ltr" defaultValue={p?.expiry_date ?? ""} />
-        </div>
-      )}
-
-      {/* Multiple suppliers with priority order + inline creation. */}
-      {canField("supplier") && (
-        <div className="col-span-2 space-y-2 rounded-lg border bg-muted/40 p-3">
-          <div className="flex items-center justify-between">
-            <Label>الموردون (مصادر التوريد) — الأول هو الأساسي</Label>
-            <div className="flex gap-2">
-              {canManageSuppliers && (
+          {/* Additional units with per-unit conversion factor (no fixed 5-unit limit). */}
+          {canField("unit") && (
+            <div className="col-span-2 space-y-2 rounded-lg border bg-muted/40 p-3">
+              <div className="flex items-center justify-between">
+                <Label>وحدات إضافية (اختياري) — معامل التحويل لكل وحدة</Label>
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() => setAddingSupplier((v) => !v)}
+                  onClick={() => setExtraUnits((list) => [...list, { unit_name: "", factor: "1" }])}
                 >
-                  <Plus className="size-4 ml-1" /> مورد جديد
+                  <Plus className="size-4 ml-1" /> وحدة
                 </Button>
-              )}
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  setSupplierLinks((links) => [
-                    ...links,
-                    { supplier_id: "", supplier_sku: "", last_cost: "0" },
-                  ])
-                }
-              >
-                <Plus className="size-4 ml-1" /> ربط مورد
-              </Button>
-            </div>
-          </div>
-          {addingSupplier && canManageSuppliers && (
-            <div className="flex flex-wrap items-end gap-2 rounded-lg bg-card p-2">
-              <div className="flex-1 min-w-40 space-y-1">
-                <Label className="text-xs">اسم المورد</Label>
-                <Input value={newSupplier} onChange={(e) => setNewSupplier(e.target.value)} />
               </div>
-              <div className="w-40 space-y-1">
-                <Label className="text-xs">الهاتف (اختياري)</Label>
+              {extraUnits.length === 0 && (
+                <p className="text-xs text-muted-foreground">
+                  أضف أي عدد من الوحدات (أكثر من 5) وحدّد كم وحدة أساسية تعادلها كل وحدة.
+                </p>
+              )}
+              <div className="space-y-2">
+                {extraUnits.map((row, index) => (
+                  <div key={index} className="flex items-end gap-2">
+                    <div className="flex-1 space-y-1">
+                      <Label className="text-xs">الوحدة {index + 1}</Label>
+                      <Select
+                        value={row.unit_name || NONE}
+                        onValueChange={(v) =>
+                          setExtraUnits((list) =>
+                            list.map((r, i) =>
+                              i === index ? { ...r, unit_name: v === NONE ? "" : v } : r,
+                            ),
+                          )
+                        }
+                      >
+                        <SelectTrigger className="bg-card">
+                          <SelectValue placeholder="اختر وحدة" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value={NONE}>—</SelectItem>
+                          {localUnits.map((u) => (
+                            <SelectItem key={u.name} value={u.name}>
+                              {u.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="w-32 space-y-1">
+                      <Label className="text-xs">معامل التحويل</Label>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="any"
+                        className="bg-card"
+                        value={row.factor}
+                        onChange={(e) =>
+                          setExtraUnits((list) =>
+                            list.map((r, i) =>
+                              i === index ? { ...r, factor: e.target.value } : r,
+                            ),
+                          )
+                        }
+                      />
+                    </div>
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      aria-label="حذف الوحدة"
+                      onClick={() => setExtraUnits((list) => list.filter((_, i) => i !== index))}
+                    >
+                      <Trash2 className="size-4" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {canField("cost") && (
+            <div className="col-span-2 space-y-1">
+              <Label>تكلفة الشراء</Label>
+              <Input
+                disabled={!canAction("prices.update")}
+                name="cost"
+                type="number"
+                step="0.01"
+                min="0"
+                defaultValue={p?.cost ?? ""}
+              />
+            </div>
+          )}
+          <div className="col-span-2 grid grid-cols-2 sm:grid-cols-5 gap-2 rounded-lg bg-muted p-3">
+            {PRICE_TIERS.filter((t) => canField(t.key)).map((t) => (
+              <div key={t.key} className="space-y-1">
+                <Label className="text-xs">{t.label}</Label>
                 <Input
-                  value={newSupplierPhone}
-                  onChange={(e) => setNewSupplierPhone(e.target.value)}
+                  name={t.key}
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  className="bg-card"
+                  disabled={!canAction("prices.update")}
+                  defaultValue={p?.[t.key] ?? ""}
                 />
               </div>
-              <Button
-                type="button"
-                size="sm"
-                disabled={creating === "supplier" || !newSupplier.trim()}
-                onClick={createSupplier}
-              >
-                {creating === "supplier" ? <Loader2 className="size-4 animate-spin" /> : "حفظ وربط"}
-              </Button>
+            ))}
+          </div>
+          {canField("reorder_level") && (
+            <div className="col-span-2 space-y-1">
+              <Label>حد الطلب (تنبيه النفاد)</Label>
+              <Input
+                name="reorder_level"
+                type="number"
+                min="0"
+                defaultValue={p?.reorder_level ?? ""}
+              />
             </div>
           )}
-          {supplierLinks.length === 0 && (
-            <p className="text-xs text-muted-foreground">
-              اربط أكثر من مورد ورتّب الأولوية؛ المورد الأول يُسجّل كمورد افتراضي للصنف.
-            </p>
+          {canField("reorder_qty") && (
+            <div className="col-span-2 space-y-1">
+              <Label>كمية إعادة التوريد</Label>
+              <Input name="reorder_qty" type="number" min="0" defaultValue={p?.reorder_qty ?? ""} />
+            </div>
           )}
-          <div className="space-y-2">
-            {supplierLinks.map((link, index) => (
-              <div key={index} className="flex flex-wrap items-end gap-2">
-                <span className="w-6 text-center text-xs font-semibold text-muted-foreground">
-                  {index + 1}
-                </span>
-                <div className="flex-1 min-w-40 space-y-1">
-                  <Label className="text-xs">{index === 0 ? "المورد الأساسي" : "مورد"}</Label>
-                  <Select
-                    value={link.supplier_id || NONE}
-                    onValueChange={(v) =>
-                      setSupplierLinks((links) =>
-                        links.map((r, i) =>
-                          i === index ? { ...r, supplier_id: v === NONE ? "" : v } : r,
-                        ),
-                      )
+          {canField("expiry_date") && (
+            <div className="col-span-2 space-y-1">
+              <Label>تاريخ الانتهاء (اختياري)</Label>
+              <Input name="expiry_date" type="date" dir="ltr" defaultValue={p?.expiry_date ?? ""} />
+            </div>
+          )}
+
+          {/* Multiple suppliers with priority order + inline creation. */}
+          {canField("supplier") && (
+            <div className="col-span-2 space-y-2 rounded-lg border bg-muted/40 p-3">
+              <div className="flex items-center justify-between">
+                <Label>الموردون (مصادر التوريد) — الأول هو الأساسي</Label>
+                <div className="flex gap-2">
+                  {canManageSuppliers && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setAddingSupplier((v) => !v)}
+                    >
+                      <Plus className="size-4 ml-1" /> مورد جديد
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      setSupplierLinks((links) => [
+                        ...links,
+                        { supplier_id: "", supplier_sku: "", last_cost: "0" },
+                      ])
                     }
                   >
-                    <SelectTrigger className="bg-card">
-                      <SelectValue placeholder="اختر مورد" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={NONE}>—</SelectItem>
-                      {suppliers.map((s) => (
-                        <SelectItem key={s.id} value={s.id}>
-                          {s.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="w-32 space-y-1">
-                  <Label className="text-xs">كود المورد (اختياري)</Label>
-                  <Input
-                    dir="ltr"
-                    className="bg-card"
-                    placeholder="SKU"
-                    value={link.supplier_sku}
-                    onChange={(e) =>
-                      setSupplierLinks((links) =>
-                        links.map((r, i) =>
-                          i === index ? { ...r, supplier_sku: e.target.value } : r,
-                        ),
-                      )
-                    }
-                  />
-                </div>
-                <div className="w-32 space-y-1">
-                  <Label className="text-xs">التكلفة</Label>
-                  <Input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    className="bg-card"
-                    value={link.last_cost}
-                    onChange={(e) =>
-                      setSupplierLinks((links) =>
-                        links.map((r, i) =>
-                          i === index ? { ...r, last_cost: e.target.value } : r,
-                        ),
-                      )
-                    }
-                  />
-                </div>
-                <Button
-                  type="button"
-                  size="icon"
-                  variant="ghost"
-                  aria-label="إزالة المورد"
-                  onClick={() => setSupplierLinks((links) => links.filter((_, i) => i !== index))}
-                >
-                  <Trash2 className="size-4" />
-                </Button>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {!p && balanceAllowed && (
-        <div className="col-span-2 space-y-2">
-          <Label>الرصيد الافتتاحي في كل مستودع (مع إمكانية تحديد الرف)</Label>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {warehouses.map((item) => (
-              <div key={item.id} className="space-y-1 rounded-lg border bg-card p-2">
-                <Label htmlFor={`initial-stock-${item.id}`} className="text-xs">
-                  {item.name}
-                </Label>
-                <div className="flex gap-2">
-                  <Input
-                    id={`initial-stock-${item.id}`}
-                    type="number"
-                    min="0"
-                    step="any"
-                    placeholder="الكمية"
-                    value={stocks[item.id]?.qty ?? ""}
-                    onChange={(event) =>
-                      setStocks((values) => ({
-                        ...values,
-                        [item.id]: {
-                          qty: event.target.value,
-                          shelf: values[item.id]?.shelf ?? "",
-                        },
-                      }))
-                    }
-                  />
-                  <Input
-                    type="text"
-                    placeholder="الرف (اختياري)"
-                    className="flex-1"
-                    value={stocks[item.id]?.shelf ?? ""}
-                    onChange={(event) =>
-                      setStocks((values) => ({
-                        ...values,
-                        [item.id]: {
-                          qty: values[item.id]?.qty ?? "",
-                          shelf: event.target.value,
-                        },
-                      }))
-                    }
-                  />
+                    <Plus className="size-4 ml-1" /> ربط مورد
+                  </Button>
                 </div>
               </div>
-            ))}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            يُسجل كل رصيد افتتاحي كحركة مخزون مستقلة للمستودع المختار، ويُوزّع على الرف إن حُدد.
-          </p>
-        </div>
-      )}
-      {visibleFields.map((fd) => (
-        <div key={fd.id} className="col-span-2 space-y-1">
-          <Label>{fd.name}</Label>
-          {fd.kind === "select" && fd.options.length ? (
-            <Select
-              value={attrs[fd.name] || NONE}
-              onValueChange={(v) => setAttrs((a) => ({ ...a, [fd.name]: v === NONE ? "" : v }))}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent side="bottom">
-                <SelectItem value={NONE}>—</SelectItem>
-                {fd.options.map((o) => (
-                  <SelectItem key={o} value={o}>
-                    {o}
-                  </SelectItem>
+              {addingSupplier && canManageSuppliers && (
+                <div className="flex flex-wrap items-end gap-2 rounded-lg border border-border/70 bg-card p-2.5">
+                  <div className="min-w-0 flex-1 basis-40 space-y-1">
+                    <Label className="text-xs">اسم المورد</Label>
+                    <Input value={newSupplier} onChange={(e) => setNewSupplier(e.target.value)} />
+                  </div>
+                  <div className="min-w-0 flex-1 basis-48 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label className="text-xs">الهاتف (اختياري)</Label>
+                      <ContactPickerButton
+                        label="جهات الاتصال"
+                        onPick={(picked) => {
+                          setNewSupplierPhone(picked.phone);
+                          if (picked.name && !newSupplier.trim()) setNewSupplier(picked.name);
+                        }}
+                      />
+                    </div>
+                    <Input
+                      type="tel"
+                      dir="ltr"
+                      value={newSupplierPhone}
+                      onChange={(e) => setNewSupplierPhone(e.target.value)}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="shrink-0"
+                    disabled={creating === "supplier" || !newSupplier.trim()}
+                    onClick={createSupplier}
+                  >
+                    {creating === "supplier" ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      "حفظ وربط"
+                    )}
+                  </Button>
+                </div>
+              )}
+              {supplierLinks.length === 0 && (
+                <p className="text-xs text-muted-foreground">
+                  اربط أكثر من مورد ورتّب الأولوية؛ المورد الأول يُسجّل كمورد افتراضي للصنف.
+                </p>
+              )}
+              <div className="space-y-2">
+                {supplierLinks.map((link, index) => (
+                  <div key={index} className="flex flex-wrap items-end gap-2">
+                    <span className="w-6 text-center text-xs font-semibold text-muted-foreground">
+                      {index + 1}
+                    </span>
+                    <div className="flex-1 min-w-40 space-y-1">
+                      <Label className="text-xs">{index === 0 ? "المورد الأساسي" : "مورد"}</Label>
+                      <Select
+                        value={link.supplier_id || NONE}
+                        onValueChange={(v) =>
+                          setSupplierLinks((links) =>
+                            links.map((r, i) =>
+                              i === index ? { ...r, supplier_id: v === NONE ? "" : v } : r,
+                            ),
+                          )
+                        }
+                      >
+                        <SelectTrigger className="bg-card">
+                          <SelectValue placeholder="اختر مورد" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value={NONE}>—</SelectItem>
+                          {suppliers.map((s) => (
+                            <SelectItem key={s.id} value={s.id}>
+                              {s.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="w-32 space-y-1">
+                      <Label className="text-xs">كود المورد (اختياري)</Label>
+                      <Input
+                        dir="ltr"
+                        className="bg-card"
+                        placeholder="SKU"
+                        value={link.supplier_sku}
+                        onChange={(e) =>
+                          setSupplierLinks((links) =>
+                            links.map((r, i) =>
+                              i === index ? { ...r, supplier_sku: e.target.value } : r,
+                            ),
+                          )
+                        }
+                      />
+                    </div>
+                    <div className="w-32 space-y-1">
+                      <Label className="text-xs">التكلفة</Label>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        className="bg-card"
+                        value={link.last_cost}
+                        onChange={(e) =>
+                          setSupplierLinks((links) =>
+                            links.map((r, i) =>
+                              i === index ? { ...r, last_cost: e.target.value } : r,
+                            ),
+                          )
+                        }
+                      />
+                    </div>
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      aria-label="إزالة المورد"
+                      onClick={() =>
+                        setSupplierLinks((links) => links.filter((_, i) => i !== index))
+                      }
+                    >
+                      <Trash2 className="size-4" />
+                    </Button>
+                  </div>
                 ))}
-              </SelectContent>
-            </Select>
-          ) : (
-            <Input
-              type={fd.kind === "number" ? "number" : "text"}
-              step="any"
-              value={attrs[fd.name] ?? ""}
-              onChange={(e) => setAttrs((a) => ({ ...a, [fd.name]: e.target.value }))}
-            />
+              </div>
+            </div>
           )}
+
+          {!p && balanceAllowed && (
+            <div className="col-span-2 space-y-2">
+              <Label>الرصيد الافتتاحي في كل مستودع (مع إمكانية تحديد الرف)</Label>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {warehouses.map((item) => (
+                  <div key={item.id} className="space-y-1 rounded-lg border bg-card p-2">
+                    <Label htmlFor={`initial-stock-${item.id}`} className="text-xs">
+                      {item.name}
+                    </Label>
+                    <div className="flex gap-2">
+                      <Input
+                        id={`initial-stock-${item.id}`}
+                        type="number"
+                        min="0"
+                        step="any"
+                        placeholder="الكمية"
+                        value={stocks[item.id]?.qty ?? ""}
+                        onChange={(event) =>
+                          setStocks((values) => ({
+                            ...values,
+                            [item.id]: {
+                              qty: event.target.value,
+                              shelf: values[item.id]?.shelf ?? "",
+                            },
+                          }))
+                        }
+                      />
+                      <Input
+                        type="text"
+                        placeholder="الرف (اختياري)"
+                        className="flex-1"
+                        value={stocks[item.id]?.shelf ?? ""}
+                        onChange={(event) =>
+                          setStocks((values) => ({
+                            ...values,
+                            [item.id]: {
+                              qty: values[item.id]?.qty ?? "",
+                              shelf: event.target.value,
+                            },
+                          }))
+                        }
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                يُسجل كل رصيد افتتاحي كحركة مخزون مستقلة للمستودع المختار، ويُوزّع على الرف إن حُدد.
+              </p>
+            </div>
+          )}
+          {visibleFields.map((fd) => (
+            <div key={fd.id} className="col-span-2 space-y-1">
+              <Label>{fd.name}</Label>
+              {fd.kind === "select" && fd.options.length ? (
+                <Select
+                  value={attrs[fd.name] || NONE}
+                  onValueChange={(v) => setAttrs((a) => ({ ...a, [fd.name]: v === NONE ? "" : v }))}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent side="bottom">
+                    <SelectItem value={NONE}>—</SelectItem>
+                    {fd.options.map((o) => (
+                      <SelectItem key={o} value={o}>
+                        {o}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <Input
+                  type={fd.kind === "number" ? "number" : "text"}
+                  step="any"
+                  value={attrs[fd.name] ?? ""}
+                  onChange={(e) => setAttrs((a) => ({ ...a, [fd.name]: e.target.value }))}
+                />
+              )}
+            </div>
+          ))}
         </div>
-      ))}
-      <div className="col-span-2 flex justify-end gap-2 pt-4 border-t border-border">
+      </div>
+      <div className="shrink-0 flex justify-end gap-2 border-t border-border bg-card px-4 py-3 sm:px-5">
         <Button
           type="button"
           variant="outline"

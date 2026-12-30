@@ -39,6 +39,7 @@ import {
   Flag,
   ClipboardList,
   Package,
+  RefreshCw,
 } from "lucide-react";
 
 export const APP_NAV: {
@@ -480,6 +481,13 @@ export const APP_NAV: {
     to: "/settings",
     label: "الإعدادات العامة",
     icon: Settings,
+    roles: ["storekeeper"],
+    group: "الإعدادات",
+  },
+  {
+    to: "/settings/sync-center",
+    label: "مركز المزامنة والتعارضات",
+    icon: RefreshCw,
     roles: ["storekeeper"],
     group: "الإعدادات",
   },
