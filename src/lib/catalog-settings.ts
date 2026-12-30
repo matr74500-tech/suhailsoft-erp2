@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import type { PriceKey } from "@/lib/inventory-utils";
 
+export type CatalogLayoutMode = "grid_vertical" | "grid_horizontal" | "table_vertical";
+export type CatalogFontSize = "sm" | "md" | "lg";
+export type CatalogImageShape = "rounded" | "circle" | "card";
+
 export type CatalogSettings = {
   defaultColumns: "2" | "3" | "4" | "5";
   showImages: boolean;
@@ -12,6 +16,9 @@ export type CatalogSettings = {
   allowPdfExport: boolean;
   autoOpenNewProductOnUnknownBarcode: boolean;
   autoIncreaseScannedQty: boolean;
+  layoutMode: CatalogLayoutMode;
+  fontSize: CatalogFontSize;
+  imageShape: CatalogImageShape;
 };
 
 export const DEFAULT_CATALOG_SETTINGS: CatalogSettings = {
@@ -25,6 +32,9 @@ export const DEFAULT_CATALOG_SETTINGS: CatalogSettings = {
   allowPdfExport: true,
   autoOpenNewProductOnUnknownBarcode: true,
   autoIncreaseScannedQty: true,
+  layoutMode: "grid_vertical",
+  fontSize: "md",
+  imageShape: "rounded",
 };
 
 const CATALOG_SETTINGS_STORAGE_PREFIX = "erp.catalog-settings.v1.";

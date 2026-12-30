@@ -18,7 +18,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { BarcodeSvg } from "@/components/BarcodeSvg";
-import { Printer, Tag, Settings2, Trash2 } from "lucide-react";
+import { Printer, Tag, Settings2 } from "lucide-react";
 import { formatMoney } from "@/lib/money";
 
 export interface BarcodePrintableItem {
@@ -28,6 +28,7 @@ export interface BarcodePrintableItem {
   code?: string | null | undefined;
   price?: number | string | null | undefined;
   qty?: number | undefined;
+  category?: string | null | undefined;
 }
 
 interface BarcodeLabelModalProps {
@@ -37,7 +38,9 @@ interface BarcodeLabelModalProps {
   defaultStoreName?: string;
 }
 
-type LabelPreset = "50x30" | "40x25" | "38x25" | "60x40";
+type LabelPreset = "50x30" | "40x25" | "38x25" | "60x40" | "70x35" | "100x50";
+type LabelOrientation = "portrait" | "landscape";
+type LabelTemplate = "standard" | "minimal" | "large_price" | "box_sticker";
 
 export function BarcodeLabelModal({
   open,
@@ -48,10 +51,13 @@ export function BarcodeLabelModal({
   const [storeName, setStoreName] = useState(defaultStoreName);
   const [showStoreName, setShowStoreName] = useState(true);
   const [showPrice, setShowPrice] = useState(true);
+  const [showCode, setShowCode] = useState(true);
+  const [showCategory, setShowCategory] = useState(false);
   const [preset, setPreset] = useState<LabelPreset>("50x30");
+  const [orientation, setOrientation] = useState<LabelOrientation>("portrait");
+  const [template, setTemplate] = useState<LabelTemplate>("standard");
   const [itemCopies, setItemCopies] = useState<Record<string, number>>({});
 
-  // Initialize or read copies per item
   const getCopies = (item: BarcodePrintableItem, idx: number) => {
     const key = item.id || `${item.barcode || item.code || idx}`;
     return itemCopies[key] ?? Math.max(1, Math.min(100, Math.round(item.qty || 1)));
@@ -61,22 +67,52 @@ export function BarcodeLabelModal({
     setItemCopies((prev) => ({ ...prev, [key]: Math.max(1, Math.min(500, count)) }));
   };
 
-  // Dimensions based on preset in mm
+  // Dimensions based on preset and orientation in mm
   const dimensions = useMemo(() => {
+    let w = 50;
+    let h = 30;
     switch (preset) {
       case "40x25":
-        return { width: "40mm", height: "25mm", barcodeHeight: 24, fontSize: 10 };
+        w = 40;
+        h = 25;
+        break;
       case "38x25":
-        return { width: "38mm", height: "25mm", barcodeHeight: 22, fontSize: 9 };
+        w = 38;
+        h = 25;
+        break;
       case "60x40":
-        return { width: "60mm", height: "40mm", barcodeHeight: 38, fontSize: 13 };
+        w = 60;
+        h = 40;
+        break;
+      case "70x35":
+        w = 70;
+        h = 35;
+        break;
+      case "100x50":
+        w = 100;
+        h = 50;
+        break;
       case "50x30":
       default:
-        return { width: "50mm", height: "30mm", barcodeHeight: 30, fontSize: 11 };
+        w = 50;
+        h = 30;
+        break;
     }
-  }, [preset]);
 
-  // Flattened list of individual stickers to print
+    if (orientation === "landscape") {
+      const temp = w;
+      w = h;
+      h = temp;
+    }
+
+    return {
+      width: `${w}mm`,
+      height: `${h}mm`,
+      barcodeHeight: h > 35 ? 36 : h > 25 ? 26 : 20,
+      fontSize: h > 35 ? 12 : h > 25 ? 10 : 9,
+    };
+  }, [preset, orientation]);
+
   const flatLabels = useMemo(() => {
     const list: Array<{ item: BarcodePrintableItem; index: number }> = [];
     items.forEach((item, idx) => {
@@ -96,7 +132,7 @@ export function BarcodeLabelModal({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="max-w-4xl max-h-[min(88dvh,calc(100dvh-1.5rem))] flex flex-col overflow-hidden p-4 sm:p-6 print:p-0 print:border-none print:shadow-none print:max-w-none print:m-0"
+        className="max-w-5xl max-h-[min(90dvh,calc(100dvh-1rem))] flex flex-col overflow-hidden p-4 sm:p-6 print:p-0 print:border-none print:shadow-none print:max-w-none print:m-0"
         dir="rtl"
       >
         {/* Printable section hidden in normal view, displayed during print */}
@@ -120,7 +156,7 @@ export function BarcodeLabelModal({
                   padding: 0 !important;
                   display: flex !important;
                   flex-wrap: wrap !important;
-                  gap: 2mm !important;
+                  gap: 1.5mm !important;
                   justify-content: flex-start !important;
                 }
                 .thermal-label-card {
@@ -128,10 +164,10 @@ export function BarcodeLabelModal({
                   break-inside: avoid !important;
                   box-sizing: border-box !important;
                   margin: 0 !important;
-                  border: 1px dashed #ccc !important;
+                  border: 1px dashed #bbb !important;
                 }
                 @page {
-                  margin: 3mm;
+                  margin: 2mm;
                   size: auto;
                 }
               }
@@ -150,30 +186,108 @@ export function BarcodeLabelModal({
                     height: dimensions.height,
                   }}
                 >
-                  {showStoreName && storeName && (
-                    <div className="text-[9px] font-bold truncate max-w-full border-b border-gray-300 w-full pb-0.5">
-                      {storeName}
-                    </div>
+                  {/* Template rendering */}
+                  {template === "minimal" && (
+                    <>
+                      <div className="text-[10px] font-bold truncate max-w-full">{item.name}</div>
+                      {codeVal ? (
+                        <div className="my-auto flex items-center justify-center max-w-full">
+                          <BarcodeSvg
+                            value={codeVal}
+                            height={dimensions.barcodeHeight}
+                            fontSize={dimensions.fontSize}
+                            width={1.2}
+                          />
+                        </div>
+                      ) : (
+                        <div className="text-[9px] text-gray-500 my-auto">بدون باركود</div>
+                      )}
+                      {showCode && codeVal && <div className="text-[8px] font-mono">{codeVal}</div>}
+                    </>
                   )}
-                  <div className="text-[10px] font-semibold truncate max-w-full mt-0.5">
-                    {item.name}
-                  </div>
-                  {codeVal ? (
-                    <div className="my-0.5 flex items-center justify-center max-w-full">
-                      <BarcodeSvg
-                        value={codeVal}
-                        height={dimensions.barcodeHeight}
-                        fontSize={dimensions.fontSize}
-                        width={1.2}
-                      />
-                    </div>
-                  ) : (
-                    <div className="text-[9px] text-gray-500 my-auto">بدون باركود</div>
+
+                  {template === "large_price" && (
+                    <>
+                      {showStoreName && storeName && (
+                        <div className="text-[8px] font-semibold truncate max-w-full w-full">
+                          {storeName}
+                        </div>
+                      )}
+                      <div className="text-[9px] truncate max-w-full">{item.name}</div>
+                      {showPrice && item.price !== undefined && item.price !== null && (
+                        <div className="text-[14px] font-extrabold text-black my-0.5">
+                          {formatMoney(Number(item.price))}
+                        </div>
+                      )}
+                      {codeVal ? (
+                        <div className="flex items-center justify-center max-w-full">
+                          <BarcodeSvg
+                            value={codeVal}
+                            height={dimensions.barcodeHeight - 4}
+                            fontSize={9}
+                            width={1.1}
+                          />
+                        </div>
+                      ) : null}
+                    </>
                   )}
-                  {showPrice && item.price !== undefined && item.price !== null && (
-                    <div className="text-[11px] font-bold text-black border-t border-gray-300 w-full pt-0.5">
-                      {formatMoney(Number(item.price))}
-                    </div>
+
+                  {template === "box_sticker" && (
+                    <>
+                      <div className="flex justify-between w-full border-b border-gray-400 pb-0.5 text-[8px] font-bold">
+                        <span>{storeName}</span>
+                        {showCategory && item.category && <span>{item.category}</span>}
+                      </div>
+                      <div className="text-[11px] font-bold truncate max-w-full my-0.5">
+                        {item.name}
+                      </div>
+                      {codeVal ? (
+                        <div className="my-0.5 flex items-center justify-center max-w-full">
+                          <BarcodeSvg
+                            value={codeVal}
+                            height={dimensions.barcodeHeight}
+                            fontSize={dimensions.fontSize}
+                            width={1.2}
+                          />
+                        </div>
+                      ) : null}
+                      <div className="flex justify-between w-full border-t border-gray-400 pt-0.5 text-[10px] font-bold">
+                        {showCode && <span>كود: {codeVal}</span>}
+                        {showPrice && item.price !== undefined && item.price !== null && (
+                          <span>{formatMoney(Number(item.price))}</span>
+                        )}
+                      </div>
+                    </>
+                  )}
+
+                  {template === "standard" && (
+                    <>
+                      {showStoreName && storeName && (
+                        <div className="text-[9px] font-bold truncate max-w-full border-b border-gray-300 w-full pb-0.5">
+                          {storeName}
+                        </div>
+                      )}
+                      <div className="text-[10px] font-semibold truncate max-w-full mt-0.5">
+                        {item.name}
+                      </div>
+                      {codeVal ? (
+                        <div className="my-0.5 flex items-center justify-center max-w-full">
+                          <BarcodeSvg
+                            value={codeVal}
+                            height={dimensions.barcodeHeight}
+                            fontSize={dimensions.fontSize}
+                            width={1.2}
+                          />
+                        </div>
+                      ) : (
+                        <div className="text-[9px] text-gray-500 my-auto">بدون باركود</div>
+                      )}
+                      {showPrice && item.price !== undefined && item.price !== null && (
+                        <div className="text-[11px] font-bold text-black border-t border-gray-300 w-full pt-0.5">
+                          {formatMoney(Number(item.price))}
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               );
@@ -186,18 +300,32 @@ export function BarcodeLabelModal({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-lg">
               <Printer className="size-5 text-primary" />
-              طباعة ملصقات الباركود والأسعار (طابعات حرارية)
+              طباعة ملصقات الباركود والأسعار الاحترافية
             </DialogTitle>
             <DialogDescription>
-              توليد ملصقات باركود حرارية لأصناف الفاتورة بمقاسات متوافقة مع كافة طابعات الملصقات
-              (Xprinter, Zebra, Bixolon وغيرها).
+              توفير قوالب متعددة، مقاسات أفقية وعمودية، وطباعة حرارية متوافقة مع كافة الأجهزة.
             </DialogDescription>
           </DialogHeader>
 
           {/* Configuration toolbar */}
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-muted/40 p-3 rounded-xl border border-border text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-3 md:grid-cols-6 gap-2.5 bg-muted/40 p-3 rounded-xl border border-border text-xs">
             <div>
-              <Label className="text-xs mb-1 block">مقاس الملصق (العرض × الارتفاع)</Label>
+              <Label className="text-xs mb-1 block">قالب الملصق</Label>
+              <Select value={template} onValueChange={(v) => setTemplate(v as LabelTemplate)}>
+                <SelectTrigger className="h-8 text-xs bg-background">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="standard">قياسي (متجر + اسم + باركود + سعر)</SelectItem>
+                  <SelectItem value="minimal">مبسط (اسم + باركود فقط)</SelectItem>
+                  <SelectItem value="large_price">سعر بارز (سعر كبير + باركود)</SelectItem>
+                  <SelectItem value="box_sticker">كرتون / طرد (شامل الفئة والكود)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div>
+              <Label className="text-xs mb-1 block">المقاس القياسي</Label>
               <Select value={preset} onValueChange={(v) => setPreset(v as LabelPreset)}>
                 <SelectTrigger className="h-8 text-xs bg-background">
                   <SelectValue />
@@ -206,7 +334,25 @@ export function BarcodeLabelModal({
                   <SelectItem value="50x30">50 × 30 مم (قياسي شائع)</SelectItem>
                   <SelectItem value="40x25">40 × 25 مم (متاجر ومجوهرات)</SelectItem>
                   <SelectItem value="38x25">38 × 25 مم (مدمج)</SelectItem>
-                  <SelectItem value="60x40">60 × 40 مم (كبير للطرود والكراتين)</SelectItem>
+                  <SelectItem value="60x40">60 × 40 مم (متوسط)</SelectItem>
+                  <SelectItem value="70x35">70 × 35 مم (عريض)</SelectItem>
+                  <SelectItem value="100x50">100 × 50 مم (شحن وكراتين)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div>
+              <Label className="text-xs mb-1 block">الاتجاه</Label>
+              <Select
+                value={orientation}
+                onValueChange={(v) => setOrientation(v as LabelOrientation)}
+              >
+                <SelectTrigger className="h-8 text-xs bg-background">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="portrait">عمودي (Portrait)</SelectItem>
+                  <SelectItem value="landscape">أفقي (Landscape)</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -221,7 +367,7 @@ export function BarcodeLabelModal({
               />
             </div>
 
-            <div className="flex items-center gap-4 pt-4 sm:pt-5">
+            <div className="sm:col-span-2 flex flex-wrap items-center gap-3 pt-2">
               <label className="flex items-center gap-1.5 cursor-pointer text-xs">
                 <input
                   type="checkbox"
@@ -229,9 +375,8 @@ export function BarcodeLabelModal({
                   onChange={(e) => setShowStoreName(e.target.checked)}
                   className="rounded border-border text-primary"
                 />
-                إظهار اسم المنشأة
+                المنشأة
               </label>
-
               <label className="flex items-center gap-1.5 cursor-pointer text-xs">
                 <input
                   type="checkbox"
@@ -239,30 +384,30 @@ export function BarcodeLabelModal({
                   onChange={(e) => setShowPrice(e.target.checked)}
                   className="rounded border-border text-primary"
                 />
-                إظهار سعر البيع
+                السعر
               </label>
-            </div>
-
-            <div className="flex flex-col justify-end text-end text-muted-foreground text-xs">
-              <span>
-                إجمالي الملصقات: <strong className="text-foreground">{flatLabels.length}</strong>{" "}
-                ملصق
-              </span>
-              <span>
-                الأصناف المختارة: <strong className="text-foreground">{items.length}</strong> صنف
-              </span>
+              <label className="flex items-center gap-1.5 cursor-pointer text-xs">
+                <input
+                  type="checkbox"
+                  checked={showCode}
+                  onChange={(e) => setShowCode(e.target.checked)}
+                  className="rounded border-border text-primary"
+                />
+                الكود
+              </label>
             </div>
           </div>
 
           {/* Items & Copies Count Table */}
           <div className="border border-border rounded-xl overflow-hidden">
             <div className="bg-muted px-3 py-2 text-xs font-semibold flex justify-between items-center">
-              <span>تعديل عدد النسخ لكل صنف</span>
+              <span>تعديل عدد النسخ لكل صنف ({items.length} صنف مختار)</span>
               <span className="text-muted-foreground font-normal">
-                يمكنك تقليل أو زيادة عدد الملصقات
+                إجمالي الملصقات: <strong className="text-foreground">{flatLabels.length}</strong>{" "}
+                ملصق
               </span>
             </div>
-            <div className="max-h-40 overflow-y-auto divide-y divide-border">
+            <div className="max-h-36 overflow-y-auto divide-y divide-border">
               {items.map((item, idx) => {
                 const key = item.id || `${item.barcode || item.code || idx}`;
                 const copies = getCopies(item, idx);
@@ -279,7 +424,7 @@ export function BarcodeLabelModal({
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="text-muted-foreground">عدد الملصقات:</span>
+                      <span className="text-muted-foreground">النسخ:</span>
                       <Input
                         type="number"
                         min="1"
@@ -309,29 +454,95 @@ export function BarcodeLabelModal({
                     key={i}
                     className="border-2 border-border shadow-sm rounded bg-white text-black flex flex-col items-center justify-between p-2 text-center"
                     style={{
-                      width: "180px",
-                      minHeight: "115px",
+                      width: orientation === "landscape" ? "200px" : "150px",
+                      minHeight: "110px",
                     }}
                   >
-                    {showStoreName && (
-                      <div className="text-[10px] font-bold text-gray-800 border-b border-gray-200 w-full pb-0.5 truncate">
-                        {storeName}
-                      </div>
+                    {template === "standard" && (
+                      <>
+                        {showStoreName && (
+                          <div className="text-[10px] font-bold text-gray-800 border-b border-gray-200 w-full pb-0.5 truncate">
+                            {storeName}
+                          </div>
+                        )}
+                        <div className="text-[11px] font-bold text-gray-900 truncate max-w-full my-0.5">
+                          {item.name}
+                        </div>
+                        {codeVal ? (
+                          <div className="my-1 flex items-center justify-center">
+                            <BarcodeSvg value={codeVal} height={26} fontSize={10} width={1.1} />
+                          </div>
+                        ) : (
+                          <div className="text-[9px] text-gray-400 py-3">بدون باركود</div>
+                        )}
+                        {showPrice && item.price !== undefined && item.price !== null && (
+                          <div className="text-[11px] font-bold text-black border-t border-gray-200 w-full pt-0.5">
+                            {formatMoney(Number(item.price))}
+                          </div>
+                        )}
+                      </>
                     )}
-                    <div className="text-[11px] font-bold text-gray-900 truncate max-w-full my-0.5">
-                      {item.name}
-                    </div>
-                    {codeVal ? (
-                      <div className="my-1 flex items-center justify-center">
-                        <BarcodeSvg value={codeVal} height={28} fontSize={10} width={1.1} />
-                      </div>
-                    ) : (
-                      <div className="text-[9px] text-gray-400 py-3">بدون باركود</div>
+
+                    {template === "minimal" && (
+                      <>
+                        <div className="text-[11px] font-bold text-gray-900 truncate max-w-full">
+                          {item.name}
+                        </div>
+                        {codeVal ? (
+                          <div className="my-auto flex items-center justify-center">
+                            <BarcodeSvg value={codeVal} height={32} fontSize={10} width={1.1} />
+                          </div>
+                        ) : (
+                          <div className="text-[9px] text-gray-400 py-4">بدون باركود</div>
+                        )}
+                        {showCode && codeVal && (
+                          <div className="text-[9px] font-mono text-gray-600">{codeVal}</div>
+                        )}
+                      </>
                     )}
-                    {showPrice && item.price !== undefined && item.price !== null && (
-                      <div className="text-[11px] font-bold text-black border-t border-gray-200 w-full pt-0.5">
-                        {formatMoney(Number(item.price))}
-                      </div>
+
+                    {template === "large_price" && (
+                      <>
+                        {showStoreName && (
+                          <div className="text-[9px] font-semibold text-gray-700 truncate w-full">
+                            {storeName}
+                          </div>
+                        )}
+                        <div className="text-[10px] truncate max-w-full">{item.name}</div>
+                        {showPrice && item.price !== undefined && item.price !== null && (
+                          <div className="text-[13px] font-extrabold text-black my-0.5">
+                            {formatMoney(Number(item.price))}
+                          </div>
+                        )}
+                        {codeVal ? (
+                          <div className="flex items-center justify-center">
+                            <BarcodeSvg value={codeVal} height={22} fontSize={9} width={1.0} />
+                          </div>
+                        ) : null}
+                      </>
+                    )}
+
+                    {template === "box_sticker" && (
+                      <>
+                        <div className="flex justify-between w-full border-b border-gray-300 pb-0.5 text-[9px] font-bold">
+                          <span>{storeName}</span>
+                          <span>{item.category || "صنف عام"}</span>
+                        </div>
+                        <div className="text-[11px] font-bold truncate max-w-full my-0.5">
+                          {item.name}
+                        </div>
+                        {codeVal ? (
+                          <div className="my-1 flex items-center justify-center">
+                            <BarcodeSvg value={codeVal} height={26} fontSize={10} width={1.1} />
+                          </div>
+                        ) : null}
+                        <div className="flex justify-between w-full border-t border-gray-300 pt-0.5 text-[10px] font-bold">
+                          <span>{codeVal}</span>
+                          {showPrice && item.price !== undefined && item.price !== null && (
+                            <span>{formatMoney(Number(item.price))}</span>
+                          )}
+                        </div>
+                      </>
                     )}
                   </div>
                 );

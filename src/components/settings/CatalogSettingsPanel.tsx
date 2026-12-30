@@ -12,7 +12,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useCatalogSettings } from "@/lib/catalog-settings";
+import {
+  useCatalogSettings,
+  type CatalogLayoutMode,
+  type CatalogFontSize,
+  type CatalogImageShape,
+} from "@/lib/catalog-settings";
 import { PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
 
 export function CatalogSettingsPanel({ userId }: { userId?: string | null | undefined }) {
@@ -56,23 +61,77 @@ export function CatalogSettingsPanel({ userId }: { userId?: string | null | unde
             إعدادات الكتالوج الافتراضية
           </h3>
           <div className="space-y-3">
-            <div className="space-y-1">
-              <Label className="text-xs">عدد الأعمدة الافتراضي في الكتالوج</Label>
-              <Select
-                value={settings.defaultColumns}
-                onValueChange={(v) => update({ defaultColumns: v as "2" | "3" | "4" | "5" })}
-              >
-                <SelectTrigger className="bg-background">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="2">أعمدة (2)</SelectItem>
-                  <SelectItem value="3">أعمدة (3 - موصى به)</SelectItem>
-                  <SelectItem value="4">أعمدة (4)</SelectItem>
-                  <SelectItem value="5">أعمدة (5)</SelectItem>
-                </SelectContent>
-              </Select>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <Label className="text-xs">طريقة العرض الافتراضية</Label>
+                <Select
+                  value={settings.layoutMode}
+                  onValueChange={(v) => update({ layoutMode: v as CatalogLayoutMode })}
+                >
+                  <SelectTrigger className="bg-background">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="grid_vertical">بطاقات عمودية (شبكة)</SelectItem>
+                    <SelectItem value="grid_horizontal">بطاقات أفقية (قائمة)</SelectItem>
+                    <SelectItem value="table_vertical">جدول عمودي (اسم وسعر فقط)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">حجم الخط الافتراضي</Label>
+                <Select
+                  value={settings.fontSize}
+                  onValueChange={(v) => update({ fontSize: v as CatalogFontSize })}
+                >
+                  <SelectTrigger className="bg-background">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="sm">صغير (مدمج)</SelectItem>
+                    <SelectItem value="md">متوسط (قياسي)</SelectItem>
+                    <SelectItem value="lg">كبير (بارز)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <Label className="text-xs">شكل وقالب الصورة</Label>
+                <Select
+                  value={settings.imageShape}
+                  onValueChange={(v) => update({ imageShape: v as CatalogImageShape })}
+                >
+                  <SelectTrigger className="bg-background">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="rounded">مربع بحواف ناعمة</SelectItem>
+                    <SelectItem value="circle">دائري</SelectItem>
+                    <SelectItem value="card">بطاقة مؤطرة مع ظل</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">عدد الأعمدة (للبطاقات العمودية)</Label>
+                <Select
+                  value={settings.defaultColumns}
+                  onValueChange={(v) => update({ defaultColumns: v as "2" | "3" | "4" | "5" })}
+                >
+                  <SelectTrigger className="bg-background">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="2">أعمدة (2)</SelectItem>
+                    <SelectItem value="3">أعمدة (3 - موصى به)</SelectItem>
+                    <SelectItem value="4">أعمدة (4)</SelectItem>
+                    <SelectItem value="5">أعمدة (5)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
             <div className="space-y-1">
               <Label className="text-xs">شريحة السعر الافتراضية للكتالوج والعروض</Label>
               <Select

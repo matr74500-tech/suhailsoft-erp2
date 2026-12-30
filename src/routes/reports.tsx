@@ -28,6 +28,7 @@ import { ProfitComparisonPanel } from "@/components/reports/ProfitComparisonPane
 import { ReconciliationHubPanel } from "@/components/reports/ReconciliationHubPanel";
 import { CashierAuditPanel } from "@/components/reports/CashierAuditPanel";
 import { BranchPnlPanel } from "@/components/reports/BranchPnlPanel";
+import { useAdvancedOpsSettings } from "@/lib/advanced-ops-settings";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/use-auth";
 import { useInventory } from "@/hooks/use-inventory";
@@ -62,7 +63,8 @@ type Movement = Tables<"stock_movements">;
 type CashTransaction = Tables<"cash_transactions">;
 
 function ReportsPage() {
-  const { canAction, canPage } = useAuth();
+  const { canAction, canPage, session } = useAuth();
+  const { settings: advancedOps } = useAdvancedOpsSettings(session?.user.id);
   const { products } = useInventory();
   const [businessDate, setBusinessDate] = useDefaultTodayDate();
   const tz = useSystemTimezone();
@@ -275,7 +277,9 @@ function ReportsPage() {
           <TabsTrigger value="profit">صافي الربح والمقارنة</TabsTrigger>
           <TabsTrigger value="reconciliation">المطابقة الدورية</TabsTrigger>
           <TabsTrigger value="cashiers">أداء الكاشيرين</TabsTrigger>
-          <TabsTrigger value="branches">أرباح الفروع</TabsTrigger>
+          {advancedOps.branchProfitabilityAnalysis && (
+            <TabsTrigger value="branches">أرباح الفروع</TabsTrigger>
+          )}
         </TabsList>
 
         <TabsContent value="daily" className="mt-0 space-y-5">
@@ -497,9 +501,11 @@ function ReportsPage() {
           <CashierAuditPanel />
         </TabsContent>
 
-        <TabsContent value="branches" className="mt-0">
-          <BranchPnlPanel />
-        </TabsContent>
+        {advancedOps.branchProfitabilityAnalysis && (
+          <TabsContent value="branches" className="mt-0">
+            <BranchPnlPanel />
+          </TabsContent>
+        )}
       </Tabs>
 
       {/* Slide-Over Daily Sales Invoice Inspector */}

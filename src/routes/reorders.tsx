@@ -25,6 +25,7 @@ import { ReorderAiPanel } from "@/components/ReorderAiPanel";
 import { SmartReorderAssistant } from "@/components/SmartReorderAssistant";
 import { GroupedPurchaseOrderDialog } from "@/components/reorders/GroupedPurchaseOrderDialog";
 import { DemandForecastPanel } from "@/components/reorders/DemandForecastPanel";
+import { useAdvancedOpsSettings } from "@/lib/advanced-ops-settings";
 import type { ReorderItemForPo } from "@/lib/daily-ops";
 import {
   Sheet,
@@ -49,7 +50,8 @@ export const Route = createFileRoute("/reorders")({
 });
 
 function ReordersPage() {
-  const { canAction, canField, canPage } = useAuth();
+  const { canAction, canField, canPage, session } = useAuth();
+  const { settings: advancedOps } = useAdvancedOpsSettings(session?.user.id);
   const { reorders, products, warehouses, qty, minimums, loading, reload, settings } =
     useInventory();
   const [busy, setBusy] = useState<string | null>(null);
@@ -153,16 +155,18 @@ function ReordersPage() {
     <AppShell title="طلبات التوريد" roles={["storekeeper"]}>
       <ReorderAiPanel />
       <SmartReorderAssistant products={products} warehouses={warehouses} qty={qty} />
-      <DemandForecastPanel
-        products={products}
-        defaultWarehouseId={warehouse !== "all" ? warehouse : (warehouses[0]?.id ?? "")}
-        getStock={(productId) => qty(productId, warehouse !== "all" ? warehouse : undefined)}
-        canSeeCost={canField("cost")}
-        onCreateGroupedPo={(items) => {
-          setForecastPoOverride(items);
-          setPoDialogOpen(true);
-        }}
-      />
+      {advancedOps.aiDemandForecast && (
+        <DemandForecastPanel
+          products={products}
+          defaultWarehouseId={warehouse !== "all" ? warehouse : (warehouses[0]?.id ?? "")}
+          getStock={(productId) => qty(productId, warehouse !== "all" ? warehouse : undefined)}
+          canSeeCost={canField("cost")}
+          onCreateGroupedPo={(items) => {
+            setForecastPoOverride(items);
+            setPoDialogOpen(true);
+          }}
+        />
+      )}
       <p className="text-sm text-muted-foreground mb-4">
         تُنشأ الطلبات تلقائياً عندما تنخفض كمية صنف إلى حد الطلب في أي مستودع.
       </p>

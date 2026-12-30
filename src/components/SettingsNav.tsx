@@ -15,6 +15,7 @@ import {
   ShoppingCart,
   Tags,
   Users,
+  Trash2,
   type LucideIcon,
 } from "lucide-react";
 import { ADMIN_ONLY } from "@/components/app-navigation";
@@ -122,6 +123,12 @@ const GROUPS = [
         icon: RefreshCw,
       },
       { to: "/backup", label: "النسخ الاحتياطي", hint: "النسخ والاستعادة", icon: DatabaseBackup },
+      {
+        to: "/cleanup",
+        label: "تصفير وتنظيف البيانات",
+        hint: "تصفير أرصدة المخزون أو تهيئة البيانات",
+        icon: Trash2,
+      },
     ],
   },
 ] as const satisfies readonly { title: string; items: readonly Item[] }[];

@@ -102,6 +102,8 @@ import {
 import { DirectPrintBar } from "@/components/sales/DirectPrintBar";
 import { cn, errorMessage } from "@/lib/utils";
 import { formatCurrency, formatNumber } from "@/lib/arabic";
+import { useCatalogSettings } from "@/lib/catalog-settings";
+import { useAdvancedOpsSettings } from "@/lib/advanced-ops-settings";
 import {
   Sheet,
   SheetContent,
@@ -172,16 +174,19 @@ function SalesQuotationsPage() {
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [quotations, setQuotations] = useState<Quotation[]>([]);
   const { confirmAction, confirmDialog } = useConfirmDialog();
+  const { settings: catalogSettings } = useCatalogSettings(session?.user.id);
+  const { settings: advancedOps } = useAdvancedOpsSettings(session?.user.id);
   const [cart, setCart] = useState<QuoteItem[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [selectedRep, setSelectedRep] = useState<string>("");
   const [selectedWarehouse, setSelectedWarehouse] = useState<string>("");
   const [quotationDate, setQuotationDate] = useDefaultTodayDate();
-  const [validUntil, setValidUntil] = useState(
-    new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
-  );
+  const [validUntil, setValidUntil] = useState(() => {
+    const days = catalogSettings.defaultValidityDays || 30;
+    return new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  });
   const [notes, setNotes] = useState("");
-  const [terms, setTerms] = useState("");
+  const [terms, setTerms] = useState(() => catalogSettings.defaultTerms || "");
   const [recordsQuery, setRecordsQuery] = useState("");
   const [customerQuery, setCustomerQuery] = useState("");
   const [recordsError, setRecordsError] = useState("");
@@ -628,9 +633,10 @@ function SalesQuotationsPage() {
     setSelectedCustomer(null);
     setSelectedRep("");
     setQuotationDate(todayISO(tz));
-    setValidUntil(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10));
+    const days = catalogSettings.defaultValidityDays || 30;
+    setValidUntil(new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10));
     setNotes("");
-    setTerms("");
+    setTerms(catalogSettings.defaultTerms || "");
     pendingId.current = null;
     setQuoteId(null);
     setQuoteNumber("");
@@ -1256,16 +1262,18 @@ function SalesQuotationsPage() {
                           تحويل لفاتورة
                         </Button>
                       )}
-                    <Button asChild size="sm" variant="outline">
-                      <a
-                        href={buildWhatsAppUrl(shareText)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        <MessageSquare className="size-3.5 me-1.5 text-success" />
-                        واتساب
-                      </a>
-                    </Button>
+                    {catalogSettings.allowWhatsAppShare && advancedOps.autoWhatsAppAlerts && (
+                      <Button asChild size="sm" variant="outline">
+                        <a
+                          href={buildWhatsAppUrl(shareText)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <MessageSquare className="size-3.5 me-1.5 text-success" />
+                          واتساب
+                        </a>
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       size="sm"

@@ -33,6 +33,7 @@ import {
   type LoyaltyReward,
   type LoyaltyTier,
 } from "@/lib/loyalty";
+import { useAdvancedOpsSettings } from "@/lib/advanced-ops-settings";
 import { toast } from "sonner";
 import {
   Select,
@@ -61,6 +62,7 @@ export const Route = createFileRoute("/loyalty")({
 
 function LoyaltyPage() {
   const { canPage, canAction, session } = useAuth();
+  const { settings: advancedOps } = useAdvancedOpsSettings(session?.user.id);
   const canManage = canPage("loyalty") && canAction("settings.manage");
   const { confirmAction, confirmDialog } = useConfirmDialog();
   const [enabled, setEnabled] = useState(false);
@@ -318,6 +320,12 @@ function LoyaltyPage() {
             {saving ? "جارٍ الحفظ..." : "حفظ الإعدادات"}
           </Button>
         </div>
+
+        {!advancedOps.loyaltyRewardsProgram && (
+          <div className="rounded-xl border border-warning/40 bg-warning/10 p-3.5 text-xs text-warning-foreground flex items-center justify-between gap-2">
+            <span>تنبيه: ميزة برنامج الولاء والمكافآت معطلة حالياً في صفحة الإعدادات المتقدمة.</span>
+          </div>
+        )}
 
         {!ready && (
           <Button variant="outline" onClick={() => void load()}>
