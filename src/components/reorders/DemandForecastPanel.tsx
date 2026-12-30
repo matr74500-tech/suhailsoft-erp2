@@ -168,7 +168,11 @@ export function DemandForecastPanel({
             disabled={loading}
             aria-label="تحديث التوقعات"
           >
-            {loading ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+            {loading ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <RefreshCw className="size-4" />
+            )}
           </Button>
           {onCreateGroupedPo && actionable.length > 0 && defaultWarehouseId && (
             <Button
@@ -231,7 +235,12 @@ export function DemandForecastPanel({
                       {r.suggestedQty > 0 ? `${r.suggestedQty} ${r.unit}` : "—"}
                     </td>
                     <td className="text-center">
-                      <span className={cn("inline-block rounded px-2 py-0.5 text-[11px] font-bold", risk.className)}>
+                      <span
+                        className={cn(
+                          "inline-block rounded px-2 py-0.5 text-[11px] font-bold",
+                          risk.className,
+                        )}
+                      >
                         {risk.label}
                       </span>
                     </td>

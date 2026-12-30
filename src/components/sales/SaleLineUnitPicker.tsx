@@ -31,20 +31,19 @@ export function SaleLineUnitPicker({
   onSelectUnit,
   onCycleUnit,
 }: SaleLineUnitPickerProps) {
-  const options = useMemo(
-    () => buildLineUnitOptions(product, extraUnits),
-    [product, extraUnits],
-  );
+  const options = useMemo(() => buildLineUnitOptions(product, extraUnits), [product, extraUnits]);
   const currentFactor = resolveLineUnitFactor(product, unitName, extraUnits);
 
   return (
-    <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+    <div className="flex min-w-0 items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
       <Select value={unitName} onValueChange={onSelectUnit}>
         <SelectTrigger
           aria-label={`وحدة الصنف ${product.name}`}
           className={cn(
             "bg-card text-xs font-medium",
-            compact ? "h-6 min-w-20 max-w-28 px-1.5 text-[11px]" : "h-8 w-full min-w-24 px-2",
+            compact
+              ? "h-7 min-w-0 flex-1 max-w-full px-1.5 text-[11px]"
+              : "h-8 w-full min-w-24 px-2",
           )}
         >
           <SelectValue />
@@ -73,7 +72,7 @@ export function SaleLineUnitPicker({
           aria-label={`تبديل وحدة ${product.name}`}
           className={cn(
             "inline-flex shrink-0 items-center justify-center rounded border border-border bg-muted/40 text-muted-foreground transition-colors hover:border-primary/45 hover:bg-primary/10 hover:text-primary",
-            compact ? "size-6" : "size-8",
+            compact ? "size-7" : "size-8",
           )}
         >
           <RefreshCw className={compact ? "size-3" : "size-3.5"} />

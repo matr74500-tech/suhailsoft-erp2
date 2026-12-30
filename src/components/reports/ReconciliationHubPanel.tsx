@@ -289,9 +289,15 @@ export function ReconciliationHubPanel() {
                             asOfDate,
                             currency: "YER",
                             metrics: [
-                              { label: "إجمالي المشتريات", value: `${formatMoney(row.purchasesTotal)} ر.ي` },
+                              {
+                                label: "إجمالي المشتريات",
+                                value: `${formatMoney(row.purchasesTotal)} ر.ي`,
+                              },
                               { label: "المردودات", value: `${formatMoney(row.returnsTotal)} ر.ي` },
-                              { label: "المدفوعات", value: `${formatMoney(row.paymentsTotal)} ر.ي` },
+                              {
+                                label: "المدفوعات",
+                                value: `${formatMoney(row.paymentsTotal)} ر.ي`,
+                              },
                             ],
                             closingBalanceLabel: "الصافي التقديري للمورد",
                             closingBalanceValue: `${formatMoney(row.estimatedDue)} ر.ي`,
@@ -360,9 +366,15 @@ export function ReconciliationHubPanel() {
                             currency: "YER",
                             metrics: [
                               { label: "عدد الفواتير", value: String(row.invoiceCount) },
-                              { label: "إجمالي المبيعات", value: `${formatMoney(row.salesTotal)} ر.ي` },
+                              {
+                                label: "إجمالي المبيعات",
+                                value: `${formatMoney(row.salesTotal)} ر.ي`,
+                              },
                               { label: "التحصيل", value: `${formatMoney(row.collectedTotal)} ر.ي` },
-                              { label: "عمولة مدفوعة", value: `${formatMoney(row.paidCommissions)} ر.ي` },
+                              {
+                                label: "عمولة مدفوعة",
+                                value: `${formatMoney(row.paidCommissions)} ر.ي`,
+                              },
                             ],
                             closingBalanceLabel: "عمولة مستحقة",
                             closingBalanceValue: `${formatMoney(row.unpaidCommissions)} ر.ي`,

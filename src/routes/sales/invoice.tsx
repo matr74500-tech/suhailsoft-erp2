@@ -280,7 +280,6 @@ function SalesInvoiceScreen() {
   const [exchangeRate, setExchangeRate] = useState(1);
   const [notes, setNotes] = useState("");
   const [referenceNo, setReferenceNo] = useState("");
-  const [showExtraMeta, setShowExtraMeta] = useState(false);
   const [editingLine, setEditingLine] = useState<string | null>(null);
   const [selectedLineId, setSelectedLineId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -532,6 +531,15 @@ function SalesInvoiceScreen() {
     if (negotiation.status !== "adjusted") return "";
     return Array.from(new Set(negotiation.lines.map((line) => line.tierLabel))).join(" / ");
   }, [negotiation]);
+  const totalUnitsQty = useMemo(
+    () => cart.reduce((sum, line) => sum + (Number(line.qty) || 0), 0),
+    [cart],
+  );
+  const effectiveDiscountPct = useMemo(
+    () =>
+      displayTotals.subtotal > 0 ? (displayTotals.discount / displayTotals.subtotal) * 100 : 0,
+    [displayTotals.discount, displayTotals.subtotal],
+  );
   const splitTotal = splitPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
   const splitRemaining = Math.round((displayTotals.total - splitTotal) * 100) / 100;
   const splitBalanced =
@@ -1374,33 +1382,38 @@ function SalesInvoiceScreen() {
         <SalesDocumentHeader
           mode="invoice"
           status={
-            <Badge variant="secondary" className="bg-warning-soft text-warning-foreground">
+            <span className="text-xs font-medium text-warning-foreground">
               {invoiceNumber ? `مسودة #${invoiceNumber}` : "مسودة جديدة"}
-            </Badge>
+            </span>
           }
           actions={
             <>
-              <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                <span>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <span className="whitespace-nowrap">
                   التاريخ:{" "}
                   <b className="font-semibold text-foreground tabular-nums">{invoiceDate}</b>
                 </span>
-                <span className="h-3.5 w-px bg-border" aria-hidden="true" />
-                <span>
-                  الأصناف:{" "}
+                <span aria-hidden="true">·</span>
+                <span className="whitespace-nowrap">
+                  البنود:{" "}
                   <b className="font-semibold text-foreground tabular-nums">{cart.length}</b>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="whitespace-nowrap">
+                  الكميات:{" "}
+                  <b className="font-semibold text-foreground tabular-nums">{totalUnitsQty}</b>
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 <div
-                  className="inline-flex flex-wrap items-center gap-1 rounded-md border border-border/70 bg-card p-0.5"
+                  className="inline-flex items-center gap-1"
                   role="group"
                   aria-label="إجراءات المسودة"
                 >
                   <Button
                     variant="outline"
                     size="sm"
-                    className="h-7 rounded border-primary/40 bg-secondary px-2 text-xs font-semibold text-secondary-foreground hover:bg-primary/15 hover:text-primary"
+                    className="h-7 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold"
                     onClick={saveDraft}
                     disabled={isSaving || !cart.length}
                   >
@@ -1410,7 +1423,7 @@ function SalesInvoiceScreen() {
                   <Button
                     variant="outline"
                     size="sm"
-                    className="h-7 rounded border-warning/50 bg-warning-soft px-2 text-xs font-semibold text-warning-foreground hover:bg-warning/25 hover:text-warning-foreground"
+                    className="h-7 whitespace-nowrap rounded-md px-2.5 text-xs font-medium"
                     onClick={holdInvoice}
                     disabled={!cart.length}
                   >
@@ -1419,7 +1432,7 @@ function SalesInvoiceScreen() {
                   <Button
                     variant="outline"
                     size="icon"
-                    className="size-7 rounded border-info/40 bg-info-soft text-info hover:bg-info/20 hover:text-info"
+                    className="size-7 rounded-md"
                     title="نسخ الفاتورة"
                     aria-label="نسخ الفاتورة"
                     onClick={duplicateInvoice}
@@ -1429,15 +1442,17 @@ function SalesInvoiceScreen() {
                   </Button>
                 </div>
 
+                <span className="hidden h-4 w-px bg-border sm:inline-block" aria-hidden="true" />
+
                 <div
-                  className="inline-flex flex-wrap items-center gap-1 rounded-md border border-border/70 bg-card p-0.5"
+                  className="inline-flex items-center gap-1"
                   role="group"
                   aria-label="مشاركة وطباعة الطلب"
                 >
                   <Button
                     variant="outline"
                     size="sm"
-                    className="h-7 rounded border-success/40 bg-success-soft px-2 text-xs font-semibold text-success hover:bg-success/20 hover:text-success"
+                    className="h-7 whitespace-nowrap rounded-md px-2.5 text-xs font-medium"
                     onClick={shareInvoice}
                     disabled={sharingFile || isSaving || isPosting || !cart.length}
                   >
@@ -1447,7 +1462,7 @@ function SalesInvoiceScreen() {
                   <Button
                     variant="outline"
                     size="sm"
-                    className="h-7 rounded border-primary/35 bg-primary/10 px-2 text-xs font-semibold text-primary hover:bg-primary/20 hover:text-primary"
+                    className="h-7 whitespace-nowrap rounded-md px-2.5 text-xs font-medium"
                     onClick={printDraftOrder}
                     disabled={sharingFile || isSaving || isPosting || !cart.length}
                   >
@@ -1456,15 +1471,17 @@ function SalesInvoiceScreen() {
                   </Button>
                 </div>
 
+                <span className="hidden h-4 w-px bg-border sm:inline-block" aria-hidden="true" />
+
                 <div
-                  className="inline-flex flex-wrap items-center gap-1 rounded-md border border-border/70 bg-card p-0.5"
+                  className="inline-flex items-center gap-1"
                   role="group"
                   aria-label="تصدير وطباعة الفاتورة"
                 >
                   <Button
                     variant="outline"
                     size="sm"
-                    className="h-7 rounded border-destructive/35 bg-danger-soft px-2 text-xs font-semibold text-destructive hover:bg-destructive/15 hover:text-destructive"
+                    className="h-7 whitespace-nowrap rounded-md px-2.5 text-xs font-medium"
                     onClick={() => sharePostedInvoice("pdf")}
                     disabled={!lastPostedInvoice || sharingFile}
                   >
@@ -1473,7 +1490,7 @@ function SalesInvoiceScreen() {
                   <Button
                     variant="outline"
                     size="sm"
-                    className="h-7 rounded border-accent-foreground/25 bg-accent px-2 text-xs font-semibold text-accent-foreground hover:bg-accent/80 hover:text-accent-foreground"
+                    className="h-7 whitespace-nowrap rounded-md px-2.5 text-xs font-medium"
                     onClick={() => sharePostedInvoice("image")}
                     disabled={!lastPostedInvoice || sharingFile}
                   >
@@ -1482,7 +1499,7 @@ function SalesInvoiceScreen() {
                   <Button
                     variant="outline"
                     size="icon"
-                    className="size-7 rounded border-primary/35 bg-primary/10 text-primary hover:bg-primary/20 hover:text-primary"
+                    className="size-7 rounded-md"
                     title="طباعة الفاتورة"
                     aria-label="طباعة الفاتورة"
                     onClick={() => {
@@ -1493,29 +1510,59 @@ function SalesInvoiceScreen() {
                     <Printer className="size-3.5" />
                   </Button>
                 </div>
+
+                <DirectPrintBar
+                  screen="invoice"
+                  userId={session?.user.id}
+                  branding={extractDocumentBranding(settings, "فاتورة مبيعات")}
+                />
               </div>
-              <DirectPrintBar
-                screen="invoice"
-                userId={session?.user.id}
-                branding={extractDocumentBranding(settings, "فاتورة مبيعات")}
-              />
             </>
           }
         />
 
-        <main className="grid items-start gap-3 xl:grid-cols-[minmax(0,1fr)_20.5rem]">
-          <div className="min-w-0 space-y-3">
-            {/* Compact Invoice Metadata Bar (Prominent Dropdowns & Buttons) */}
-            <section
-              className="overflow-hidden rounded-lg border border-border bg-card shadow-2xs"
-              aria-label="بيانات الفاتورة"
-            >
-              <div className="flex flex-wrap items-center gap-1.5 p-2">
-                {/* Customer prominent dropdown + new button */}
-                <div className="flex min-w-0 items-center gap-1">
-                  <Label htmlFor="invoice-field-1" className="sr-only">
-                    العميل
-                  </Label>
+        <main className="min-w-0 space-y-2.5">
+          {/* Section 1: All Invoice Metadata & Parties (always visible on screen) */}
+          <section
+            className="overflow-hidden rounded-lg border border-border bg-card"
+            aria-label="بيانات الفاتورة"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-muted/25 px-3 py-1">
+              <h2 className="text-xs font-semibold text-foreground">بيانات الفاتورة والأطراف</h2>
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                {missingOffline && (
+                  <span className="text-warning-foreground">
+                    افتح شاشة المبيعات مع اتصال لحفظ قائمة العملاء.
+                  </span>
+                )}
+                {!splitMode && paymentTerms !== "cash" && paymentTerms !== "credit" && (
+                  <span role="status" className="text-info">
+                    دفعة إلكترونية خارج درج النقد.
+                  </span>
+                )}
+                {selectedCustomer && (
+                  <span className="tabular-nums">
+                    {offline ? "آخر رصيد محفوظ" : "رصيد العميل"}:{" "}
+                    <b className="font-semibold text-foreground">
+                      {selectedCustomer.balance_yer
+                        ? formatMoney(selectedCustomer.balance_yer)
+                        : "0.00"}
+                    </b>
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-x-2.5 gap-y-2 p-2.5 sm:grid-cols-3 lg:grid-cols-6">
+              {/* Customer + New Customer */}
+              <div className="col-span-2 min-w-0 space-y-1">
+                <Label
+                  htmlFor="invoice-field-1"
+                  className="text-[11px] font-medium text-muted-foreground"
+                >
+                  العميل
+                </Label>
+                <div className="flex min-w-0 items-center gap-1.5">
                   <Select
                     value={selectedCustomer?.id || "cash-customer"}
                     onValueChange={(v) =>
@@ -1525,10 +1572,10 @@ function SalesInvoiceScreen() {
                     <SelectTrigger
                       id="invoice-field-1"
                       className={cn(
-                        "h-8 w-44 max-w-full gap-1.5 rounded-md text-xs font-semibold shadow-2xs sm:w-48",
+                        "h-8 min-w-0 flex-1 gap-1.5 rounded-md text-xs font-semibold",
                         selectedCustomer
                           ? "border-primary/45 bg-primary/5 text-foreground"
-                          : "border-primary/30 bg-card text-foreground",
+                          : "border-border bg-background text-foreground",
                       )}
                     >
                       <User className="size-3.5 shrink-0 text-primary" />
@@ -1549,7 +1596,7 @@ function SalesInvoiceScreen() {
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="h-8 shrink-0 gap-1 rounded-md border-primary/40 bg-secondary px-2 text-xs font-semibold text-secondary-foreground shadow-2xs hover:bg-primary/15 hover:text-primary"
+                      className="h-8 shrink-0 gap-1 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold"
                       onClick={() => setShowNewCustomer(true)}
                     >
                       <UserPlus className="size-3.5" />
@@ -1557,17 +1604,22 @@ function SalesInvoiceScreen() {
                     </Button>
                   )}
                 </div>
+              </div>
 
-                {/* Payment terms prominent dropdown */}
-                <div className="flex items-center gap-1">
-                  <Label htmlFor="invoice-field-6" className="sr-only">
-                    شروط الدفع
-                  </Label>
+              {/* Payment terms + Split toggle */}
+              <div className="min-w-0 space-y-1">
+                <Label
+                  htmlFor="invoice-field-6"
+                  className="text-[11px] font-medium text-muted-foreground"
+                >
+                  شروط الدفع
+                </Label>
+                <div className="flex min-w-0 items-center gap-1">
                   <Select value={paymentTerms} onValueChange={setPaymentTerms}>
                     <SelectTrigger
                       id="invoice-field-6"
                       className={cn(
-                        "h-8 w-28 gap-1 rounded-md text-xs font-semibold shadow-2xs",
+                        "h-8 min-w-0 flex-1 gap-1 rounded-md px-2 text-xs font-semibold",
                         paymentTerms === "credit"
                           ? "border-warning/50 bg-warning-soft text-warning-foreground"
                           : paymentTerms === "cash"
@@ -1590,17 +1642,11 @@ function SalesInvoiceScreen() {
                       ))}
                     </SelectContent>
                   </Select>
-
                   <Button
                     type="button"
                     variant={splitMode ? "default" : "outline"}
                     size="sm"
-                    className={cn(
-                      "h-8 shrink-0 rounded-md px-2 text-xs font-semibold shadow-2xs",
-                      splitMode
-                        ? "bg-accent-foreground text-accent hover:bg-accent-foreground/90"
-                        : "border-accent-foreground/30 bg-accent text-accent-foreground hover:bg-accent/80",
-                    )}
+                    className="h-8 shrink-0 whitespace-nowrap rounded-md px-2 text-[11px] font-semibold"
                     onClick={() => {
                       setSplitMode((v) => !v);
                       if (splitPayments.length === 0) {
@@ -1614,356 +1660,343 @@ function SalesInvoiceScreen() {
                     الدفع المتعدد
                   </Button>
                 </div>
-
-                {/* Warehouse compact dropdown */}
-                <div>
-                  <Label htmlFor="invoice-field-3" className="sr-only">
-                    المستودع
-                  </Label>
-                  <Select value={selectedWarehouse} onValueChange={setSelectedWarehouse}>
-                    <SelectTrigger
-                      id="invoice-field-3"
-                      className="h-8 w-32 gap-1 rounded-md border-border bg-card text-xs font-medium shadow-2xs hover:border-primary/40"
-                    >
-                      <Package className="size-3.5 shrink-0 text-muted-foreground" />
-                      <SelectValue placeholder={autoWarehouse ? "تلقائي" : "المستودع"} />
-                    </SelectTrigger>
-                    <SelectContent side="bottom">
-                      {warehouses.map((w) => (
-                        <SelectItem key={w.id} value={w.id}>
-                          {w.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                {/* Sales Rep compact dropdown */}
-                <div>
-                  <Label htmlFor="invoice-field-2" className="sr-only">
-                    المندوب
-                  </Label>
-                  <Select
-                    value={selectedRep || "no-representative"}
-                    onValueChange={(value) =>
-                      setSelectedRep(value === "no-representative" ? "" : value)
-                    }
-                  >
-                    <SelectTrigger
-                      id="invoice-field-2"
-                      className={cn(
-                        "h-8 w-32 gap-1 rounded-md text-xs font-medium shadow-2xs hover:border-primary/40",
-                        selectedRep
-                          ? "border-primary/40 bg-primary/5 text-foreground"
-                          : "border-border bg-card text-muted-foreground",
-                      )}
-                    >
-                      <Truck className="size-3.5 shrink-0" />
-                      <SelectValue placeholder="المندوب" />
-                    </SelectTrigger>
-                    <SelectContent side="bottom">
-                      <SelectItem value="no-representative">بدون مندوب</SelectItem>
-                      {reps.map((r) => (
-                        <SelectItem key={r.id} value={r.id}>
-                          {r.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                {/* Currency compact dropdown */}
-                <div>
-                  <Label htmlFor="invoice-field-7" className="sr-only">
-                    العملة
-                  </Label>
-                  <Select value={currency} onValueChange={setCurrency}>
-                    <SelectTrigger
-                      id="invoice-field-7"
-                      className="h-8 w-24 gap-1 rounded-md border-border bg-card text-xs font-semibold shadow-2xs hover:border-primary/40"
-                    >
-                      <DollarSign className="size-3.5 shrink-0 text-muted-foreground" />
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent side="bottom">
-                      <SelectItem value="YER">YER · يمني</SelectItem>
-                      <SelectItem value="USD">USD · دولار</SelectItem>
-                      <SelectItem value="SAR">SAR · سعودي</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                {/* Compact Date & Reference inline */}
-                <div className="flex items-center gap-1">
-                  <Label htmlFor="invoice-field-4" className="sr-only">
-                    تاريخ الفاتورة
-                  </Label>
-                  <Input
-                    id="invoice-field-4"
-                    type="date"
-                    value={invoiceDate}
-                    onChange={(e) => setInvoiceDate(e.target.value)}
-                    className="h-8 w-[8.5rem] rounded-md px-2 text-xs tabular-nums"
-                  />
-                </div>
-
-                <div className="flex items-center gap-1">
-                  <Label htmlFor="invoice-field-9" className="sr-only">
-                    رقم المرجع
-                  </Label>
-                  <Input
-                    id="invoice-field-9"
-                    value={referenceNo}
-                    onChange={(e) => setReferenceNo(e.target.value)}
-                    placeholder="مرجع / PO..."
-                    className="h-8 w-28 rounded-md px-2 text-xs"
-                  />
-                </div>
-
-                {/* Toggle button for optional secondary metadata */}
-                <Button
-                  type="button"
-                  variant={showExtraMeta ? "default" : "outline"}
-                  size="sm"
-                  aria-expanded={showExtraMeta}
-                  className={cn(
-                    "ms-auto h-8 shrink-0 gap-1 rounded-md px-2.5 text-xs font-semibold shadow-2xs",
-                    !showExtraMeta && (dueDate || notes || exchangeRate !== 1)
-                      ? "border-primary/45 bg-primary/10 text-primary"
-                      : "",
-                  )}
-                  onClick={() => setShowExtraMeta((v) => !v)}
-                >
-                  <FileText className="size-3.5" />
-                  تفاصيل إضافية
-                  {(dueDate || notes || exchangeRate !== 1) && !showExtraMeta && (
-                    <span className="size-1.5 rounded-full bg-primary" aria-hidden="true" />
-                  )}
-                </Button>
               </div>
 
-              {/* Contextual inline status hints */}
-              {(missingOffline ||
-                (!splitMode && paymentTerms !== "cash" && paymentTerms !== "credit")) && (
-                <div className="flex flex-wrap items-center gap-3 border-t border-border/60 bg-muted/20 px-2.5 py-1 text-[11px] text-muted-foreground">
-                  {missingOffline && <span>افتح شاشة المبيعات مع اتصال لحفظ قائمة العملاء.</span>}
-                  {!splitMode && paymentTerms !== "cash" && paymentTerms !== "credit" && (
-                    <span role="status">دفعة إلكترونية خارج درج النقد.</span>
-                  )}
-                </div>
-              )}
-
-              {/* Split payment panel when active */}
-              {splitMode && (
-                <div className="space-y-2 border-t border-border bg-muted/20 p-2.5">
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {splitPayments.map((p) => (
-                      <div
-                        key={p.id}
-                        className="grid grid-cols-[1fr_1fr_auto] items-center gap-1.5"
-                      >
-                        <Select
-                          value={p.method}
-                          onValueChange={(value) =>
-                            setSplitPayments((rows) =>
-                              rows.map((r) => (r.id === p.id ? { ...r, method: value } : r)),
-                            )
-                          }
-                        >
-                          <SelectTrigger className="h-8 bg-card text-xs">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {[
-                              { id: "cash", name: "نقدي" },
-                              { id: "card", name: "بطاقة" },
-                              { id: "wallet", name: "محفظة" },
-                              ...walletOptions.map((w) => ({ id: w.name, name: w.name })),
-                            ].map((m) => (
-                              <SelectItem key={m.id} value={m.id}>
-                                {m.name}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        <Input
-                          type="number"
-                          min="0"
-                          step="0.1"
-                          value={p.amount}
-                          onChange={(e) =>
-                            setSplitPayments((rows) =>
-                              rows.map((r) =>
-                                r.id === p.id ? { ...r, amount: Number(e.target.value) || 0 } : r,
-                              ),
-                            )
-                          }
-                          className="h-8 bg-card text-xs tabular-nums"
-                        />
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-8 px-2 text-xs text-destructive"
-                          onClick={() =>
-                            setSplitPayments((rows) => rows.filter((r) => r.id !== p.id))
-                          }
-                          disabled={splitPayments.length <= 1}
-                        >
-                          حذف
-                        </Button>
-                      </div>
+              {/* Warehouse */}
+              <div className="min-w-0 space-y-1">
+                <Label
+                  htmlFor="invoice-field-3"
+                  className="text-[11px] font-medium text-muted-foreground"
+                >
+                  المستودع
+                </Label>
+                <Select value={selectedWarehouse} onValueChange={setSelectedWarehouse}>
+                  <SelectTrigger
+                    id="invoice-field-3"
+                    className="h-8 w-full min-w-0 gap-1 rounded-md border-border bg-background px-2 text-xs font-medium"
+                  >
+                    <Package className="size-3.5 shrink-0 text-muted-foreground" />
+                    <SelectValue placeholder={autoWarehouse ? "تلقائي" : "المستودع"} />
+                  </SelectTrigger>
+                  <SelectContent side="bottom">
+                    {warehouses.map((w) => (
+                      <SelectItem key={w.id} value={w.id}>
+                        {w.name}
+                      </SelectItem>
                     ))}
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-7 bg-card text-xs"
-                      onClick={() =>
-                        setSplitPayments((rows) => [
-                          ...rows,
-                          { id: crypto.randomUUID(), method: "cash", amount: 0 },
-                        ])
-                      }
-                    >
-                      <Plus className="size-3.5" />
-                      إضافة طريقة دفع
-                    </Button>
-                    <div
-                      className={cn(
-                        "text-xs font-medium tabular-nums",
-                        splitBalanced ? "text-success" : "text-destructive",
-                      )}
-                    >
-                      المدفوع {splitTotal.toFixed(2)} · الإجمالي {displayTotals.total.toFixed(2)} ·{" "}
-                      {splitRemaining < 0 ? "الزيادة كدخل إضافي" : "المتبقي"}{" "}
-                      {Math.abs(splitRemaining).toFixed(2)}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Sales Rep */}
+              <div className="min-w-0 space-y-1">
+                <Label
+                  htmlFor="invoice-field-2"
+                  className="text-[11px] font-medium text-muted-foreground"
+                >
+                  المندوب
+                </Label>
+                <Select
+                  value={selectedRep || "no-representative"}
+                  onValueChange={(value) =>
+                    setSelectedRep(value === "no-representative" ? "" : value)
+                  }
+                >
+                  <SelectTrigger
+                    id="invoice-field-2"
+                    className={cn(
+                      "h-8 w-full min-w-0 gap-1 rounded-md px-2 text-xs font-medium",
+                      selectedRep
+                        ? "border-primary/40 bg-primary/5 text-foreground"
+                        : "border-border bg-background text-muted-foreground",
+                    )}
+                  >
+                    <Truck className="size-3.5 shrink-0" />
+                    <SelectValue placeholder="بدون مندوب" />
+                  </SelectTrigger>
+                  <SelectContent side="bottom">
+                    <SelectItem value="no-representative">بدون مندوب</SelectItem>
+                    {reps.map((r) => (
+                      <SelectItem key={r.id} value={r.id}>
+                        {r.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Currency */}
+              <div className="min-w-0 space-y-1">
+                <Label
+                  htmlFor="invoice-field-7"
+                  className="text-[11px] font-medium text-muted-foreground"
+                >
+                  العملة
+                </Label>
+                <Select value={currency} onValueChange={setCurrency}>
+                  <SelectTrigger
+                    id="invoice-field-7"
+                    className="h-8 w-full min-w-0 gap-1 rounded-md border-border bg-background px-2 text-xs font-semibold"
+                  >
+                    <DollarSign className="size-3.5 shrink-0 text-muted-foreground" />
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent side="bottom">
+                    <SelectItem value="YER">YER · يمني</SelectItem>
+                    <SelectItem value="USD">USD · دولار</SelectItem>
+                    <SelectItem value="SAR">SAR · سعودي</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Row 2: Dates, Exchange Rate, Reference, Notes (all visible!) */}
+              <div className="min-w-0 space-y-1">
+                <Label
+                  htmlFor="invoice-field-4"
+                  className="text-[11px] font-medium text-muted-foreground"
+                >
+                  تاريخ الفاتورة
+                </Label>
+                <Input
+                  id="invoice-field-4"
+                  type="date"
+                  value={invoiceDate}
+                  onChange={(e) => setInvoiceDate(e.target.value)}
+                  className="h-8 w-full min-w-0 rounded-md bg-background px-2 text-xs tabular-nums"
+                />
+              </div>
+
+              <div className="min-w-0 space-y-1">
+                <Label
+                  htmlFor="invoice-field-5"
+                  className="text-[11px] font-medium text-muted-foreground"
+                >
+                  تاريخ الاستحقاق
+                </Label>
+                <Input
+                  id="invoice-field-5"
+                  type="date"
+                  value={dueDate}
+                  onChange={(e) => setDueDate(e.target.value)}
+                  className="h-8 w-full min-w-0 rounded-md bg-background px-2 text-xs tabular-nums"
+                />
+              </div>
+
+              <div className="min-w-0 space-y-1">
+                <Label
+                  htmlFor="invoice-field-8"
+                  className="text-[11px] font-medium text-muted-foreground"
+                >
+                  سعر الصرف
+                </Label>
+                <Input
+                  id="invoice-field-8"
+                  type="number"
+                  step="0.0001"
+                  value={exchangeRate}
+                  onChange={(e) => setExchangeRate(Number(e.target.value) || 1)}
+                  className="h-8 w-full min-w-0 rounded-md bg-background px-2 text-xs tabular-nums"
+                />
+              </div>
+
+              <div className="min-w-0 space-y-1">
+                <Label
+                  htmlFor="invoice-field-9"
+                  className="text-[11px] font-medium text-muted-foreground"
+                >
+                  رقم المرجع
+                </Label>
+                <Input
+                  id="invoice-field-9"
+                  value={referenceNo}
+                  onChange={(e) => setReferenceNo(e.target.value)}
+                  placeholder="مرجع / PO..."
+                  className="h-8 w-full min-w-0 rounded-md bg-background px-2 text-xs"
+                />
+              </div>
+
+              <div className="col-span-2 min-w-0 space-y-1">
+                <Label
+                  htmlFor="invoice-field-10"
+                  className="text-[11px] font-medium text-muted-foreground"
+                >
+                  ملاحظات
+                </Label>
+                <Input
+                  id="invoice-field-10"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="h-8 w-full min-w-0 rounded-md bg-background px-2 text-xs"
+                  placeholder="ملاحظات داخلية أو تعليمات التسليم..."
+                />
+              </div>
+            </div>
+
+            {/* Split payment panel when active */}
+            {splitMode && (
+              <div className="space-y-2 border-t border-border bg-muted/20 p-2.5">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {splitPayments.map((p) => (
+                    <div key={p.id} className="grid grid-cols-[1fr_1fr_auto] items-center gap-1.5">
+                      <Select
+                        value={p.method}
+                        onValueChange={(value) =>
+                          setSplitPayments((rows) =>
+                            rows.map((r) => (r.id === p.id ? { ...r, method: value } : r)),
+                          )
+                        }
+                      >
+                        <SelectTrigger className="h-8 bg-card text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {[
+                            { id: "cash", name: "نقدي" },
+                            { id: "card", name: "بطاقة" },
+                            { id: "wallet", name: "محفظة" },
+                            ...walletOptions.map((w) => ({ id: w.name, name: w.name })),
+                          ].map((m) => (
+                            <SelectItem key={m.id} value={m.id}>
+                              {m.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="0.1"
+                        value={p.amount}
+                        onChange={(e) =>
+                          setSplitPayments((rows) =>
+                            rows.map((r) =>
+                              r.id === p.id ? { ...r, amount: Number(e.target.value) || 0 } : r,
+                            ),
+                          )
+                        }
+                        className="h-8 bg-card text-xs tabular-nums"
+                      />
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 px-2 text-xs text-destructive"
+                        onClick={() =>
+                          setSplitPayments((rows) => rows.filter((r) => r.id !== p.id))
+                        }
+                        disabled={splitPayments.length <= 1}
+                      >
+                        حذف
+                      </Button>
                     </div>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 bg-card text-xs"
+                    onClick={() =>
+                      setSplitPayments((rows) => [
+                        ...rows,
+                        { id: crypto.randomUUID(), method: "cash", amount: 0 },
+                      ])
+                    }
+                  >
+                    <Plus className="size-3.5" />
+                    إضافة طريقة دفع
+                  </Button>
+                  <div
+                    className={cn(
+                      "text-xs font-medium tabular-nums",
+                      splitBalanced ? "text-success" : "text-destructive",
+                    )}
+                  >
+                    المدفوع {splitTotal.toFixed(2)} · الإجمالي {displayTotals.total.toFixed(2)} ·{" "}
+                    {splitRemaining < 0 ? "الزيادة كدخل إضافي" : "المتبقي"}{" "}
+                    {Math.abs(splitRemaining).toFixed(2)}
                   </div>
                 </div>
-              )}
+              </div>
+            )}
+          </section>
 
-              {/* Expandable optional fields */}
-              {showExtraMeta && (
-                <div className="grid grid-cols-1 gap-2 border-t border-border bg-muted/15 p-2.5 sm:grid-cols-[9.5rem_7.5rem_minmax(0,1fr)]">
-                  <div className="space-y-1">
-                    <Label
-                      htmlFor="invoice-field-5"
-                      className="text-[11px] font-medium text-muted-foreground"
-                    >
-                      تاريخ الاستحقاق
-                    </Label>
-                    <Input
-                      id="invoice-field-5"
-                      type="date"
-                      value={dueDate}
-                      onChange={(e) => setDueDate(e.target.value)}
-                      className="h-8 bg-card text-xs tabular-nums"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label
-                      htmlFor="invoice-field-8"
-                      className="text-[11px] font-medium text-muted-foreground"
-                    >
-                      سعر الصرف
-                    </Label>
-                    <Input
-                      id="invoice-field-8"
-                      type="number"
-                      step="0.0001"
-                      value={exchangeRate}
-                      onChange={(e) => setExchangeRate(Number(e.target.value) || 1)}
-                      className="h-8 bg-card text-xs tabular-nums"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label
-                      htmlFor="invoice-field-10"
-                      className="text-[11px] font-medium text-muted-foreground"
-                    >
-                      ملاحظات
-                    </Label>
-                    <Input
-                      id="invoice-field-10"
-                      value={notes}
-                      onChange={(e) => setNotes(e.target.value)}
-                      className="h-8 bg-card text-xs"
-                      placeholder="ملاحظات داخلية..."
-                    />
-                  </div>
-                </div>
-              )}
-            </section>
-
-            {/* Invoice Lines Card */}
-            <section
-              className="min-w-0 overflow-hidden rounded-lg border border-border bg-card"
-              aria-label="بنود الفاتورة"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/25 px-3 py-1.5">
-                <h2 className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-foreground">
+          {/* Section 2: Full-Width Invoice Lines Grid (all 11 columns visible on desktop) */}
+          <section
+            className="min-w-0 overflow-hidden rounded-lg border border-border bg-card"
+            aria-label="بنود الفاتورة"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-muted/25 px-3 py-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
                   <Package className="size-4 text-primary" />
                   أصناف الفاتورة
-                  <Badge variant="secondary" className="h-5 px-1.5 text-[11px] tabular-nums">
-                    {cart.length}
-                  </Badge>
-                  {cart.length > 0 && (
-                    <span
-                      dir="ltr"
-                      className="rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-bold text-primary tabular-nums"
-                    >
-                      {formatMoney(displayTotals.total)}
-                    </span>
-                  )}
                 </h2>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => switchPriceTier("next")}
-                    className="h-7 gap-1.5 rounded-md border-primary/40 bg-primary/10 px-2 text-xs font-semibold text-primary hover:bg-primary/20"
-                    title="تبديل شريحة السعر (F6 / Shift+F6)"
-                    aria-label={`تبديل شريحة السعر - الحالية ${getPriceTierLabel(activeTier)}`}
-                  >
-                    <Tag className="size-3.5" />
-                    <span>الشريحة: {getPriceTierLabel(activeTier)}</span>
-                    <kbd className="rounded border border-primary/30 bg-background px-1 font-mono text-[10px]">
-                      F6
-                    </kbd>
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={cart.length === 0}
-                    onClick={() =>
-                      cycleLineUnitAt(selectedLineIndex >= 0 ? selectedLineIndex : 0, "next")
-                    }
-                    className={cn(
-                      "h-7 gap-1.5 rounded-md px-2 text-xs font-semibold",
-                      awaitingUnitDigit
-                        ? "border-warning bg-warning-soft text-warning-foreground"
-                        : "border-border bg-card text-foreground hover:border-primary/40",
-                    )}
-                    title="تغيير وحدة الصنف: اضغط F7 ثم رقم الصنف (1–9)، أو حدّد الصنف ثم F7"
-                  >
-                    <span>
-                      {awaitingUnitDigit
-                        ? "اضغط رقم الصنف (1–9)"
-                        : "تحويل الوحدة"}
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {cart.length} {cart.length === 1 ? "صنف" : "أصناف"}
+                </span>
+                <span className="text-xs text-muted-foreground" aria-hidden="true">
+                  ·
+                </span>
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  إجمالي الكمية: <b className="font-semibold text-foreground">{totalUnitsQty}</b>
+                </span>
+                {cart.length > 0 && (
+                  <>
+                    <span className="text-xs text-muted-foreground" aria-hidden="true">
+                      ·
                     </span>
-                    <kbd className="rounded border border-border bg-background px-1 font-mono text-[10px]">
-                      F7
-                    </kbd>
-                  </Button>
-                  <span className="text-[11px] text-muted-foreground">المبالغ بالريال اليمني</span>
-                </div>
+                    <span dir="ltr" className="text-xs font-bold text-primary tabular-nums">
+                      {formatMoney(displayTotals.total)} {currency}
+                    </span>
+                  </>
+                )}
               </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => switchPriceTier("next")}
+                  className="h-7 gap-1.5 whitespace-nowrap rounded-md border-primary/35 bg-primary/5 px-2.5 text-xs font-semibold text-primary hover:bg-primary/15"
+                  title="تبديل شريحة السعر (F6 / Shift+F6)"
+                  aria-label={`تبديل شريحة السعر - الحالية ${getPriceTierLabel(activeTier)}`}
+                >
+                  <Tag className="size-3.5" />
+                  <span>الشريحة: {getPriceTierLabel(activeTier)}</span>
+                  <kbd className="rounded border border-primary/25 bg-background px-1 font-mono text-[10px]">
+                    F6
+                  </kbd>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={cart.length === 0}
+                  onClick={() =>
+                    cycleLineUnitAt(selectedLineIndex >= 0 ? selectedLineIndex : 0, "next")
+                  }
+                  className={cn(
+                    "h-7 gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold",
+                    awaitingUnitDigit
+                      ? "border-warning bg-warning-soft text-warning-foreground"
+                      : "border-border bg-card text-foreground hover:border-primary/40",
+                  )}
+                  title="تغيير وحدة الصنف: اضغط F7 ثم رقم الصنف (1–9)، أو حدّد الصنف ثم F7"
+                >
+                  <span>{awaitingUnitDigit ? "اضغط رقم الصنف (1–9)" : "تحويل الوحدة"}</span>
+                  <kbd className="rounded border border-border bg-background px-1 font-mono text-[10px]">
+                    F7
+                  </kbd>
+                </Button>
+                <span className="hidden text-[11px] text-muted-foreground sm:inline">
+                  المبالغ بالريال اليمني
+                </span>
+              </div>
+            </div>
 
-              {/* Unified Item Entry Toolbar */}
-              <div className="space-y-2 border-b border-border bg-primary/5 p-3">
+            {/* Single-row compact barcode/search + batch add bar */}
+            <div className="flex flex-wrap items-center gap-2 border-b border-border bg-primary/5 px-2.5 py-2 lg:flex-nowrap">
+              <div className="min-w-[240px] flex-1">
                 <UnifiedSearchInput
                   id="invoice-barcode"
                   inputRef={barcodeRef}
@@ -1987,173 +2020,208 @@ function SalesInvoiceScreen() {
                   }}
                   placeholder="ابحث باسم الصنف أو الكود أو امسح الباركود…"
                 />
-
-                <div className="flex flex-wrap items-center gap-2 rounded-md border border-border/70 bg-card px-2.5 py-1.5">
-                  <Label
-                    htmlFor="invoice-category"
-                    className="shrink-0 text-xs font-medium text-muted-foreground"
-                  >
-                    فئة الأصناف
-                  </Label>
-                  <Select value={selectedCategoryId} onValueChange={setSelectedCategoryId}>
-                    <SelectTrigger
-                      id="invoice-category"
-                      className="h-8 w-44 max-w-full bg-card text-xs"
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">كل الفئات</SelectItem>
-                      {categories.map((category) => (
-                        <SelectItem key={category.id} value={category.id}>
-                          {category.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-8 rounded-md border-info/40 bg-info-soft px-2.5 text-xs font-semibold text-info shadow-2xs hover:bg-info/20 hover:text-info"
-                    disabled={selectedCategoryId === "all"}
-                    onClick={() =>
-                      addProductBatch(
-                        products.filter((product) => product.category_id === selectedCategoryId),
-                      )
-                    }
-                  >
-                    <Plus className="size-3.5" />
-                    إضافة أصناف الفئة
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-8 rounded-md border-primary/35 bg-secondary px-2.5 text-xs font-semibold text-secondary-foreground shadow-2xs hover:bg-primary/15 hover:text-primary"
-                    onClick={() => addProductBatch(products)}
-                  >
-                    <Package className="size-3.5" />
-                    إضافة كل الأصناف المتاحة
-                  </Button>
-                </div>
               </div>
 
-              <div className="max-h-[55vh] overflow-auto">
-                <Table className="w-full min-w-max text-xs">
-                  <TableHeader className="sticky top-0 z-10 bg-muted/95 shadow-2xs backdrop-blur">
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:flex-nowrap">
+                <Label
+                  htmlFor="invoice-category"
+                  className="sr-only sm:not-sr-only sm:shrink-0 sm:text-xs sm:font-medium sm:text-muted-foreground"
+                >
+                  فئة الأصناف
+                </Label>
+                <Select value={selectedCategoryId} onValueChange={setSelectedCategoryId}>
+                  <SelectTrigger id="invoice-category" className="h-8 w-36 bg-card text-xs xl:w-44">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">كل الفئات</SelectItem>
+                    {categories.map((category) => (
+                      <SelectItem key={category.id} value={category.id}>
+                        {category.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 shrink-0 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold"
+                  disabled={selectedCategoryId === "all"}
+                  onClick={() =>
+                    addProductBatch(
+                      products.filter((product) => product.category_id === selectedCategoryId),
+                    )
+                  }
+                >
+                  <Plus className="size-3.5" />
+                  إضافة الفئة
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 shrink-0 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold"
+                  onClick={() => addProductBatch(products)}
+                >
+                  <Package className="size-3.5" />
+                  إضافة الكل
+                </Button>
+              </div>
+            </div>
+
+            {/* Table wrapper strips nested Table border and caps height so totals dock stays visible */}
+            <div className="[&>div]:max-h-[42vh] [&>div]:min-h-[168px] [&>div]:rounded-none [&>div]:border-0">
+              <Table className="w-full min-w-[54rem] text-xs lg:min-w-0 lg:table-fixed">
+                <TableHeader className="sticky top-0 z-10 bg-muted/95 shadow-2xs backdrop-blur">
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead className="h-9 w-8 px-1 text-center text-[11px] font-semibold">
+                      #
+                    </TableHead>
+                    <TableHead className="h-9 px-2 text-[11px] font-semibold">الصنف</TableHead>
+                    {canField("shelf") && (
+                      <TableHead className="h-9 w-[68px] px-1.5 text-[11px] font-semibold">
+                        الرف
+                      </TableHead>
+                    )}
+                    <TableHead className="h-9 w-[112px] px-1.5 text-[11px] font-semibold">
+                      المستودع
+                    </TableHead>
+                    <TableHead className="h-9 w-[112px] px-1.5 text-[11px] font-semibold">
+                      الوحدة
+                    </TableHead>
+                    <TableHead className="h-9 w-[64px] px-1 text-center text-[11px] font-semibold">
+                      الكمية
+                    </TableHead>
+                    <TableHead className="h-9 w-[156px] px-1.5 text-[11px] font-semibold">
+                      الشريحة والسعر
+                    </TableHead>
+                    <TableHead className="h-9 w-[56px] px-1 text-center text-[11px] font-semibold">
+                      خصم %
+                    </TableHead>
+                    <TableHead className="h-9 w-[68px] px-1.5 text-end text-[11px] font-semibold">
+                      الخصم
+                    </TableHead>
+                    <TableHead className="h-9 w-[82px] px-2 text-end text-[11px] font-semibold">
+                      الصافي
+                    </TableHead>
+                    <TableHead className="h-9 w-8 px-1"></TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {cart.length === 0 ? (
                     <TableRow className="hover:bg-transparent">
-                      <TableHead className="w-9 text-center font-semibold">#</TableHead>
-                      <TableHead className="min-w-44 font-semibold">الصنف</TableHead>
-                      {canField("shelf") && (
-                        <TableHead className="min-w-20 font-semibold">الرف</TableHead>
-                      )}
-                      <TableHead className="min-w-28 font-semibold">المستودع</TableHead>
-                      <TableHead className="w-24 font-semibold">الوحدة</TableHead>
-                      <TableHead className="w-20 text-center font-semibold">الكمية</TableHead>
-                      <TableHead className="w-32 font-semibold">السعر</TableHead>
-                      <TableHead className="w-20 text-center font-semibold">الخصم%</TableHead>
-                      <TableHead className="w-20 text-end font-semibold">الخصم</TableHead>
-                      <TableHead className="w-24 text-end font-semibold">الصافي</TableHead>
-                      <TableHead className="w-10"></TableHead>
+                      <TableCell
+                        colSpan={canField("shelf") ? 11 : 10}
+                        className="py-10 text-center"
+                      >
+                        <div className="space-y-1">
+                          <p className="text-sm font-medium text-muted-foreground">
+                            لا توجد أصناف في الفاتورة
+                          </p>
+                          <p className="text-xs text-muted-foreground/80">
+                            امسح الباركود أو ابحث عن الصنف أعلاه لإضافته فوراً إلى الجدول
+                          </p>
+                        </div>
+                      </TableCell>
                     </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {cart.length === 0 ? (
-                      <TableRow>
-                        <TableCell
-                          colSpan={canField("shelf") ? 11 : 10}
-                          className="py-10 text-center text-sm text-muted-foreground"
+                  ) : (
+                    cart.map((item, idx) => {
+                      const effectiveItem = effectiveCart[idx] ?? item;
+                      const isSelected = item.id === selectedLineId;
+                      const shelfText = canField("shelf")
+                        ? shelfLocation(
+                            item.product,
+                            item.warehouseId,
+                            shelfStock,
+                            true,
+                            canField("quantity"),
+                          )
+                        : null;
+                      const factor = warehouseUnitFactor(item.product, item.unitName);
+                      return (
+                        <TableRow
+                          key={item.id}
+                          onClick={() => setSelectedLineId(item.id)}
+                          aria-selected={isSelected}
+                          className={cn(
+                            "cursor-pointer align-middle transition-colors even:bg-muted/20 hover:bg-primary/5",
+                            isSelected && "bg-primary/8 ring-1 ring-inset ring-primary/40",
+                          )}
                         >
-                          لا توجد أصناف في الفاتورة
-                        </TableCell>
-                      </TableRow>
-                    ) : (
-                      cart.map((item, idx) => {
-                        const effectiveItem = effectiveCart[idx] ?? item;
-                        const isSelected = item.id === selectedLineId;
-                        return (
-                          <TableRow
-                            key={item.id}
-                            onClick={() => setSelectedLineId(item.id)}
-                            aria-selected={isSelected}
-                            className={cn(
-                              "align-top transition-colors cursor-pointer even:bg-muted/20 hover:bg-primary/5",
-                              isSelected && "bg-primary/8 ring-1 ring-inset ring-primary/40",
-                            )}
-                          >
-                            <TableCell className="text-center font-medium text-muted-foreground tabular-nums">
-                              <span
-                                className={cn(
-                                  "inline-flex size-6 items-center justify-center rounded font-bold",
-                                  isSelected
-                                    ? "bg-primary text-primary-foreground"
-                                    : awaitingUnitDigit && idx < 9
-                                      ? "bg-warning-soft text-warning-foreground ring-1 ring-warning"
-                                      : "text-muted-foreground",
-                                )}
-                              >
-                                {idx + 1}
-                              </span>
-                            </TableCell>
-                            <TableCell>
-                              <div className="font-semibold text-foreground">
-                                {item.product.name}
-                              </div>
-                              <div className="text-[11px] text-muted-foreground">
-                                {item.product.code}
-                              </div>
-                              {item.note && (
-                                <div className="text-[11px] text-muted-foreground">{item.note}</div>
+                          <TableCell className="px-1 py-1.5 text-center font-medium text-muted-foreground tabular-nums">
+                            <span
+                              className={cn(
+                                "inline-flex size-6 items-center justify-center rounded text-[11px] font-bold",
+                                isSelected
+                                  ? "bg-primary text-primary-foreground"
+                                  : awaitingUnitDigit && idx < 9
+                                    ? "bg-warning-soft text-warning-foreground ring-1 ring-warning"
+                                    : "text-muted-foreground",
                               )}
+                            >
+                              {idx + 1}
+                            </span>
+                          </TableCell>
+                          <TableCell className="min-w-0 px-2 py-1.5">
+                            <div
+                              className="truncate font-semibold leading-snug text-foreground"
+                              title={item.product.name}
+                            >
+                              {item.product.name}
+                            </div>
+                            <div className="truncate text-[10px] text-muted-foreground tabular-nums">
+                              {item.product.code}
+                              {item.note ? ` · ${item.note}` : ""}
+                            </div>
+                          </TableCell>
+                          {canField("shelf") && (
+                            <TableCell
+                              className="truncate px-1.5 py-1.5 text-[11px] text-muted-foreground"
+                              title={shelfText ?? undefined}
+                            >
+                              {shelfText ?? "—"}
                             </TableCell>
-                            {canField("shelf") && (
-                              <TableCell className="text-muted-foreground">
-                                {shelfLocation(
-                                  item.product,
-                                  item.warehouseId,
-                                  shelfStock,
-                                  true,
-                                  canField("quantity"),
-                                ) ?? "—"}
-                              </TableCell>
-                            )}
-                            <TableCell>
-                              <SaleLineWarehouse
-                                productName={item.product.name}
-                                productId={item.product.id}
-                                warehouseId={item.warehouseId}
-                                warehouses={warehouses}
-                                qty={qty}
-                                canSeeQuantity={canField("quantity")}
-                                onChange={(warehouseId) => updateLine(item.id, { warehouseId })}
-                              />
-                            </TableCell>
-                            <TableCell>
-                              <SaleLineUnitPicker
-                                product={item.product}
-                                unitName={item.unitName}
-                                extraUnits={units}
-                                onSelectUnit={(v) => applyLineUnit(item.id, v)}
-                                onCycleUnit={() => cycleLineUnitAt(idx, "next")}
-                              />
-                            </TableCell>
-                            <TableCell>
-                              <Input
-                                type="number"
-                                min="1"
-                                step="1"
-                                aria-label={`الكمية ${item.product.name}`}
-                                value={item.qty}
-                                onChange={(e) => {
-                                  const n = Number(e.target.value) || 1;
-                                  updateLine(item.id, { qty: n });
-                                }}
-                                className="h-8 w-full min-w-16 text-center text-xs font-bold tabular-nums"
-                              />
-                            </TableCell>
-                            <TableCell>
-                              <div className="space-y-1">
+                          )}
+                          <TableCell className="px-1.5 py-1.5">
+                            <SaleLineWarehouse
+                              compact
+                              productName={item.product.name}
+                              productId={item.product.id}
+                              warehouseId={item.warehouseId}
+                              warehouses={warehouses}
+                              qty={qty}
+                              canSeeQuantity={canField("quantity")}
+                              onChange={(warehouseId) => updateLine(item.id, { warehouseId })}
+                            />
+                          </TableCell>
+                          <TableCell className="px-1.5 py-1.5">
+                            <SaleLineUnitPicker
+                              compact
+                              product={item.product}
+                              unitName={item.unitName}
+                              extraUnits={units}
+                              onSelectUnit={(v) => applyLineUnit(item.id, v)}
+                              onCycleUnit={() => cycleLineUnitAt(idx, "next")}
+                            />
+                          </TableCell>
+                          <TableCell className="px-1 py-1.5">
+                            <Input
+                              type="number"
+                              min="1"
+                              step="1"
+                              aria-label={`الكمية ${item.product.name}`}
+                              value={item.qty}
+                              onChange={(e) => {
+                                const n = Number(e.target.value) || 1;
+                                updateLine(item.id, { qty: n });
+                              }}
+                              className="h-7 w-full min-w-0 bg-background px-1 text-center text-xs font-bold tabular-nums"
+                            />
+                          </TableCell>
+                          <TableCell className="px-1.5 py-1.5">
+                            <div className="space-y-0.5">
+                              <div className="flex min-w-0 items-center gap-1">
                                 <Select
                                   value={effectiveItem.tier}
                                   onValueChange={(v) => {
@@ -2171,7 +2239,7 @@ function SalesInvoiceScreen() {
                                 >
                                   <SelectTrigger
                                     aria-label={`شريحة سعر الصنف ${item.product.name}`}
-                                    className="h-7 w-full text-[11px]"
+                                    className="h-7 w-[68px] shrink-0 bg-background px-1.5 text-[10px]"
                                   >
                                     <SelectValue />
                                   </SelectTrigger>
@@ -2193,157 +2261,208 @@ function SalesInvoiceScreen() {
                                     const n = Number(e.target.value) || 0;
                                     updateLine(item.id, { price: n });
                                   }}
-                                  className="h-8 w-full min-w-20 text-center text-xs font-bold tabular-nums"
+                                  className="h-7 min-w-0 flex-1 bg-background px-1 text-center text-xs font-bold tabular-nums"
                                   readOnly={!canAction("sales.override_price")}
                                 />
-                                {warehouseUnitFactor(item.product, item.unitName) > 1 && (
-                                  <p className="text-[10px] text-muted-foreground tabular-nums">
-                                    {item.unitName}: {effectiveItem.price.toFixed(2)} ·{" "}
-                                    {item.product.unit}:{" "}
-                                    {(
-                                      effectiveItem.price /
-                                      warehouseUnitFactor(item.product, item.unitName)
-                                    ).toFixed(2)}
-                                  </p>
-                                )}
-                                <PriceTierHint
-                                  product={item.product}
-                                  currentPrice={effectiveItem.price}
-                                  activeTier={effectiveItem.tier}
-                                  factor={warehouseUnitFactor(item.product, item.unitName)}
-                                  adjustedByAmount={negotiation.status === "adjusted"}
-                                />
                               </div>
-                            </TableCell>
-                            <TableCell>
-                              <Input
-                                type="number"
-                                min="0"
-                                max="100"
-                                step="0.1"
-                                aria-label={`نسبة الخصم ${item.product.name}`}
-                                value={item.lineDiscountPct}
-                                onChange={(e) => {
-                                  const n = Number(e.target.value) || 0;
-                                  updateLine(item.id, { lineDiscountPct: n });
-                                }}
-                                className="h-8 w-full min-w-16 text-center text-xs font-bold tabular-nums"
+                              {factor > 1 && (
+                                <p className="truncate text-[10px] leading-tight text-muted-foreground tabular-nums">
+                                  {item.product.unit}: {(effectiveItem.price / factor).toFixed(2)}
+                                </p>
+                              )}
+                              <PriceTierHint
+                                product={item.product}
+                                currentPrice={effectiveItem.price}
+                                activeTier={effectiveItem.tier}
+                                factor={factor}
+                                adjustedByAmount={negotiation.status === "adjusted"}
                               />
-                            </TableCell>
-                            <TableCell dir="ltr" className="text-end font-medium tabular-nums">
-                              {effectiveItem.lineDiscountYER.toFixed(2)}
-                            </TableCell>
-                            <TableCell
-                              dir="ltr"
-                              className="text-end font-bold text-primary tabular-nums"
+                            </div>
+                          </TableCell>
+                          <TableCell className="px-1 py-1.5">
+                            <Input
+                              type="number"
+                              min="0"
+                              max="100"
+                              step="0.1"
+                              aria-label={`نسبة الخصم ${item.product.name}`}
+                              value={item.lineDiscountPct}
+                              onChange={(e) => {
+                                const n = Number(e.target.value) || 0;
+                                updateLine(item.id, { lineDiscountPct: n });
+                              }}
+                              className="h-7 w-full min-w-0 bg-background px-1 text-center text-xs font-bold tabular-nums"
+                            />
+                          </TableCell>
+                          <TableCell
+                            dir="ltr"
+                            className="px-1.5 py-1.5 text-end text-xs font-medium text-muted-foreground tabular-nums"
+                          >
+                            {effectiveItem.lineDiscountYER.toFixed(2)}
+                          </TableCell>
+                          <TableCell
+                            dir="ltr"
+                            className="px-2 py-1.5 text-end text-xs font-bold text-primary tabular-nums"
+                          >
+                            {(
+                              effectiveItem.price * item.qty -
+                              effectiveItem.lineDiscountYER
+                            ).toFixed(2)}
+                          </TableCell>
+                          <TableCell className="px-1 py-1.5 text-center">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                removeLine(item.id);
+                              }}
+                              className="size-7 text-muted-foreground hover:bg-danger-soft hover:text-destructive"
+                              aria-label={`حذف ${item.product.name}`}
+                              title="حذف الصنف"
                             >
-                              {(
-                                effectiveItem.price * item.qty -
-                                effectiveItem.lineDiscountYER
-                              ).toFixed(2)}
-                            </TableCell>
-                            <TableCell>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => removeLine(item.id)}
-                                className="size-7 text-muted-foreground hover:bg-danger-soft hover:text-destructive"
-                                aria-label={`حذف ${item.product.name}`}
-                                title="حذف الصنف"
-                              >
-                                <Trash2 className="size-3.5" />
-                              </Button>
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })
-                    )}
-                  </TableBody>
-                  <TableFooter>
-                    <TableRow className="bg-muted/35">
-                      <TableCell
-                        colSpan={canField("shelf") ? 8 : 7}
-                        className="text-start text-xs font-semibold text-foreground"
-                      >
-                        إجمالي الأصناف قبل الضريبة
-                        <span className="ms-2 font-normal text-muted-foreground tabular-nums">
-                          (المجموع: {displayTotals.subtotal.toFixed(2)})
-                        </span>
-                      </TableCell>
-                      <TableCell
-                        dir="ltr"
-                        className="text-end font-semibold text-success tabular-nums"
-                      >
-                        {displayTotals.discount > 0
-                          ? `-${displayTotals.discount.toFixed(2)}`
-                          : "0.00"}
-                      </TableCell>
-                      <TableCell
-                        dir="ltr"
-                        className="text-end text-sm font-bold text-primary tabular-nums"
-                      >
-                        {displayTotals.taxable.toFixed(2)}
-                      </TableCell>
-                      <TableCell></TableCell>
-                    </TableRow>
-                  </TableFooter>
-                </Table>
-              </div>
-            </section>
-          </div>
+                              <Trash2 className="size-3.5" />
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })
+                  )}
+                </TableBody>
+                <TableFooter>
+                  <TableRow className="bg-muted/35 hover:bg-muted/35">
+                    <TableCell
+                      colSpan={canField("shelf") ? 5 : 4}
+                      className="px-2 py-2 text-start text-xs font-semibold text-foreground"
+                    >
+                      إجمالي الأصناف قبل الضريبة
+                      <span className="ms-2 font-normal text-muted-foreground tabular-nums">
+                        (المجموع: {displayTotals.subtotal.toFixed(2)})
+                      </span>
+                    </TableCell>
+                    <TableCell className="px-1 py-2 text-center text-xs font-bold text-foreground tabular-nums">
+                      {totalUnitsQty}
+                    </TableCell>
+                    <TableCell
+                      colSpan={2}
+                      className="px-1.5 py-2 text-end text-[11px] text-muted-foreground tabular-nums"
+                    >
+                      {effectiveDiscountPct > 0
+                        ? `متوسط الخصم ${effectiveDiscountPct.toFixed(1)}%`
+                        : ""}
+                    </TableCell>
+                    <TableCell
+                      dir="ltr"
+                      className="px-1.5 py-2 text-end text-xs font-semibold text-success tabular-nums"
+                    >
+                      {displayTotals.discount > 0
+                        ? `-${displayTotals.discount.toFixed(2)}`
+                        : "0.00"}
+                    </TableCell>
+                    <TableCell
+                      dir="ltr"
+                      className="px-2 py-2 text-end text-sm font-bold text-primary tabular-nums"
+                    >
+                      {displayTotals.taxable.toFixed(2)}
+                    </TableCell>
+                    <TableCell className="px-1 py-2"></TableCell>
+                  </TableRow>
+                </TableFooter>
+              </Table>
+            </div>
+          </section>
 
-          {/* Sticky Summary & Payment Rail */}
-          <aside className="min-w-0 space-y-3.5 rounded-lg border border-border bg-card p-3.5 xl:sticky xl:top-16">
-            <SalesTotals
-              subtotal={displayTotals.subtotal}
-              discount={displayTotals.discount}
-              tax={displayTotals.tax}
-              total={displayTotals.total}
-              count={cart.length}
-            />
-
-            <section
-              className="space-y-2 border-t border-border/70 pt-3"
-              aria-label="ضريبة الفاتورة"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <Label
-                  htmlFor="invoice-tax-rate"
-                  className="flex items-center gap-1.5 text-xs font-semibold text-foreground"
-                >
-                  <AlertTriangle className="size-3.5 text-warning" />
-                  نسبة الضريبة (%)
-                </Label>
-                <Input
-                  id="invoice-tax-rate"
-                  type="number"
-                  step="0.1"
-                  min="0"
-                  max="100"
-                  value={taxRate}
-                  onChange={(e) => setTaxRate(Number(e.target.value) || 0)}
-                  className="h-7 w-20 text-center text-xs font-bold tabular-nums"
-                />
+          {/* Section 3: Full-Width 3-Zone Dock — Tax, Payment & Totals/Actions */}
+          <section
+            aria-label="الملخص والضريبة والسداد"
+            className="grid grid-cols-1 divide-y divide-border overflow-hidden rounded-lg border border-border bg-card lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.15fr)_minmax(0,1.15fr)] lg:divide-x lg:divide-x-reverse lg:divide-y-0"
+          >
+            {/* Zone A: Tax & Quick Stats */}
+            <div className="flex flex-col justify-between gap-3 p-3.5" aria-label="ضريبة الفاتورة">
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between border-b border-border/70 pb-1.5">
+                  <h2 className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                    <AlertTriangle className="size-3.5 text-warning" />
+                    الضريبة وتفاصيل الاحتساب
+                  </h2>
+                  <span className="text-[11px] text-muted-foreground tabular-nums">{currency}</span>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <Label
+                    htmlFor="invoice-tax-rate"
+                    className="text-xs font-medium text-muted-foreground"
+                  >
+                    نسبة الضريبة (%)
+                  </Label>
+                  <Input
+                    id="invoice-tax-rate"
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    max="100"
+                    value={taxRate}
+                    onChange={(e) => setTaxRate(Number(e.target.value) || 0)}
+                    className="h-8 w-24 bg-background text-center text-xs font-bold tabular-nums"
+                  />
+                </div>
+                <dl className="divide-y divide-border/50 text-xs">
+                  <div className="flex items-center justify-between py-1">
+                    <dt className="text-muted-foreground">الصافي الخاضع للضريبة</dt>
+                    <dd dir="ltr" className="font-semibold text-foreground tabular-nums">
+                      {formatMoney(displayTotals.taxable)}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between py-1">
+                    <dt className="text-muted-foreground">الضريبة المحسوبة</dt>
+                    <dd dir="ltr" className="font-semibold text-foreground tabular-nums">
+                      {formatMoney(displayTotals.tax)}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between py-1">
+                    <dt className="text-muted-foreground">إجمالي الكميات</dt>
+                    <dd className="font-semibold text-foreground tabular-nums">{totalUnitsQty}</dd>
+                  </div>
+                </dl>
               </div>
-              <p className="text-[11px] text-muted-foreground">
-                الضريبة المحسوبة:{" "}
-                <span dir="ltr" className="font-medium text-foreground tabular-nums">
-                  {formatMoney(displayTotals.tax)}
-                </span>{" "}
-                (على الصافي بعد الخصم)
+              <p className="border-t border-border/60 pt-2 text-[11px] text-muted-foreground">
+                اختصارات:{" "}
+                <kbd className="rounded border border-border bg-muted/50 px-1 font-mono text-[10px]">
+                  F6
+                </kbd>{" "}
+                الشريحة ·{" "}
+                <kbd className="rounded border border-border bg-muted/50 px-1 font-mono text-[10px]">
+                  F7
+                </kbd>{" "}
+                الوحدة ·{" "}
+                <kbd className="rounded border border-border bg-muted/50 px-1 font-mono text-[10px]">
+                  F9
+                </kbd>{" "}
+                ترحيل سريع
               </p>
-            </section>
+            </div>
 
-            <section
-              className="space-y-2 border-t border-border/70 pt-3"
-              aria-label="تفاصيل السداد"
-            >
-              <h2 className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                <Wallet className="size-3.5 text-success" />
-                تفاصيل السداد
-              </h2>
+            {/* Zone B: Payment Details & Received Amount */}
+            <div className="space-y-2.5 p-3.5" aria-label="تفاصيل السداد">
+              <div className="flex items-center justify-between border-b border-border/70 pb-1.5">
+                <h2 className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <Wallet className="size-3.5 text-success" />
+                  تفاصيل السداد والتحصيل
+                </h2>
+                <span className="text-xs font-semibold text-foreground">
+                  {splitMode
+                    ? "متعدد"
+                    : paymentTerms === "cash"
+                      ? "نقدي"
+                      : paymentTerms === "credit"
+                        ? "آجل"
+                        : paymentTerms === "card"
+                          ? "بطاقة"
+                          : "محفظة"}
+                </span>
+              </div>
+
               <dl className="divide-y divide-border/50 text-xs">
-                <div className="flex items-center justify-between py-1.5">
+                <div className="flex items-center justify-between py-1">
                   <dt className="text-muted-foreground">طريقة الدفع</dt>
                   <dd className="font-semibold text-foreground">
                     {splitMode
@@ -2357,7 +2476,7 @@ function SalesInvoiceScreen() {
                             : "محفظة"}
                   </dd>
                 </div>
-                <div className="flex items-center justify-between py-1.5">
+                <div className="flex items-center justify-between py-1">
                   <dt className="text-muted-foreground">المدفوع</dt>
                   <dd dir="ltr" className="font-semibold text-foreground tabular-nums">
                     {(splitMode
@@ -2371,7 +2490,7 @@ function SalesInvoiceScreen() {
               </dl>
 
               {!splitMode && collected && (
-                <div className="space-y-1.5 pt-1">
+                <div className="space-y-1.5 pt-0.5">
                   <div className="flex items-center justify-between gap-2">
                     <Label htmlFor="invoice-received-amount" className="text-xs font-medium">
                       المبلغ المستلم / ر.ي
@@ -2380,7 +2499,7 @@ function SalesInvoiceScreen() {
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="h-6 rounded border-info/40 bg-info-soft px-2 text-[11px] font-semibold text-info hover:bg-info/20"
+                      className="h-6 whitespace-nowrap rounded px-2 text-[11px] font-semibold"
                       onClick={() => setReceivedAmountYer(totals.total)}
                       disabled={!cart.length}
                     >
@@ -2406,7 +2525,7 @@ function SalesInvoiceScreen() {
                       event.preventDefault();
                       void postOnly();
                     }}
-                    className="h-10 text-center text-base font-bold tabular-nums"
+                    className="h-9 bg-background text-center text-base font-bold tabular-nums"
                   />
                   {cart.length > 0 && negotiation.minTotal < totals.total && (
                     <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
@@ -2448,84 +2567,101 @@ function SalesInvoiceScreen() {
                   </span>
                 </div>
               )}
-            </section>
+            </div>
 
-            <div className="space-y-1.5 border-t border-border/70 pt-3">
-              <Button
-                className={cn(
-                  "h-10 w-full rounded-md text-sm font-bold shadow-sm",
-                  !collected
-                    ? "bg-warning text-warning-foreground hover:bg-warning/90"
-                    : "bg-success text-success-foreground hover:bg-success/90",
-                )}
-                onClick={postAndPrint}
-                disabled={
-                  isPosting || !cart.length || !canSubmitPayment || (splitMode && !splitBalanced)
-                }
-              >
-                <CheckCircle2 className="size-4" />
-                {isPosting
-                  ? "جارٍ الترحيل…"
-                  : directPrint.config.autoPrint
-                    ? "ترحيل الفاتورة وطباعة"
-                    : "ترحيل الفاتورة"}
-              </Button>
-              <Button
-                variant="outline"
-                className="h-8 w-full rounded-md border-primary/45 bg-secondary text-xs font-semibold text-primary shadow-2xs hover:bg-primary hover:text-primary-foreground"
-                onClick={postOnly}
-                disabled={
-                  isPosting || !cart.length || !canSubmitPayment || (splitMode && !splitBalanced)
-                }
-                title="ترحيل بدون طباعة (F9)"
-                aria-keyshortcuts="F9"
-              >
-                <CheckCircle2 className="size-3.5" />
-                <span>ترحيل بدون طباعة</span>
-                <kbd
-                  aria-hidden="true"
-                  className="ms-1 rounded border border-current/25 bg-background/60 px-1 py-0.5 font-mono text-[10px] leading-none"
-                >
-                  F9
-                </kbd>
-              </Button>
-              <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+            {/* Zone C: Shared SalesTotals Summary & Primary Posting Actions */}
+            <div className="flex flex-col justify-between gap-3 p-3.5">
+              <SalesTotals
+                subtotal={displayTotals.subtotal}
+                discount={displayTotals.discount}
+                tax={displayTotals.tax}
+                total={displayTotals.total}
+                count={cart.length}
+              />
+
+              <div className="space-y-1.5">
                 <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-8 rounded-md border-primary/40 bg-secondary text-xs font-semibold text-secondary-foreground shadow-2xs hover:bg-primary/15 hover:text-primary"
-                  onClick={saveDraft}
-                  disabled={isSaving || !cart.length}
+                  className={cn(
+                    "h-10 w-full rounded-md text-sm font-bold shadow-xs",
+                    !collected
+                      ? "bg-warning text-warning-foreground hover:bg-warning/90"
+                      : "bg-success text-success-foreground hover:bg-success/90",
+                  )}
+                  onClick={postAndPrint}
+                  disabled={
+                    isPosting || !cart.length || !canSubmitPayment || (splitMode && !splitBalanced)
+                  }
                 >
-                  <Save className="size-3.5" />
-                  {isSaving ? "جارٍ الحفظ…" : "حفظ كمسودة"}
+                  <CheckCircle2 className="size-4" />
+                  {isPosting
+                    ? "جارٍ الترحيل…"
+                    : directPrint.config.autoPrint
+                      ? "ترحيل الفاتورة وطباعة"
+                      : "ترحيل الفاتورة"}
                 </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-8 rounded-md border-destructive/35 bg-danger-soft text-xs font-semibold text-destructive shadow-2xs hover:bg-destructive hover:text-destructive-foreground"
-                  disabled={!cart.length}
-                  onClick={async () => {
-                    if (
-                      cart.length &&
-                      (await confirmAction({
-                        title: "مسح الفاتورة بالكامل؟",
-                        description: "سيتم حذف جميع الأصناف والعميل المحدد من المسودة الحالية.",
-                        confirmLabel: "مسح الفاتورة",
-                        variant: "destructive",
-                      }))
-                    ) {
-                      setCart([]);
-                      setSelectedCustomer(null);
+                <div className="space-y-1.5">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-8 w-full whitespace-nowrap rounded-md text-xs font-semibold"
+                    onClick={postOnly}
+                    disabled={
+                      isPosting ||
+                      !cart.length ||
+                      !canSubmitPayment ||
+                      (splitMode && !splitBalanced)
                     }
-                  }}
-                >
-                  <Trash2 className="size-3.5" />
-                  مسح الفاتورة
-                </Button>
+                    title="ترحيل بدون طباعة (F9)"
+                    aria-keyshortcuts="F9"
+                  >
+                    <CheckCircle2 className="size-3.5" />
+                    <span>ترحيل بدون طباعة</span>
+                    <kbd
+                      aria-hidden="true"
+                      className="ms-1 rounded border border-border bg-muted/50 px-1 py-0.5 font-mono text-[10px] leading-none"
+                    >
+                      F9
+                    </kbd>
+                  </Button>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-8 whitespace-nowrap rounded-md px-2 text-xs font-semibold"
+                      onClick={saveDraft}
+                      disabled={isSaving || !cart.length}
+                    >
+                      <Save className="size-3.5" />
+                      {isSaving ? "جارٍ الحفظ…" : "حفظ كمسودة"}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-8 whitespace-nowrap rounded-md px-2 text-xs font-semibold text-destructive hover:bg-danger-soft hover:text-destructive"
+                      disabled={!cart.length}
+                      onClick={async () => {
+                        if (
+                          cart.length &&
+                          (await confirmAction({
+                            title: "مسح الفاتورة بالكامل؟",
+                            description: "سيتم حذف جميع الأصناف والعميل المحدد من المسودة الحالية.",
+                            confirmLabel: "مسح الفاتورة",
+                            variant: "destructive",
+                          }))
+                        ) {
+                          setCart([]);
+                          setSelectedCustomer(null);
+                        }
+                      }}
+                    >
+                      <Trash2 className="size-3.5" />
+                      مسح الفاتورة
+                    </Button>
+                  </div>
+                </div>
               </div>
             </div>
-          </aside>
+          </section>
         </main>
       </div>
       <NewSalesCustomerDialog

@@ -141,7 +141,10 @@ export function BranchPnlPanel() {
   );
 
   return (
-    <section className="space-y-4 rounded-xl border border-border bg-card p-5 shadow-card" dir="rtl">
+    <section
+      className="space-y-4 rounded-xl border border-border bg-card p-5 shadow-card"
+      dir="rtl"
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 text-base font-bold text-foreground">
@@ -186,7 +189,11 @@ export function BranchPnlPanel() {
             disabled={loading}
             aria-label="تحديث أرباح الفروع"
           >
-            {loading ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+            {loading ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <RefreshCw className="size-4" />
+            )}
           </Button>
         </div>
       </div>
@@ -212,7 +219,9 @@ export function BranchPnlPanel() {
           </div>
         </div>
         <div className="rounded-lg border border-primary/35 bg-primary/8 p-3">
-          <div className="text-xs text-muted-foreground">صافي الربح الموحّد ({totals.netMarginPct}%)</div>
+          <div className="text-xs text-muted-foreground">
+            صافي الربح الموحّد ({totals.netMarginPct}%)
+          </div>
           <div
             className={cn(
               "mt-1 text-lg font-black tabular-nums",
@@ -225,7 +234,9 @@ export function BranchPnlPanel() {
       </div>
 
       {loading ? (
-        <div className="p-8 text-center text-sm text-muted-foreground">جارٍ تجميع بيانات الفروع…</div>
+        <div className="p-8 text-center text-sm text-muted-foreground">
+          جارٍ تجميع بيانات الفروع…
+        </div>
       ) : rows.length === 0 ? (
         <div className="p-8 text-center text-sm text-muted-foreground">
           لا توجد فواتير أو مصروفات مسجّلة خلال هذه الفترة.
@@ -252,7 +263,9 @@ export function BranchPnlPanel() {
                   <td className="text-center">{r.invoiceCount}</td>
                   <td className="text-end">{formatMoney(r.netSales)}</td>
                   <td className="text-end text-muted-foreground">{formatMoney(r.cogs)}</td>
-                  <td className="text-end font-semibold text-primary">{formatMoney(r.grossProfit)}</td>
+                  <td className="text-end font-semibold text-primary">
+                    {formatMoney(r.grossProfit)}
+                  </td>
                   <td className="text-center">{r.grossMarginPct}%</td>
                   <td className="text-end text-muted-foreground">{formatMoney(r.expenses)}</td>
                   <td

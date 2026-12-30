@@ -25,6 +25,7 @@ import { useAuth } from "@/lib/use-auth";
 import { PRICE_TIERS, fileToDataUrl } from "@/lib/inventory-utils";
 import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
 import { uploadProductImage } from "@/lib/offline/product-image";
+import { generateAiProductIllustration } from "@/lib/catalog-settings";
 
 type Supplier = Tables<"suppliers">;
 type ProductUnit = Tables<"product_units">;
@@ -839,16 +840,16 @@ function ProductForm({
         <div className="grid grid-cols-2 gap-3.5 sm:gap-4">
           <div className="col-span-2 flex gap-3 items-start">
             {canField("image_url") && (
-              <div
-                className="flex flex-col items-center gap-1.5 shrink-0"
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  const dropped = e.dataTransfer.files?.[0];
-                  if (dropped) pickImage(dropped);
-                }}
-              >
-                <label className="relative size-24 rounded-lg border-2 border-dashed grid place-items-center cursor-pointer overflow-hidden bg-muted hover:border-primary/60 transition-colors">
+              <div className="flex flex-col gap-2 shrink-0">
+                <div
+                  className="relative size-24 rounded-lg border-2 border-dashed grid place-items-center cursor-pointer overflow-hidden bg-muted hover:border-primary/60 transition-colors"
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const dropped = e.dataTransfer.files?.[0];
+                    if (dropped) pickImage(dropped);
+                  }}
+                >
                   {image ? (
                     <img
                       src={image}
@@ -859,15 +860,6 @@ function ProductForm({
                   ) : (
                     <ImagePlus className="size-7 text-muted-foreground" />
                   )}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      pickImage(e.target.files?.[0]);
-                      e.target.value = "";
-                    }}
-                  />
                   {image && (
                     <Button
                       size="icon"
@@ -883,21 +875,53 @@ function ProductForm({
                       <X className="size-3" />
                     </Button>
                   )}
-                </label>
-                <label className="inline-flex cursor-pointer items-center gap-1 rounded-md border bg-background px-2 py-1 text-[11px] font-medium hover:bg-muted transition-colors">
-                  <ImagePlus className="size-3 text-primary" />
-                  <span>تصوير / رفع</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    className="hidden"
-                    onChange={(e) => {
-                      pickImage(e.target.files?.[0]);
-                      e.target.value = "";
+                </div>
+                <div className="flex flex-wrap gap-1 text-[11px]">
+                  <label className="inline-flex cursor-pointer items-center gap-1 rounded border bg-background px-1.5 py-0.5 font-medium hover:bg-muted">
+                    <span>رفع/كاميرا</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        pickImage(e.target.files?.[0]);
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-6 px-1.5 text-[10px]"
+                    onClick={() => {
+                      const sampleName =
+                        (document.querySelector('input[name="name"]') as HTMLInputElement)?.value ||
+                        "صنف جديد";
+                      const catObj = categories.find((c) => c.id === category);
+                      const generated = generateAiProductIllustration(
+                        sampleName,
+                        catObj?.name || "عام",
+                      );
+                      setImage(generated);
+                      toast.success("تم توليد الرسم التوضيحي بنجاح");
                     }}
-                  />
-                </label>
+                  >
+                    توليد ذكي
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-6 px-1.5 text-[10px]"
+                    onClick={() => {
+                      const url = prompt("أدخل رابط الصورة المباشر (URL):", image || "https://");
+                      if (url) setImage(url.trim());
+                    }}
+                  >
+                    رابط URL
+                  </Button>
+                </div>
               </div>
             )}
             <div className="flex-1 space-y-2">

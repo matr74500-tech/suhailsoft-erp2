@@ -223,7 +223,8 @@ export function computeCashierPerformance(
         discountTotal: Math.round(r.discountTotal * 100) / 100,
         returnsTotal: Math.round(r.returnsTotal * 100) / 100,
         netSales: Math.round(netSales * 100) / 100,
-        averageTicket: r.invoiceCount > 0 ? Math.round((r.grossSales / r.invoiceCount) * 100) / 100 : 0,
+        averageTicket:
+          r.invoiceCount > 0 ? Math.round((r.grossSales / r.invoiceCount) * 100) / 100 : 0,
         totalVarianceYer: Math.round(r.totalVarianceYer * 100) / 100,
         maxAbsVarianceYer: Math.round(r.maxAbsVarianceYer * 100) / 100,
       };
@@ -281,7 +282,11 @@ export function computeCustomerLoyaltyAndDormancy(
     yerPerPoint?: number;
     rewardValuePerPoint?: number;
   } = {},
-): { insights: CustomerLoyaltyInsight[]; dormant: CustomerLoyaltyInsight[]; vip: CustomerLoyaltyInsight[] } {
+): {
+  insights: CustomerLoyaltyInsight[];
+  dormant: CustomerLoyaltyInsight[];
+  vip: CustomerLoyaltyInsight[];
+} {
   const todayStr = options.todayIso ?? new Date().toISOString().slice(0, 10);
   const todayMs = new Date(`${todayStr}T00:00:00Z`).getTime();
   const dormancyDays = options.dormancyDays ?? 45;
@@ -308,7 +313,8 @@ export function computeCustomerLoyaltyAndDormancy(
       const lastMs = new Date(`${s.lastDate}T00:00:00Z`).getTime();
       daysSinceLastPurchase = Math.max(0, Math.floor((todayMs - lastMs) / 86_400_000));
     }
-    const isDormant = s.count > 0 && daysSinceLastPurchase !== null && daysSinceLastPurchase >= dormancyDays;
+    const isDormant =
+      s.count > 0 && daysSinceLastPurchase !== null && daysSinceLastPurchase >= dormancyDays;
 
     return {
       customerId: c.id,
@@ -329,9 +335,7 @@ export function computeCustomerLoyaltyAndDormancy(
     .filter((x) => x.isDormant)
     .sort((a, b) => (b.daysSinceLastPurchase ?? 0) - (a.daysSinceLastPurchase ?? 0));
 
-  const vip = insights
-    .filter((x) => x.totalSpent > 0)
-    .sort((a, b) => b.totalSpent - a.totalSpent);
+  const vip = insights.filter((x) => x.totalSpent > 0).sort((a, b) => b.totalSpent - a.totalSpent);
 
   return { insights, dormant, vip };
 }
@@ -344,7 +348,8 @@ export function buildWinBackWhatsAppText(
   discountPct = 5,
 ): string {
   const greeting = daysAway ? `افتقدناك منذ ${daysAway} يوماً` : "يسعدنا تواصلكم الدائم";
-  const pointsLine = points > 0 ? `\nلديكم حالياً رصيد ${points} نقطة ولاء جاهزة للاستفادة منها.` : "";
+  const pointsLine =
+    points > 0 ? `\nلديكم حالياً رصيد ${points} نقطة ولاء جاهزة للاستفادة منها.` : "";
   return `مرحباً ${customerName}،\n${greeting} في ${shopName}!${pointsLine}\nيسرّنا تقديم عرض خصم ${discountPct}% على طلبكم القادم.\nنتشرف بخدمتكم في أي وقت.`;
 }
 
@@ -567,7 +572,9 @@ export function computeBranchPnl(
   for (const inv of invoices) {
     if (inv.status !== "posted") continue;
     const branchId =
-      inv.branch_id || (inv.warehouse_id ? whToBranch.get(inv.warehouse_id) : undefined) || "unassigned";
+      inv.branch_id ||
+      (inv.warehouse_id ? whToBranch.get(inv.warehouse_id) : undefined) ||
+      "unassigned";
     invoiceBranchMap.set(inv.id, branchId);
     const row = ensure(branchId);
     row.invoiceCount += 1;
@@ -577,8 +584,7 @@ export function computeBranchPnl(
   for (const item of salesItems) {
     const branchId = invoiceBranchMap.get(item.invoice_id);
     if (!branchId) continue;
-    const unitCost =
-      lineUnitCostById.get(item.id) ?? productCostById.get(item.product_id) ?? 0;
+    const unitCost = lineUnitCostById.get(item.id) ?? productCostById.get(item.product_id) ?? 0;
     const row = ensure(branchId);
     row.cogs += (Number(item.quantity) || 0) * Math.max(0, Number(unitCost) || 0);
   }
@@ -586,7 +592,9 @@ export function computeBranchPnl(
   for (const ret of returns) {
     if (ret.status !== "posted") continue;
     const branchId =
-      ret.branch_id || (ret.warehouse_id ? whToBranch.get(ret.warehouse_id) : undefined) || "unassigned";
+      ret.branch_id ||
+      (ret.warehouse_id ? whToBranch.get(ret.warehouse_id) : undefined) ||
+      "unassigned";
     const row = ensure(branchId);
     row.returns += Number(ret.total_yer) || 0;
   }
@@ -618,7 +626,9 @@ export function computeBranchPnl(
 
   const rows = Array.from(buckets.values())
     .map(finalize)
-    .filter((r) => r.branchId !== "unassigned" || r.invoiceCount > 0 || r.expenses > 0 || r.returns > 0)
+    .filter(
+      (r) => r.branchId !== "unassigned" || r.invoiceCount > 0 || r.expenses > 0 || r.returns > 0,
+    )
     .sort((a, b) => b.netSales - a.netSales);
 
   const rawTotal = rows.reduce<BranchPnlRow>(

@@ -199,8 +199,16 @@ function QuickSaleScreen() {
   const directPrint = useScreenDirectPrint("quick", session?.user.id);
   const unconfirmed = useUnconfirmedSales(session?.user.id);
   const isCurrentSaleOwner = useActiveSaleOwner(session?.user.id);
-  const { products, units = [], qty, settings, warehouses, exchangeRates, shelfStock, reload } =
-    useInventory();
+  const {
+    products,
+    units = [],
+    qty,
+    settings,
+    warehouses,
+    exchangeRates,
+    shelfStock,
+    reload,
+  } = useInventory();
   const tz = useSystemTimezone();
   const { confirmAction, confirmDialog } = useConfirmDialog();
   const { customers, offline, missingOffline, upsertCustomer } = useSalesCustomers();

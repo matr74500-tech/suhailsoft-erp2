@@ -20,9 +20,15 @@ export const Route = createFileRoute("/price-checker")({
   head: () => ({
     meta: [
       { title: "كشك التحقق من السعر | نظام المخزون الذكي" },
-      { name: "description", content: "شاشة سريعة لفحص أسعار الأصناف والوحدات والأرصدة بالباركود." },
+      {
+        name: "description",
+        content: "شاشة سريعة لفحص أسعار الأصناف والوحدات والأرصدة بالباركود.",
+      },
       { property: "og:title", content: "كشك التحقق من السعر | نظام المخزون الذكي" },
-      { property: "og:description", content: "فحص فوري للسعر والرصيد عبر قارئ الباركود أو الكاميرا." },
+      {
+        property: "og:description",
+        content: "فحص فوري للسعر والرصيد عبر قارئ الباركود أو الكاميرا.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -251,7 +257,9 @@ function PriceCheckerPage() {
                 </div>
 
                 <div className="rounded-xl bg-primary px-6 py-4 text-center text-primary-foreground">
-                  <div className="text-xs font-medium opacity-85">السعر ({selectedProduct.unit})</div>
+                  <div className="text-xs font-medium opacity-85">
+                    السعر ({selectedProduct.unit})
+                  </div>
                   <div className="mt-1 text-3xl font-black tabular-nums sm:text-4xl" dir="ltr">
                     {formatPrice(Number(selectedProduct.price || 0))}
                   </div>
@@ -348,7 +356,8 @@ function PriceCheckerPage() {
             <Barcode className="mx-auto mb-3 size-14 text-muted-foreground/60" />
             <h2 className="text-lg font-bold text-foreground">جاهز للفحص السريع</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              مرّر أي صنف أمام قارئ الباركود أو اضغط زر الكاميرا لعرض السعر وأسعار الدرزن والشدة والرصيد المتاح.
+              مرّر أي صنف أمام قارئ الباركود أو اضغط زر الكاميرا لعرض السعر وأسعار الدرزن والشدة
+              والرصيد المتاح.
             </p>
           </section>
         )}

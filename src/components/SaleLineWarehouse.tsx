@@ -15,6 +15,7 @@ export function SaleLineWarehouse({
   warehouses,
   qty,
   canSeeQuantity,
+  compact = false,
   onChange,
 }: {
   productName: string;
@@ -23,12 +24,20 @@ export function SaleLineWarehouse({
   warehouses: readonly Pick<Warehouse, "id" | "name">[];
   qty: (productId: string, warehouseId?: string) => number;
   canSeeQuantity: boolean;
+  compact?: boolean;
   onChange: (warehouseId: string) => void;
 }) {
   return (
     <Select value={warehouseId} onValueChange={onChange}>
-      <SelectTrigger aria-label={`مستودع ${productName}`} className="h-9 min-w-36">
-        <SelectValue placeholder="اختر المستودع" />
+      <SelectTrigger
+        aria-label={`مستودع ${productName}`}
+        className={
+          compact
+            ? "h-7 w-full min-w-0 max-w-full bg-card px-1.5 text-[11px] font-medium"
+            : "h-9 min-w-36"
+        }
+      >
+        <SelectValue placeholder="المستودع" />
       </SelectTrigger>
       <SelectContent>
         {warehouses.map((warehouse) => (

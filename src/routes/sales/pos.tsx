@@ -1114,12 +1114,14 @@ function POSScreen() {
       unitName: resolved.unitName,
       tier: resolved.tier,
       price: resolved.price,
-      lineTaxYER: calculateLineTax(resolved.price, target.qty, target.lineDiscountYER || 0, taxRate),
+      lineTaxYER: calculateLineTax(
+        resolved.price,
+        target.qty,
+        target.lineDiscountYER || 0,
+        taxRate,
+      ),
     };
-    if (
-      canField("quantity") &&
-      !canIncreaseSaleReservation(target, updated, cart, qty)
-    ) {
+    if (canField("quantity") && !canIncreaseSaleReservation(target, updated, cart, qty)) {
       toast.error("رصيد المستودع لا يكفي للكمية والوحدة المختارتين");
       return;
     }

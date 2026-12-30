@@ -60,10 +60,7 @@ export function LoyaltyDormancyPanel({
     void loadHistory();
   }, [loadHistory]);
 
-  const customerById = useMemo(
-    () => new Map(customers.map((c) => [c.id, c])),
-    [customers],
-  );
+  const customerById = useMemo(() => new Map(customers.map((c) => [c.id, c])), [customers]);
 
   const { dormant, vip } = useMemo(
     () =>
@@ -144,13 +141,19 @@ export function LoyaltyDormancyPanel({
             disabled={loading}
             aria-label="تحديث بيانات الولاء"
           >
-            {loading ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+            {loading ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <RefreshCw className="size-4" />
+            )}
           </Button>
         </div>
       </div>
 
       {loading ? (
-        <div className="p-6 text-center text-xs text-muted-foreground">جارٍ تحليل سجل المشتريات…</div>
+        <div className="p-6 text-center text-xs text-muted-foreground">
+          جارٍ تحليل سجل المشتريات…
+        </div>
       ) : displayed.length === 0 ? (
         <div className="p-6 text-center text-xs text-muted-foreground">
           {view === "dormant"
@@ -186,11 +189,7 @@ export function LoyaltyDormancyPanel({
                       <>
                         {" "}
                         · آخر شراء قبل{" "}
-                        <strong
-                          className={
-                            item.isDormant ? "text-destructive" : "text-foreground"
-                          }
-                        >
+                        <strong className={item.isDormant ? "text-destructive" : "text-foreground"}>
                           {item.daysSinceLastPurchase} يوم
                         </strong>
                       </>

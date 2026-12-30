@@ -66,7 +66,9 @@ export function CashierAuditPanel() {
           .limit(500),
         can("admin")
           ? supabase.from("profiles").select("id,full_name,username").limit(200)
-          : Promise.resolve({ data: [] as Array<{ id: string; full_name: string | null; username: string }> }),
+          : Promise.resolve({
+              data: [] as Array<{ id: string; full_name: string | null; username: string }>,
+            }),
       ]);
 
       setInvoices(invRes.data ?? []);
@@ -103,7 +105,10 @@ export function CashierAuditPanel() {
   );
 
   return (
-    <section className="space-y-4 rounded-xl border border-border bg-card p-5 shadow-card" dir="rtl">
+    <section
+      className="space-y-4 rounded-xl border border-border bg-card p-5 shadow-card"
+      dir="rtl"
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 text-base font-bold text-foreground">
@@ -111,7 +116,8 @@ export function CashierAuditPanel() {
             أداء الكاشيرين ومراجعة فروقات الورديات
           </h2>
           <p className="text-xs text-muted-foreground">
-            مقارنة صافي المبيعات والمرتجعات وفروقات الصندوق لكل مستخدم من {range.from} إلى {range.to}
+            مقارنة صافي المبيعات والمرتجعات وفروقات الصندوق لكل مستخدم من {range.from} إلى{" "}
+            {range.to}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -147,7 +153,11 @@ export function CashierAuditPanel() {
             disabled={loading}
             aria-label="تحديث أداء الكاشيرين"
           >
-            {loading ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+            {loading ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <RefreshCw className="size-4" />
+            )}
           </Button>
         </div>
       </div>
@@ -214,8 +224,15 @@ export function CashierAuditPanel() {
                   <td className="font-semibold text-foreground">{row.operatorLabel}</td>
                   <td className="text-center">{row.invoiceCount}</td>
                   <td className="text-end">{formatMoney(row.averageTicket)}</td>
-                  <td className={cn("text-end", row.returnsTotal > 0 ? "text-warning-foreground" : "text-muted-foreground")}>
-                    {row.returnCount > 0 ? `${formatMoney(row.returnsTotal)} (${row.returnCount})` : "—"}
+                  <td
+                    className={cn(
+                      "text-end",
+                      row.returnsTotal > 0 ? "text-warning-foreground" : "text-muted-foreground",
+                    )}
+                  >
+                    {row.returnCount > 0
+                      ? `${formatMoney(row.returnsTotal)} (${row.returnCount})`
+                      : "—"}
                   </td>
                   <td className="text-end font-bold text-primary">{formatMoney(row.netSales)}</td>
                   <td className="text-center">{row.shiftCount}</td>
@@ -231,7 +248,9 @@ export function CashierAuditPanel() {
                       <span className="inline-flex items-center gap-1 font-bold text-destructive">
                         <AlertTriangle className="size-3.5" />
                         <span dir="ltr">{formatMoney(row.totalVarianceYer)}</span>
-                        <span className="text-[10px] font-normal">({row.discrepancyShifts} وردية)</span>
+                        <span className="text-[10px] font-normal">
+                          ({row.discrepancyShifts} وردية)
+                        </span>
                       </span>
                     )}
                   </td>

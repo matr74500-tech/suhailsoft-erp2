@@ -29,6 +29,7 @@ import { BarcodeScanner } from "@/components/BarcodeScanner";
 import { ProductDialog } from "@/components/ProductDialog";
 import { QuickProductEntryDialog } from "@/components/stocktake/QuickProductEntryDialog";
 import { StocktakeMergeDialog } from "@/components/stocktake/StocktakeMergeDialog";
+import { useCatalogSettings } from "@/lib/catalog-settings";
 import { useInventory, type Product } from "@/hooks/use-inventory";
 import { countDiff, findByCode } from "@/lib/inventory-utils";
 import { formatMoney } from "@/lib/money";
@@ -103,6 +104,7 @@ function StocktakePage() {
   const { canAction, canField, session, username } = useAuth();
   const { products, warehouses, qty, categories, units, fields, settings, reload } = useInventory();
   const { confirmAction, confirmDialog } = useConfirmDialog();
+  const { settings: catalogSettings } = useCatalogSettings(session?.user.id);
   const draftStorageKey = `stocktake_drafts_v1:${session?.user.id ?? "anon"}`;
 
   const [wh, setWh] = useState<string>("");
@@ -348,7 +350,13 @@ function StocktakePage() {
       if (soundEnabled) playScanBeep("error");
       setUnknownBarcode(code);
       scannedRef.current = null;
-      toast.error("الباركود غير مسجّل — يمكنك إضافته سريعاً من الشريط العلوي");
+      if (catalogSettings.autoOpenNewProductOnUnknownBarcode && canAction("inventory.create")) {
+        setQuickBarcode(code);
+        setQuickOpen(true);
+        toast.info(`الباركود ${code} غير مسجّل — تم فتح نافذة الإضافة السريعة تلقائياً`);
+      } else {
+        toast.error("الباركود غير مسجّل — يمكنك إضافته سريعاً من الشريط العلوي");
+      }
       return;
     }
     setUnknownBarcode(null);
@@ -358,7 +366,8 @@ function StocktakePage() {
     setDrafts((d) => {
       const current = d[found.id];
       let next: string;
-      if (fastCount || isRepeat) {
+      const shouldAutoInc = catalogSettings.autoIncreaseScannedQty || fastCount || isRepeat;
+      if (shouldAutoInc) {
         if (current !== undefined && current !== "") {
           next = String((Number(current) || 0) + 1);
         } else {
@@ -372,7 +381,7 @@ function StocktakePage() {
       return { ...d, [found.id]: next };
     });
     if (soundEnabled) playScanBeep(isRepeat ? "repeat" : "ok");
-    if (!fastCount) {
+    if (!fastCount && !catalogSettings.autoIncreaseScannedQty) {
       requestAnimationFrame(() => quantityRefs.current[found.id]?.focus());
     }
   }

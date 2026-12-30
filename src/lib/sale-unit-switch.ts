@@ -91,10 +91,7 @@ export function cycleLineUnit(
   }
   const currentIdx = options.findIndex((u) => u.name === currentUnitName);
   const step = direction === "prev" ? -1 : 1;
-  const nextIdx =
-    currentIdx === -1
-      ? 0
-      : (currentIdx + step + options.length) % options.length;
+  const nextIdx = currentIdx === -1 ? 0 : (currentIdx + step + options.length) % options.length;
   const picked = options[nextIdx]!;
   return { unitName: picked.name, factor: picked.factor, options };
 }

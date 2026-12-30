@@ -46,7 +46,9 @@ describe("sale-unit-switch helpers", () => {
     expect(dozen.factor).toBe(12);
     expect(dozen.price).toBe(12000);
 
-    const customPack = resolvePriceForUnit(mockProduct, "price", "باكت", [{ name: "باكت", factor: 8 }]);
+    const customPack = resolvePriceForUnit(mockProduct, "price", "باكت", [
+      { name: "باكت", factor: 8 },
+    ]);
     expect(customPack.factor).toBe(8);
     expect(customPack.price).toBe(8000);
   });

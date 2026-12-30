@@ -23,6 +23,7 @@ import {
 import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
 import { patchCachedInventoryRow } from "@/lib/offline/inventory-cache";
 import { OptionalFeaturesPanel } from "@/components/settings/OptionalFeaturesPanel";
+import { CatalogSettingsPanel } from "@/components/settings/CatalogSettingsPanel";
 
 export const Route = createFileRoute("/settings")({
   head: () => ({
@@ -78,6 +79,7 @@ function GeneralSettings() {
             <TabsTrigger value="fields">حقول إضافية</TabsTrigger>
             <TabsTrigger value="mins">حد أدنى لكل مستودع</TabsTrigger>
             <TabsTrigger value="autoreorder">التوريد التلقائي</TabsTrigger>
+            <TabsTrigger value="catalog">الكتالوج وعروض الأسعار</TabsTrigger>
             <TabsTrigger value="optional">الميزات الاختيارية</TabsTrigger>
             {can("admin") && <TabsTrigger value="shop">بيانات المحل</TabsTrigger>}
             {can("admin") && <TabsTrigger value="currencies">العملات وسعر الصرف</TabsTrigger>}
@@ -130,6 +132,9 @@ function GeneralSettings() {
           </TabsContent>
           <TabsContent value="autoreorder">
             <AutoReorderSettings />
+          </TabsContent>
+          <TabsContent value="catalog">
+            <CatalogSettingsPanel userId={session?.user.id} />
           </TabsContent>
           <TabsContent value="optional">
             <OptionalFeaturesPanel userId={session?.user.id} />

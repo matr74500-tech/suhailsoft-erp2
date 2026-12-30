@@ -96,10 +96,7 @@ export function useAutoFocusSearch({
     event.preventDefault();
     const nextValue = `${latestValueRef.current}${event.key}`;
     latestValueRef.current = nextValue;
-    const nativeSetter = Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value",
-    )?.set;
+    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
     if (nativeSetter) {
       nativeSetter.call(input, nextValue);
     }
