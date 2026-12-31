@@ -15,6 +15,7 @@ import {
 } from "@/lib/typography";
 import {
   applyUiPreferencesToDom,
+  broadcastUiPreferences,
   detectMatchingAppearanceModel,
   hasSavedUiPreferences,
   loadUiPreferences,
@@ -97,8 +98,12 @@ export function applyUiThemeToDom(s: UiThemeSetting) {
   root.dir = s.rtl_layout ? "rtl" : "ltr";
 
   // Keep saved local customizer typography/colors/mode authoritative so DB refreshes never clobber live choices.
-  const prefs = hasSavedUiPreferences() ? loadUiPreferences() : uiThemeSettingToPreferences(s);
+  const hasLocal = hasSavedUiPreferences();
+  const prefs = hasLocal ? loadUiPreferences() : uiThemeSettingToPreferences(s);
   applyUiPreferencesToDom(prefs);
+  if (!hasLocal) {
+    broadcastUiPreferences(prefs);
+  }
 
   root.dataset["compact"] = s.compact_mode ? "true" : "false";
   if (s.compact_mode) {

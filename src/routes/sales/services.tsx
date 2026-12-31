@@ -66,6 +66,23 @@ type Listing = {
   net_yer: number;
 };
 const empty: Listing = { rows: [], count: 0, revenue_yer: 0, cost_yer: 0, net_yer: 0 };
+
+function normalizeListing(raw: unknown): Listing {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return empty;
+  const candidate = raw as Partial<Listing>;
+  const rows = Array.isArray(candidate.rows) ? candidate.rows : [];
+  const toFinite = (value: unknown) => {
+    const num = Number(value);
+    return Number.isFinite(num) ? num : 0;
+  };
+  return {
+    rows,
+    count: toFinite(candidate.count),
+    revenue_yer: toFinite(candidate.revenue_yer),
+    cost_yer: toFinite(candidate.cost_yer),
+    net_yer: toFinite(candidate.net_yer),
+  };
+}
 const filterDefaults = {
   query: "",
   date_from: "",
@@ -279,7 +296,7 @@ function ServiceLedger({
       if (isDefaultFilter) {
         cached = await readOfflineSnapshot<Listing>(userId, cacheKey);
         if (!abort.signal.aborted && cached) {
-          setData(cached);
+          setData(normalizeListing(cached));
           setIssue("");
           setLoading(false);
         }
@@ -313,7 +330,7 @@ function ServiceLedger({
             if (!cached) setData(empty);
           }
         } else {
-          const next = (result as unknown as Listing) ?? empty;
+          const next = normalizeListing(result);
           setIssue("");
           setData(next);
           if (isDefaultFilter) void writeOfflineSnapshot(userId, cacheKey, next);
@@ -584,7 +601,7 @@ function ServiceLedger({
                   {serviceLabel(SERVICE_STATUS, row.status)} ·{" "}
                   {serviceLabel(SERVICE_PAYMENTS, row.payment_method)}
                 </p>
-                {!!row.performers.length && (
+                {Array.isArray(row.performers) && row.performers.length > 0 && (
                   <p className="text-sm">المنفذون: {row.performers.join("، ")}</p>
                 )}
                 <p className="text-sm">

@@ -1190,7 +1190,7 @@ function AdminInventoryPage() {
                       <SelectContent>
                         {categories.map((c) => (
                           <SelectItem key={c.id} value={c.id}>
-                            {c.name}
+                            {c.name} {c.prefix ? `[${c.prefix}]` : ""}
                           </SelectItem>
                         ))}
                       </SelectContent>

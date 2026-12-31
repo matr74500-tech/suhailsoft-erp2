@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { Barcode, ImagePlus, Loader2, Plus, Trash2, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Barcode, ImagePlus, Loader2, Pencil, Plus, Tag, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { errorMessage } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   Select,
@@ -77,11 +78,14 @@ function ProductForm({
   fields,
 }: Props) {
   const p = product;
-  const { canField, canAction, session } = useAuth();
+  const { canField, canAction, session, can } = useAuth();
+  const isManager = Boolean(can?.("admin") || canAction("settings.manage"));
   const visibleFields = fields.filter((fd) => canField(`attribute:${fd.name}`));
   const [busy, setBusy] = useState(false);
   const initialBarcode = normalizeBarcodeScan(p?.barcode ?? barcode ?? "");
   const [code, setCode] = useState(initialBarcode);
+  const [productCode, setProductCode] = useState(p?.code ?? "");
+  const [shelf, setShelf] = useState(p?.shelf ?? "");
   const barcodeInputRef = useRef<HTMLInputElement>(null);
   const lastScannedRef = useRef<string | null>(initialBarcode || null);
 
@@ -123,6 +127,10 @@ function ProductForm({
 
   // Inline "create new" drafts.
   const [newCategory, setNewCategory] = useState("");
+  const [newCategoryPrefix, setNewCategoryPrefix] = useState("ITM");
+  const [editingCategory, setEditingCategory] = useState(false);
+  const [editCategoryName, setEditCategoryName] = useState("");
+  const [editCategoryPrefix, setEditCategoryPrefix] = useState("");
   const [newUnit, setNewUnit] = useState("");
   const [newSupplier, setNewSupplier] = useState("");
   const [newSupplierPhone, setNewSupplierPhone] = useState("");
@@ -134,6 +142,22 @@ function ProductForm({
   const canCreateCatalog = canAction("settings.manage");
   const canManageSuppliers = canAction("suppliers.manage");
   const balanceAllowed = canField("quantity") && canAction("stocktake.adjust");
+
+  const selectedCategoryObj = useMemo(
+    () => localCategories.find((c) => c.id === category) ?? null,
+    [localCategories, category],
+  );
+
+  useEffect(() => {
+    if (selectedCategoryObj) {
+      setEditCategoryName(selectedCategoryObj.name);
+      setEditCategoryPrefix(selectedCategoryObj.prefix || "ITM");
+    } else {
+      setEditCategoryName("");
+      setEditCategoryPrefix("ITM");
+      setEditingCategory(false);
+    }
+  }, [selectedCategoryObj]);
 
   useEffect(() => {
     setLocalCategories(categories);
@@ -295,13 +319,30 @@ function ProductForm({
     }
   }
 
+  function applyCategoryPrefixToCode() {
+    const prefix = (selectedCategoryObj?.prefix || "ITM").trim().toUpperCase();
+    if (!productCode.trim()) {
+      setProductCode(`${prefix}-0001`);
+    } else {
+      const trimmed = productCode.trim();
+      const match = trimmed.match(/^([A-Za-z0-9]+)[-_](.*)$/);
+      if (match) {
+        setProductCode(`${prefix}-${match[2]}`);
+      } else {
+        setProductCode(`${prefix}-${trimmed}`);
+      }
+    }
+    toast.success(`تم تطبيق بداية كود الفئة (${prefix}) على كود الصنف`);
+  }
+
   async function createCategory() {
     const name = newCategory.trim();
     if (!name) return;
+    const prefix = (newCategoryPrefix.trim() || "ITM").toUpperCase();
     setCreating("category");
     const id = crypto.randomUUID();
     const operationId = crypto.randomUUID();
-    const record = { name, prefix: "ITM" };
+    const record = { name, prefix };
     let { error } = await supabase.rpc("save_catalog_setting_offline", {
       _operation_id: operationId,
       _table: "categories",
@@ -326,10 +367,11 @@ function ProductForm({
         });
         setLocalCategories((items) => [
           ...items,
-          { id, name, prefix: "ITM", next_seq: 1, created_at: new Date().toISOString() },
+          { id, name, prefix, next_seq: 1, created_at: new Date().toISOString() },
         ]);
         setCategory(id);
         setNewCategory("");
+        setNewCategoryPrefix("ITM");
         setAddingCategory(false);
         toast.info("حُفظت الفئة على الجهاز وستُزامن عند عودة الاتصال");
         setCreating(null);
@@ -347,13 +389,73 @@ function ProductForm({
     }
     setLocalCategories((items) => [
       ...items,
-      { id, name, prefix: "ITM", next_seq: 1, created_at: new Date().toISOString() },
+      { id, name, prefix, next_seq: 1, created_at: new Date().toISOString() },
     ]);
     setCategory(id);
     setNewCategory("");
+    setNewCategoryPrefix("ITM");
     setAddingCategory(false);
     setCreating(null);
-    toast.success("تمت إضافة الفئة");
+    toast.success("تمت إضافة الفئة بنجاح");
+  }
+
+  async function updateCategory() {
+    if (!selectedCategoryObj) return;
+    const name = editCategoryName.trim();
+    if (!name) {
+      toast.error("يرجى إدخال اسم الفئة");
+      return;
+    }
+    const prefix = (editCategoryPrefix.trim() || "ITM").toUpperCase();
+    setCreating("edit_category");
+    const id = selectedCategoryObj.id;
+    const operationId = crypto.randomUUID();
+    const record = { name, prefix };
+    let { error } = await supabase.rpc("save_catalog_setting_offline", {
+      _operation_id: operationId,
+      _table: "categories",
+      _id: id,
+      _record: record,
+    });
+    if (isMissingFunction(error)) {
+      const legacy = await supabase
+        .from("categories")
+        .update(record as never)
+        .eq("id", id);
+      error = legacy.error;
+    }
+    if (error && isTransientNetworkError(error)) {
+      try {
+        await enqueueRpc({
+          id: operationId,
+          name: "save_catalog_setting_offline",
+          args: {
+            _operation_id: operationId,
+            _table: "categories",
+            _id: id,
+            _record: record as never,
+          },
+        });
+        setLocalCategories((items) => items.map((c) => (c.id === id ? { ...c, name, prefix } : c)));
+        setEditingCategory(false);
+        setCreating(null);
+        toast.info("حُفظ تعديل الفئة محلياً وسيُزامن عند عودة الاتصال");
+        return;
+      } catch (queueError) {
+        setCreating(null);
+        toast.error(queueError instanceof Error ? queueError.message : "تعذر حفظ الفئة محليًا");
+        return;
+      }
+    }
+    if (error) {
+      setCreating(null);
+      toast.error(error.code === "23505" ? "اسم الفئة أو البادئة مستخدم مسبقاً" : error.message);
+      return;
+    }
+    setLocalCategories((items) => items.map((c) => (c.id === id ? { ...c, name, prefix } : c)));
+    setEditingCategory(false);
+    setCreating(null);
+    toast.success("تم تعديل الفئة وبداية الكود بنجاح");
   }
 
   async function createUnit() {
@@ -520,7 +622,7 @@ function ProductForm({
       barcode: code.trim() || null,
       category_id: category === NONE ? null : category,
       warehouse_id: warehouse === NONE ? null : warehouse,
-      shelf: String(f.get("shelf") || "") || null,
+      shelf: shelf.trim() || null,
       unit,
       major_unit: major === NONE ? null : major,
       pack_capacity: n("pack_capacity") || 1,
@@ -536,13 +638,21 @@ function ProductForm({
       supplier: supplierLinks.length ? primarySupplierName : (p?.supplier ?? null),
       image_url: image?.startsWith("data:image/") ? (p?.image_url ?? null) : image,
       attributes: attrs,
+      ...(productCode.trim() ? { code: productCode.trim() } : {}),
+      ...(code.trim() ? { barcode: code.trim() } : {}),
     };
     const allowedRow = Object.fromEntries(
-      Object.entries(row).filter(
-        ([key]) =>
-          (key === "attributes" ? visibleFields.length > 0 : canField(key)) &&
-          (!["cost", ...PRICE_TIERS.map((t) => t.key)].includes(key) || canAction("prices.update")),
-      ),
+      Object.entries(row).filter(([key]) => {
+        if (key === "code") return isManager || canField("code");
+        if (key === "barcode") return isManager || canField("barcode");
+        if (key === "shelf") return isManager || canField("shelf");
+        if (key === "category_id") return isManager || canField("category_id");
+        if (key === "attributes") return visibleFields.length > 0;
+        return (
+          canField(key) &&
+          (!["cost", ...PRICE_TIERS.map((t) => t.key)].includes(key) || canAction("prices.update"))
+        );
+      }),
     ) as Partial<typeof row>;
     if (!p && !allowedRow.name) {
       toast.error("إضافة صنف تحتاج صلاحية الاسم");
@@ -931,15 +1041,71 @@ function ProductForm({
                   <Input name="name" required defaultValue={p?.name} />
                 </div>
               )}
-              {p && (
+              {p && (isManager || canField("code")) ? (
+                <div className="space-y-1.5 p-3 rounded-lg border bg-muted/20">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-1.5">
+                      <Label htmlFor="product-code-input" className="text-xs font-semibold">
+                        كود الصنف (الداخلي)
+                      </Label>
+                      <Badge variant="secondary" className="text-[10px] h-4 px-1.5">
+                        صلاحية المدير: تعديل متاح
+                      </Badge>
+                    </div>
+                    {selectedCategoryObj?.prefix && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-6 px-2 text-[11px] gap-1 text-primary border-primary/20 hover:bg-primary/10"
+                        onClick={applyCategoryPrefixToCode}
+                        title="تطبيق بادئة الفئة المحددة على كود الصنف"
+                      >
+                        <Tag className="size-3" />
+                        تطبيق بداية كود الفئة ({selectedCategoryObj.prefix})
+                      </Button>
+                    )}
+                  </div>
+                  <div className="flex gap-1.5">
+                    <Input
+                      id="product-code-input"
+                      dir="ltr"
+                      className="font-mono text-xs h-8 tracking-wider uppercase"
+                      value={productCode}
+                      onChange={(e) => setProductCode(e.target.value.toUpperCase())}
+                      placeholder="مثال: ELEC-0045 أو ITM-1002"
+                    />
+                    {productCode && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 px-2 text-xs text-muted-foreground hover:text-destructive"
+                        onClick={() => setProductCode("")}
+                        title="تفريغ الكود"
+                      >
+                        <X className="size-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground flex justify-between items-center">
+                    <span>
+                      الباركود الخاص للمحل (تلقائي):{" "}
+                      <b dir="ltr" className="font-mono text-foreground">
+                        {p.custom_barcode || "غير متوفر"}
+                      </b>
+                    </span>
+                  </div>
+                </div>
+              ) : p ? (
                 <div className="text-xs text-muted-foreground">
                   الكود: <b dir="ltr">{p.code}</b> · الباركود الخاص:{" "}
                   <b dir="ltr">{p.custom_barcode}</b>
                 </div>
-              )}
-              {!p && (
+              ) : (
                 <div className="text-xs text-muted-foreground">
-                  كود الصنف والباركود الخاص (628…) يتولدان تلقائياً عند الحفظ.
+                  كود الصنف والباركود الخاص (628…) يتولدان تلقائياً عند الحفظ بناءً على بداية كود
+                  الفئة ({selectedCategoryObj?.prefix || "ITM"}).
                 </div>
               )}
             </div>
@@ -958,14 +1124,24 @@ function ProductForm({
           )}
           {canField("barcode") && (
             <div className="col-span-2 space-y-1">
-              <Label htmlFor="product-manufacturer-barcode">الباركود الأساسي (المصنع)</Label>
+              <div className="flex items-center justify-between">
+                <Label htmlFor="product-manufacturer-barcode">الباركود الأساسي (المصنع)</Label>
+                {isManager && (
+                  <Badge
+                    variant="outline"
+                    className="text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-300 border-emerald-200 text-[10px] h-4"
+                  >
+                    صلاحية المدير: تعديل وحفظ متاح
+                  </Badge>
+                )}
+              </div>
               <div className="flex flex-wrap gap-2 sm:flex-nowrap">
                 <div className="relative min-w-0 flex-1">
                   <Barcode className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
                   <Input
                     id="product-manufacturer-barcode"
                     ref={barcodeInputRef}
-                    className="pr-10"
+                    className="pr-10 pl-8 font-mono text-xs sm:text-sm"
                     dir="ltr"
                     value={code}
                     onChange={(e) => {
@@ -985,7 +1161,24 @@ function ProductForm({
                         }
                       }
                     }}
+                    placeholder="مسح باركود المصنع أو إدخاله يدوياً"
                   />
+                  {code && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="absolute left-1 top-1/2 -translate-y-1/2 h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
+                      onClick={() => {
+                        setCode("");
+                        lastScannedRef.current = null;
+                        toast.info("تم تفريغ الباركود المصنعي");
+                      }}
+                      title="تفريغ الباركود"
+                    >
+                      <X className="size-3.5" />
+                    </Button>
+                  )}
                 </div>
                 <BarcodeScanner
                   onDetected={(scanned) => {
@@ -997,22 +1190,180 @@ function ProductForm({
             </div>
           )}
           {canField("category_id") && (
-            <div className="col-span-2">
-              <CreatablePick
-                label="القسم / الفئة"
-                value={category}
-                onChange={setCategory}
-                items={localCategories.map((c) => [c.id, c.name] as [string, string])}
-                allowNone
-                canCreate={canCreateCatalog}
-                adding={addingCategory}
-                onToggleAdd={() => setAddingCategory((v) => !v)}
-                draft={newCategory}
-                onDraft={setNewCategory}
-                onConfirm={createCategory}
-                busy={creating === "category"}
-                placeholder="اسم الفئة الجديدة"
-              />
+            <div className="col-span-2 space-y-2 rounded-lg border bg-card/60 p-3 shadow-xs">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <Label className="font-medium text-sm">القسم / الفئة</Label>
+                  {selectedCategoryObj?.prefix && (
+                    <Badge variant="outline" className="text-xs font-mono font-medium">
+                      بداية الكود: {selectedCategoryObj.prefix}
+                    </Badge>
+                  )}
+                </div>
+                <div className="flex items-center gap-1">
+                  {(canCreateCatalog || isManager) && selectedCategoryObj && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                      onClick={() => {
+                        setEditingCategory((v) => !v);
+                        setAddingCategory(false);
+                      }}
+                      title="تعديل اسم وبداية كود الفئة المحددة"
+                    >
+                      <Pencil className="size-3.5 ml-1" />
+                      تعديل الفئة
+                    </Button>
+                  )}
+                  {(canCreateCatalog || isManager) && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 px-2 text-xs text-primary hover:text-primary"
+                      onClick={() => {
+                        setAddingCategory((v) => !v);
+                        setEditingCategory(false);
+                      }}
+                      title="إضافة فئة جديدة مع بداية كود مخصصة"
+                    >
+                      <Plus className="size-3.5 ml-1" />
+                      فئة جديدة
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {/* Category Select Dropdown */}
+              <Select value={category} onValueChange={setCategory}>
+                <SelectTrigger className="w-full">
+                  <SelectValue placeholder="اختر الفئة" />
+                </SelectTrigger>
+                <SelectContent side="bottom">
+                  <SelectItem value={NONE}>بدون فئة</SelectItem>
+                  {localCategories.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>
+                      {c.name} — بداية الكود: [{c.prefix || "ITM"}]
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              {/* Inline Add Category Form */}
+              {addingCategory && (canCreateCatalog || isManager) && (
+                <div className="space-y-2 rounded-md border border-primary/20 bg-primary/5 p-2.5 text-xs">
+                  <div className="font-semibold text-primary">إضافة فئة جديدة مع بداية الكود</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <Label className="text-xs">اسم الفئة *</Label>
+                      <Input
+                        autoFocus
+                        value={newCategory}
+                        placeholder="مثال: إلكترونيات، عطور، حلويات"
+                        onChange={(e) => setNewCategory(e.target.value)}
+                        className="h-8 text-xs bg-background"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs">بداية الكود (البادئة) *</Label>
+                      <Input
+                        dir="ltr"
+                        value={newCategoryPrefix}
+                        placeholder="مثال: ELEC أو PRF أو ITM"
+                        onChange={(e) => setNewCategoryPrefix(e.target.value.toUpperCase())}
+                        className="h-8 text-xs font-mono uppercase bg-background"
+                        maxLength={10}
+                      />
+                    </div>
+                  </div>
+                  <div className="flex justify-end gap-2 pt-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 px-3 text-xs"
+                      onClick={() => setAddingCategory(false)}
+                      disabled={creating === "category"}
+                    >
+                      إلغاء
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="h-7 px-3 text-xs gap-1"
+                      onClick={createCategory}
+                      disabled={creating === "category" || !newCategory.trim()}
+                    >
+                      {creating === "category" ? (
+                        <Loader2 className="size-3 animate-spin" />
+                      ) : (
+                        <Plus className="size-3" />
+                      )}
+                      حفظ الفئة
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {/* Inline Edit Category Form */}
+              {editingCategory && selectedCategoryObj && (canCreateCatalog || isManager) && (
+                <div className="space-y-2 rounded-md border border-amber-500/20 bg-amber-500/5 p-2.5 text-xs">
+                  <div className="font-semibold text-amber-700 dark:text-amber-400">
+                    تعديل بيانات الفئة وبداية الكود ({selectedCategoryObj.name})
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <Label className="text-xs">اسم الفئة *</Label>
+                      <Input
+                        autoFocus
+                        value={editCategoryName}
+                        placeholder="اسم الفئة"
+                        onChange={(e) => setEditCategoryName(e.target.value)}
+                        className="h-8 text-xs bg-background"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs">بداية الكود (البادئة) *</Label>
+                      <Input
+                        dir="ltr"
+                        value={editCategoryPrefix}
+                        placeholder="مثال: ELEC أو ITM"
+                        onChange={(e) => setEditCategoryPrefix(e.target.value.toUpperCase())}
+                        className="h-8 text-xs font-mono uppercase bg-background"
+                        maxLength={10}
+                      />
+                    </div>
+                  </div>
+                  <div className="flex justify-end gap-2 pt-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 px-3 text-xs"
+                      onClick={() => setEditingCategory(false)}
+                      disabled={creating === "edit_category"}
+                    >
+                      إلغاء
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="h-7 px-3 text-xs gap-1 bg-amber-600 hover:bg-amber-700 text-white"
+                      onClick={updateCategory}
+                      disabled={creating === "edit_category" || !editCategoryName.trim()}
+                    >
+                      {creating === "edit_category" ? (
+                        <Loader2 className="size-3 animate-spin" />
+                      ) : (
+                        <Pencil className="size-3" />
+                      )}
+                      حفظ تعديل الفئة
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
           {canField("warehouse_id") && (
@@ -1025,14 +1376,56 @@ function ProductForm({
               />
             </div>
           )}
-          {canField("shelf") && (
-            <div className="col-span-2 space-y-1">
-              <Label>موقع الرف / الخزنة</Label>
-              <Input
-                name="shelf"
-                placeholder="مثال: رف A3، دولاب العرض 2"
-                defaultValue={p?.shelf ?? ""}
-              />
+          {(canField("shelf") || isManager) && (
+            <div className="col-span-2 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <Label htmlFor="product-shelf">موقع الرف / الخزنة</Label>
+                {isManager && (
+                  <Badge
+                    variant="outline"
+                    className="text-blue-700 bg-blue-50 dark:bg-blue-950/40 dark:text-blue-300 border-blue-200 text-[10px] h-4"
+                  >
+                    تعديل الرف متاح للمدير
+                  </Badge>
+                )}
+              </div>
+              <div className="relative">
+                <Input
+                  id="product-shelf"
+                  name="shelf"
+                  placeholder="مثال: رف A3، دولاب العرض 2"
+                  value={shelf}
+                  onChange={(e) => setShelf(e.target.value)}
+                  className={shelf ? "pl-8" : ""}
+                />
+                {shelf && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="absolute left-1 top-1/2 -translate-y-1/2 h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
+                    onClick={() => setShelf("")}
+                    title="تفريغ موقع الرف"
+                  >
+                    <X className="size-3.5" />
+                  </Button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <span className="text-[11px] text-muted-foreground">اقتراحات سريعة للرف:</span>
+                {["رف A1", "رف A2", "رف B1", "واجهة العرض", "المستودع الرئيسي", "خزنة 1"].map(
+                  (sugg) => (
+                    <button
+                      key={sugg}
+                      type="button"
+                      onClick={() => setShelf(sugg)}
+                      className="text-[11px] px-2 py-0.5 rounded border border-dashed border-border bg-muted/40 hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
+                    >
+                      {sugg}
+                    </button>
+                  ),
+                )}
+              </div>
             </div>
           )}
           {canField("unit") && (

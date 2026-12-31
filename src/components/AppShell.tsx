@@ -435,7 +435,7 @@ export function AppShellFn(props: AppShellProps) {
         className={cn(
           "no-print fixed inset-y-0 start-0 z-50 flex flex-col border-e border-sidebar-border bg-sidebar text-sidebar-foreground transition-transform duration-200 ease-out print:hidden",
           "w-72 max-w-[calc(100vw-2rem)] shadow-elevated",
-          navOpen ? "translate-x-0" : "ltr:-translate-x-full rtl:translate-x-full",
+          navOpen ? "translate-x-0" : "max-lg:ltr:-translate-x-full max-lg:rtl:translate-x-full",
           "lg:sticky lg:top-0 lg:z-40 lg:h-dvh lg:shrink-0 lg:translate-x-0 lg:shadow-none lg:transition-[width] lg:duration-200",
           sidebarCollapsed ? "lg:w-[68px]" : "lg:w-64",
         )}

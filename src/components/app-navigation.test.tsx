@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n-provider";
 import type { ReactNode } from "react";
@@ -177,6 +177,48 @@ describe("application navigation", () => {
         configurable: true,
         value: originalScreenWidth,
       });
+    }
+  });
+
+  it("keeps desktop RTL sidebar pinned with max-lg off-canvas transforms and exposes quick light/dark switching", async () => {
+    const { DEFAULT_UI_PREFS, UI_PREFS_STORAGE_KEY, saveAndApplyUiPreferences } =
+      await import("@/lib/appearance-prefs");
+    try {
+      saveAndApplyUiPreferences({ ...DEFAULT_UI_PREFS, themeMode: "dark", themeColor: "blue" });
+      const { container } = render(<AppShell>محتوى</AppShell>, { wrapper: I18nProvider });
+
+      const aside = container.querySelector("aside#erp-navigation");
+      expect(aside).not.toBeNull();
+      expect(aside?.className).toContain("max-lg:ltr:-translate-x-full");
+      expect(aside?.className).toContain("max-lg:rtl:translate-x-full");
+      expect(aside?.className).toContain("lg:translate-x-0");
+      expect(aside?.className).not.toMatch(/(?:^|\s)rtl:translate-x-full(?:\s|$)/);
+
+      fireEvent.click(screen.getByRole("button", { name: "تخصيص المظهر وتفضيلات العرض" }));
+      const lightBtn = screen.getByRole("button", { name: "فاتح" });
+      const darkBtn = screen.getByRole("button", { name: "داكن" });
+      expect(darkBtn).toHaveAttribute("aria-pressed", "true");
+
+      fireEvent.click(lightBtn);
+      expect(lightBtn).toHaveAttribute("aria-pressed", "true");
+      expect(document.documentElement.classList.contains("dark")).toBe(false);
+      expect(document.documentElement.getAttribute("data-theme-mode")).toBe("light");
+
+      act(() => {
+        saveAndApplyUiPreferences({
+          ...DEFAULT_UI_PREFS,
+          themeMode: "dark",
+          themeColor: "violet",
+        });
+      });
+      expect(screen.getByRole("button", { name: "داكن" })).toHaveAttribute("aria-pressed", "true");
+      expect(document.documentElement.getAttribute("data-theme-color")).toBe("violet");
+    } finally {
+      localStorage.removeItem(UI_PREFS_STORAGE_KEY);
+      document.documentElement.classList.remove("dark");
+      document.documentElement.removeAttribute("data-theme-color");
+      document.documentElement.removeAttribute("data-theme-mode");
+      document.documentElement.removeAttribute("data-table-density");
     }
   });
 });

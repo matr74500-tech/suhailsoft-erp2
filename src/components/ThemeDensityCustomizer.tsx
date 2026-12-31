@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Palette,
   Check,
@@ -36,7 +36,7 @@ import {
   detectMatchingAppearanceModel,
   loadUiPreferences,
   resolveIsDark,
-  saveUiPreferences,
+  saveAndApplyUiPreferences,
   systemPrefersDark,
   type TableDensity,
   type ThemeColor,
@@ -51,41 +51,46 @@ type CustomizerTab = "models" | "typography" | "appearance";
 export function ThemeDensityCustomizer() {
   const { dir } = useTranslation();
   const [prefs, setPrefs] = useState<UiPreferences>(loadUiPreferences);
+  const prefsRef = useRef<UiPreferences>(prefs);
+  prefsRef.current = prefs;
+  const selfBroadcastingRef = useRef(false);
   const [open, setOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<CustomizerTab>("models");
 
   const commitPrefs = useCallback(
     (updater: UiPreferences | ((prev: UiPreferences) => UiPreferences)) => {
-      setPrefs((prev) => {
-        const nextRaw = typeof updater === "function" ? updater(prev) : updater;
-        const next: UiPreferences = {
-          ...nextRaw,
-          presetId: detectMatchingAppearanceModel(nextRaw),
-        };
-        saveUiPreferences(next);
-        applyUiPreferencesToDom(next);
-        return next;
-      });
+      const prev = prefsRef.current;
+      const nextRaw = typeof updater === "function" ? updater(prev) : updater;
+      const next: UiPreferences = {
+        ...nextRaw,
+        presetId: detectMatchingAppearanceModel(nextRaw),
+      };
+      prefsRef.current = next;
+      setPrefs(next);
+      selfBroadcastingRef.current = true;
+      try {
+        saveAndApplyUiPreferences(next);
+      } finally {
+        selfBroadcastingRef.current = false;
+      }
     },
     [],
   );
 
   // Apply initial persisted preferences once on mount (in case SSR rendered defaults)
   useEffect(() => {
-    applyUiPreferencesToDom(prefs);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    applyUiPreferencesToDom(prefsRef.current);
   }, []);
 
-  // Sync if /ui_theme saves or previews changes elsewhere in the app
+  // Sync if /ui_theme or DB theme loader updates preferences elsewhere in the app
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onExternal = (event: Event) => {
+      if (selfBroadcastingRef.current) return;
       const detail = (event as CustomEvent<UiPreferences>).detail;
-      if (detail) {
-        setPrefs(detail);
-      } else {
-        setPrefs(loadUiPreferences());
-      }
+      const next = detail ?? loadUiPreferences();
+      prefsRef.current = next;
+      setPrefs(next);
     };
     window.addEventListener(UI_PREFS_EVENT, onExternal);
     return () => window.removeEventListener(UI_PREFS_EVENT, onExternal);
@@ -174,6 +179,39 @@ export function ThemeDensityCustomizer() {
             <RotateCcw className="size-3" aria-hidden="true" />
             <span>افتراضي</span>
           </button>
+        </div>
+
+        {/* Quick Mode Switcher — always 1-click accessible regardless of active tab */}
+        <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/25 px-3.5 py-2">
+          <span className="shrink-0 text-[11px] font-semibold text-muted-foreground">
+            وضع العرض
+          </span>
+          <div className="grid grid-cols-3 gap-1">
+            {modes.map((m) => {
+              const Icon = m.icon;
+              const active = prefs.themeMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    commitPrefs((p) => ({ ...p, themeMode: m.id }));
+                    toast.success(`تم تفعيل الوضع: ${m.label}`);
+                  }}
+                  className={cn(
+                    "inline-flex min-h-7 items-center justify-center gap-1 rounded-md border px-2 text-[11px] font-semibold transition-colors",
+                    active
+                      ? "border-primary bg-primary text-primary-foreground shadow-xs"
+                      : "border-border bg-card text-foreground hover:bg-muted/60",
+                  )}
+                >
+                  <Icon className="size-3 shrink-0" aria-hidden="true" />
+                  <span>{m.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Navigation Tabs */}
@@ -464,38 +502,6 @@ export function ThemeDensityCustomizer() {
           {activeTab === "appearance" && (
             <div className="space-y-4">
               <div className="space-y-2">
-                <span className="block text-[11px] font-semibold text-muted-foreground">
-                  وضع العرض
-                </span>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {modes.map((m) => {
-                    const Icon = m.icon;
-                    const active = prefs.themeMode === m.id;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => {
-                          commitPrefs((p) => ({ ...p, themeMode: m.id }));
-                          toast.success(`تم تفعيل الوضع: ${m.label}`);
-                        }}
-                        className={cn(
-                          "flex min-h-9 items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-center transition-colors",
-                          active
-                            ? "border-primary bg-primary/10 font-bold text-primary"
-                            : "border-border bg-card text-foreground hover:bg-muted/50",
-                        )}
-                      >
-                        <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-                        <span>{m.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="space-y-2 border-t border-border pt-3">
                 <span className="block text-[11px] font-semibold text-muted-foreground">
                   لون الهوية البصرية
                 </span>
