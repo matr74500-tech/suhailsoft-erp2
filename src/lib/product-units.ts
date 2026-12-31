@@ -5,6 +5,7 @@ export const FIXED_UNITS = [
   { name: "نص درزن", factor: 6 },
   { name: "شدة", factor: 10 },
   { name: "درزن", factor: 12 },
+  { name: "باكت صغير", factor: 10 },
 ] as const;
 
 export type SaleUnit = { name: string; factor: number };
