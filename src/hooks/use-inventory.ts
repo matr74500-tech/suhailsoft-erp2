@@ -8,6 +8,7 @@ import { useAuth } from "@/lib/use-auth";
 import { InventoryContext } from "./inventory-context";
 import { toast } from "sonner";
 import { peekInventorySnapshot, saveInventorySnapshot } from "@/lib/offline/inventory-cache";
+import { mergeSystemUnits } from "@/lib/product-units";
 
 export type Product = Tables<"products">;
 export type Warehouse = Tables<"warehouses">;
@@ -279,13 +280,15 @@ export function useInventoryData(active: boolean) {
     [categories],
   );
 
+  const mergedUnits = useMemo(() => mergeSystemUnits(units) as Unit[], [units]);
+
   return {
     products,
     warehouses,
     stock,
     reorders,
     categories,
-    units,
+    units: mergedUnits,
     fields,
     settings,
     minimums,

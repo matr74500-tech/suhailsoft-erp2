@@ -48,6 +48,8 @@ import { formatMoney } from "@/lib/money";
 import { useAuth } from "@/lib/use-auth";
 import { useAutoFocusSearch } from "@/hooks/use-auto-focus-search";
 import { findByCode, PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
+import { SaleLineUnitPicker } from "@/components/sales/SaleLineUnitPicker";
+import { resolvePriceForUnit } from "@/lib/sale-unit-switch";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { enqueueRpc } from "@/lib/offline/rpc-queue";
@@ -875,7 +877,28 @@ function SalesReturnsPage() {
                                   <div className="text-xs text-muted-foreground">{item.note}</div>
                                 )}
                               </TableCell>
-                              <TableCell>{item.unitName}</TableCell>
+                              <TableCell className="min-w-28">
+                                {item.originalLineId ? (
+                                  <span>{item.unitName}</span>
+                                ) : (
+                                  <SaleLineUnitPicker
+                                    compact
+                                    product={item.product}
+                                    unitName={item.unitName}
+                                    onSelectUnit={(nextUnit) => {
+                                      const resolved = resolvePriceForUnit(
+                                        item.product,
+                                        item.tier,
+                                        nextUnit,
+                                      );
+                                      updateLine(item.id, {
+                                        unitName: resolved.unitName,
+                                        price: resolved.price,
+                                      });
+                                    }}
+                                  />
+                                )}
+                              </TableCell>
                               <TableCell>
                                 <Input
                                   type="number"

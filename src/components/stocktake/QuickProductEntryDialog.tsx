@@ -25,6 +25,7 @@ import { dedupeDoubleBarcode, normalizeBarcodeScan } from "@/lib/barcode-dedupe"
 import { sendOrQueueRpc } from "@/lib/offline/rpc-queue";
 import { useAuth } from "@/lib/use-auth";
 import { errorMessage } from "@/lib/utils";
+import { FIXED_UNITS, mergeSystemUnits } from "@/lib/product-units";
 
 const NONE = "__none";
 
@@ -56,7 +57,8 @@ export function QuickProductEntryDialog({
   // Sticky defaults kept across consecutive items
   const [categoryId, setCategoryId] = useState(categories[0]?.id ?? NONE);
   const [warehouseId, setWarehouseId] = useState(defaultWarehouseId ?? warehouses[0]?.id ?? NONE);
-  const [unit, setUnit] = useState(units[0]?.name ?? "حبة");
+  const systemUnits = mergeSystemUnits(units);
+  const [unit, setUnit] = useState<string>(FIXED_UNITS[0].name);
   const [lockShelf, setLockShelf] = useState(true);
   const [shelf, setShelf] = useState("");
 
@@ -267,13 +269,12 @@ export function QuickProductEntryDialog({
                         <SelectValue placeholder="الوحدة" />
                       </SelectTrigger>
                       <SelectContent>
-                        {(units.length ? units.map((u) => u.name) : ["حبة", "كرتون", "علبة"]).map(
-                          (uName) => (
-                            <SelectItem key={uName} value={uName}>
-                              {uName}
-                            </SelectItem>
-                          ),
-                        )}
+                        {systemUnits.map((u) => (
+                          <SelectItem key={u.name} value={u.name}>
+                            {u.name}
+                            {Number(u.factor) > 1 ? ` (${Number(u.factor)})` : ""}
+                          </SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
                   </div>

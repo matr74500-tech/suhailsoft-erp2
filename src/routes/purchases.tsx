@@ -34,7 +34,8 @@ import { savePendingAttachments, type PendingAttachment } from "@/lib/document-a
 import { useInventory, type Product } from "@/hooks/use-inventory";
 import { useOptionalFeatures } from "@/lib/optional-features";
 import { matchesSearch } from "@/lib/arabic";
-import { findByCode, num, readSheet, str, toBaseQty } from "@/lib/inventory-utils";
+import { findByCode, num, readSheet, str } from "@/lib/inventory-utils";
+import { unitFactor, unitsForProduct } from "@/lib/product-units";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { sendOrQueueRpc } from "@/lib/offline/rpc-queue";
@@ -115,7 +116,7 @@ export const Route = createFileRoute("/purchases")({
 type Line = {
   product: Product;
   qty: number;
-  unit: "base" | "major";
+  unit: string;
   cost: number;
   price: string;
   wholesale: string;
@@ -258,7 +259,14 @@ function PurchasesPage() {
       if (i >= 0) return ls.map((l, j) => (j === i ? { ...l, qty: l.qty + qty } : l));
       return [
         ...ls,
-        { product: p, qty, unit: "base", cost: cost ?? Number(p.cost), price, wholesale },
+        {
+          product: p,
+          qty,
+          unit: p.unit || "حبة",
+          cost: cost ?? Number(p.cost),
+          price,
+          wholesale,
+        },
       ];
     });
     setQ("");
@@ -283,7 +291,7 @@ function PurchasesPage() {
         {
           product: match,
           qty: 1,
-          unit: "base",
+          unit: match.unit || "حبة",
           cost: Number(match.cost),
           price: "",
           wholesale: "",
@@ -324,7 +332,7 @@ function PurchasesPage() {
         built.push({
           product: prod,
           qty: Number(item.quantity || 1),
-          unit: "base",
+          unit: prod.unit || "حبة",
           cost: canField("cost") ? Number(item.unit_cost || prod.cost) : Number(prod.cost),
           price: "",
           wholesale: "",
@@ -506,8 +514,8 @@ function PurchasesPage() {
     if (fileRef.current) fileRef.current.value = "";
   }
 
-  const baseCost = (l: Line) =>
-    l.unit === "major" ? l.cost / (Number(l.product.pack_capacity) || 1) : l.cost;
+  const lineFactor = (l: Line) => unitFactor(l.product, l.unit);
+  const baseCost = (l: Line) => l.cost / lineFactor(l);
   const total = lines.reduce((a, l) => a + l.qty * l.cost, 0);
 
   async function post() {
@@ -531,7 +539,7 @@ ${priceChanges.join("\n")}`);
     setBusy(true);
     const items = lines.map((l) => ({
       product_id: l.product.id,
-      qty: toBaseQty(l.qty, l.unit, Number(l.product.pack_capacity)),
+      qty: Math.round(l.qty * lineFactor(l) * 1000) / 1000,
       cost: Math.round(baseCost(l) * 1000) / 1000,
       price: canAction("prices.update") && canField("price") ? l.price : "",
       price_wholesale: canAction("prices.update") && canField("price_wholesale") ? l.wholesale : "",
@@ -808,18 +816,37 @@ ${priceChanges.join("\n")}`);
                     <td className="p-1.5">
                       <Select
                         value={l.unit}
-                        onValueChange={(v) => update(i, { unit: v as "base" | "major" })}
+                        onValueChange={(nextUnit) => {
+                          const prevFactor = unitFactor(l.product, l.unit);
+                          const nextFactor = unitFactor(l.product, nextUnit);
+                          const unitBaseCost = prevFactor > 0 ? l.cost / prevFactor : l.cost;
+                          update(i, {
+                            unit: nextUnit,
+                            cost: Math.round(unitBaseCost * nextFactor * 100) / 100,
+                          });
+                        }}
                       >
-                        <SelectTrigger className="w-28 h-9">
+                        <SelectTrigger
+                          className="w-32 h-9"
+                          aria-label={`وحدة شراء ${l.product.name}`}
+                        >
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="base">{l.product.unit}</SelectItem>
-                          {l.product.major_unit && (
-                            <SelectItem value="major">
-                              {l.product.major_unit} ({Number(l.product.pack_capacity)})
-                            </SelectItem>
-                          )}
+                          {(() => {
+                            const standard = unitsForProduct(l.product);
+                            const baseName = (l.product.unit ?? "").trim();
+                            const opts =
+                              baseName && !standard.some((u) => u.name === baseName)
+                                ? [{ name: baseName, factor: 1 }, ...standard]
+                                : standard;
+                            return opts.map((u) => (
+                              <SelectItem key={u.name} value={u.name}>
+                                {u.name}
+                                {u.factor !== 1 ? ` (×${u.factor})` : ""}
+                              </SelectItem>
+                            ));
+                          })()}
                         </SelectContent>
                       </Select>
                     </td>

@@ -1,5 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Barcode, ImagePlus, Loader2, Pencil, Plus, Tag, Trash2, X } from "lucide-react";
+import {
+  Barcode,
+  ChevronDown,
+  ChevronUp,
+  ImagePlus,
+  Loader2,
+  Minus,
+  Pencil,
+  Plus,
+  Printer,
+  RotateCcw,
+  Tag,
+  Trash2,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 import { errorMessage } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
@@ -8,7 +22,6 @@ import { ContactPickerButton } from "@/components/ContactPickerButton";
 import { dedupeDoubleBarcode, normalizeBarcodeScan } from "@/lib/barcode-dedupe";
 import { isCapturableSearchKey, isEditableElement } from "@/lib/keyboard-capture";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -26,13 +39,31 @@ import { useAuth } from "@/lib/use-auth";
 import { PRICE_TIERS, fileToDataUrl } from "@/lib/inventory-utils";
 import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
 import { uploadProductImage } from "@/lib/offline/product-image";
-import { generateAiProductIllustration } from "@/lib/catalog-settings";
+import {
+  BARCODE_PRINT_LAYOUTS,
+  MAX_LABEL_COUNT,
+  MIN_LABEL_COUNT,
+  buildDirectBarcodeLabelsHtml,
+  clampLabelCount,
+  getBarcodeSheetCount,
+  renderBarcodeSvgMarkup,
+  resolvePrintableProductCode,
+  type BarcodePrintLayout,
+} from "@/lib/barcode-print";
+import { silentPrintHtmlInIframe } from "@/lib/direct-print";
+import {
+  FIXED_UNITS,
+  calculateAllUnitBalances,
+  isSystemUnitName,
+  unitsForProduct,
+} from "@/lib/product-units";
 
 type Supplier = Tables<"suppliers">;
 type ProductUnit = Tables<"product_units">;
 type ProductSupplier = Tables<"product_suppliers">;
 
 const NONE = "__none";
+const ALL_WAREHOUSES = "__all";
 
 type Props = {
   open: boolean;
@@ -53,6 +84,19 @@ const isMissingFunction = (error: { code?: string } | null) =>
   !!error && (error.code === "42883" || error.code === "PGRST202");
 
 export function ProductDialog(props: Props) {
+  const [autoLoadedProduct, setAutoLoadedProduct] = useState<Product | null>(null);
+
+  useEffect(() => {
+    if (!props.open) setAutoLoadedProduct(null);
+  }, [props.open]);
+
+  useEffect(() => {
+    setAutoLoadedProduct(null);
+  }, [props.product?.id]);
+
+  const effectiveProduct = props.product ?? autoLoadedProduct;
+  const isAutoLoaded = !props.product && Boolean(autoLoadedProduct);
+
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent
@@ -60,13 +104,28 @@ export function ProductDialog(props: Props) {
         className="flex max-w-2xl max-h-[min(88dvh,calc(100dvh-1.5rem))] flex-col gap-0 overflow-hidden p-0"
       >
         <DialogHeader className="shrink-0 px-4 pt-4 pb-3 sm:px-5">
-          <DialogTitle>{props.product ? "تعديل صنف" : "صنف جديد"}</DialogTitle>
+          <DialogTitle>{effectiveProduct ? "تعديل صنف" : "صنف جديد"}</DialogTitle>
         </DialogHeader>
-        {props.open && <ProductForm key={props.product?.id ?? props.barcode ?? "new"} {...props} />}
+        {props.open && (
+          <ProductForm
+            key={effectiveProduct?.id ?? props.barcode ?? "new"}
+            {...props}
+            product={effectiveProduct}
+            isAutoLoaded={isAutoLoaded}
+            onExistingProductFound={setAutoLoadedProduct}
+            onResetToNew={() => setAutoLoadedProduct(null)}
+          />
+        )}
       </DialogContent>
     </Dialog>
   );
 }
+
+type ProductFormProps = Props & {
+  isAutoLoaded?: boolean;
+  onExistingProductFound?: (found: Product) => void;
+  onResetToNew?: () => void;
+};
 
 function ProductForm({
   onOpenChange,
@@ -76,7 +135,10 @@ function ProductForm({
   warehouses,
   units,
   fields,
-}: Props) {
+  isAutoLoaded = false,
+  onExistingProductFound,
+  onResetToNew,
+}: ProductFormProps) {
   const p = product;
   const { canField, canAction, session, can } = useAuth();
   const isManager = Boolean(can?.("admin") || canAction("settings.manage"));
@@ -88,26 +150,82 @@ function ProductForm({
   const [shelf, setShelf] = useState(p?.shelf ?? "");
   const barcodeInputRef = useRef<HTMLInputElement>(null);
   const lastScannedRef = useRef<string | null>(initialBarcode || null);
+  const lookupSeqRef = useRef(0);
 
-  const applyScannedBarcode = useCallback((raw: string) => {
-    const clean = dedupeDoubleBarcode(raw, lastScannedRef.current);
-    if (!clean) return false;
-    const isRepeat = lastScannedRef.current === clean;
-    lastScannedRef.current = clean;
-    setCode(clean);
-    if (isRepeat) {
-      toast.info("تم مسح هذا الباركود مسبقاً؛ بقي الكود مسجلاً مرة واحدة");
+  const lookupExistingProductByBarcode = useCallback(
+    async (rawCode: string) => {
+      if (p || !onExistingProductFound) return false;
+      const trimmed = rawCode.trim();
+      if (!trimmed) return false;
+      const safe = trimmed.replace(/[(),'"\\]/g, "");
+      if (!safe) return false;
+      const seq = ++lookupSeqRef.current;
+      try {
+        const query = supabase.from("visible_products").select("*");
+        if (typeof (query as { or?: unknown }).or !== "function") return false;
+        const orResult = (
+          query as unknown as {
+            or: (filter: string) => {
+              limit?: (n: number) => PromiseLike<{ data?: unknown[] | null; error?: unknown }>;
+              then?: PromiseLike<{ data?: unknown[] | null; error?: unknown }>["then"];
+            };
+          }
+        ).or(`barcode.eq.${safe},custom_barcode.eq.${safe},code.eq.${safe}`);
+        const res = typeof orResult.limit === "function" ? await orResult.limit(1) : await orResult;
+        if (seq !== lookupSeqRef.current) return false;
+        if (res?.error || !Array.isArray(res?.data) || res.data.length === 0) return false;
+        const found = res.data[0] as Product | undefined;
+        if (!found || !found.id) return false;
+        onExistingProductFound(found);
+        toast.info(`تم العثور على «${found.name}» — تم تحميل بياناته تلقائياً للتعديل`);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [p, onExistingProductFound],
+  );
+
+  useEffect(() => {
+    if (!p && initialBarcode) {
+      void lookupExistingProductByBarcode(initialBarcode);
     }
-    requestAnimationFrame(() => {
-      barcodeInputRef.current?.focus();
-      barcodeInputRef.current?.select();
-    });
-    return true;
-  }, []);
+  }, [p, initialBarcode, lookupExistingProductByBarcode]);
+
+  const applyScannedBarcode = useCallback(
+    (raw: string) => {
+      const clean = dedupeDoubleBarcode(raw, lastScannedRef.current);
+      if (!clean) return false;
+      const isRepeat = lastScannedRef.current === clean;
+      lastScannedRef.current = clean;
+      setCode(clean);
+      if (!p) {
+        void lookupExistingProductByBarcode(clean);
+      }
+      if (isRepeat) {
+        toast.info("تم مسح هذا الباركود مسبقاً؛ بقي الكود مسجلاً مرة واحدة");
+      }
+      requestAnimationFrame(() => {
+        barcodeInputRef.current?.focus();
+        barcodeInputRef.current?.select();
+      });
+      return true;
+    },
+    [p, lookupExistingProductByBarcode],
+  );
+  const [productName, setProductName] = useState(p?.name ?? "");
+  const [retailPrice, setRetailPrice] = useState(p?.price ? String(p.price) : "");
+  const [printCount, setPrintCount] = useState("1");
+  const [printLayout, setPrintLayout] = useState<BarcodePrintLayout>("a4-40");
+  const printAfterSaveRef = useRef(false);
+  const [showExtraUnits, setShowExtraUnits] = useState(false);
+
   const [category, setCategory] = useState(p?.category_id ?? NONE);
-  const [warehouse, setWarehouse] = useState(p?.warehouse_id ?? NONE);
-  const [unit, setUnit] = useState(p?.unit ?? units[0]?.name ?? "حبة");
-  const [major, setMajor] = useState(p?.major_unit ?? NONE);
+  const [warehouse, setWarehouse] = useState(() => p?.warehouse_id ?? warehouses[0]?.id ?? NONE);
+  const [unit, setUnit] = useState(p?.unit ?? FIXED_UNITS[0].name);
+  const [packCapacity, setPackCapacity] = useState(
+    p?.pack_capacity && Number(p.pack_capacity) > 1 ? String(p.pack_capacity) : "",
+  );
   const [image, setImage] = useState<string | null>(p?.image_url ?? null);
   const [attrs, setAttrs] = useState<Record<string, string>>(
     (p?.attributes as Record<string, string>) ?? {},
@@ -146,6 +264,115 @@ function ProductForm({
   const selectedCategoryObj = useMemo(
     () => localCategories.find((c) => c.id === category) ?? null,
     [localCategories, category],
+  );
+
+  const effectivePackCapacity = useMemo(() => {
+    const rawPack = packCapacity.trim();
+    const parsedPack = rawPack === "" ? 0 : Number(rawPack);
+    return Number.isFinite(parsedPack) && parsedPack > 1 ? parsedPack : 0;
+  }, [packCapacity]);
+
+  useEffect(() => {
+    if (effectivePackCapacity <= 1 && (unit === "كرتون" || unit === "نص كرتون")) {
+      setUnit(FIXED_UNITS[0].name);
+    }
+  }, [effectivePackCapacity, unit]);
+
+  const entryUnitOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: { name: string; factor: number }[] = [];
+    for (const u of unitsForProduct({ pack_capacity: effectivePackCapacity })) {
+      if (!seen.has(u.name)) {
+        seen.add(u.name);
+        merged.push({ name: u.name, factor: u.factor });
+      }
+    }
+    for (const u of localUnits) {
+      if (!seen.has(u.name)) {
+        seen.add(u.name);
+        merged.push({ name: u.name, factor: Number(u.factor) > 0 ? Number(u.factor) : 1 });
+      }
+    }
+    for (const u of extraUnits) {
+      const name = u.unit_name.trim();
+      if (!name) continue;
+      const factor = Number(u.factor) > 0 ? Number(u.factor) : 1;
+      const idx = merged.findIndex((m) => m.name === name);
+      if (idx >= 0 && !FIXED_UNITS.some((f) => f.name === name)) {
+        merged[idx] = { name, factor };
+      } else if (idx === -1) {
+        seen.add(name);
+        merged.push({ name, factor });
+      }
+    }
+    return merged;
+  }, [effectivePackCapacity, localUnits, extraUnits]);
+
+  const mergedUnitOptions = entryUnitOptions;
+
+  const entryUnitFactor = useMemo(
+    () => entryUnitOptions.find((u) => u.name === unit)?.factor ?? 1,
+    [entryUnitOptions, unit],
+  );
+
+  const visibleOpeningWarehouses = useMemo(() => {
+    if (p || !balanceAllowed || warehouses.length === 0) return [];
+    if (warehouse === ALL_WAREHOUSES) return warehouses;
+    if (warehouse === NONE) return [];
+    return warehouses.filter((w) => w.id === warehouse);
+  }, [p, balanceAllowed, warehouses, warehouse]);
+
+  const selectedWarehouseName = useMemo(
+    () => warehouses.find((w) => w.id === warehouse)?.name ?? "",
+    [warehouses, warehouse],
+  );
+
+  const livePrintableCode = useMemo(
+    () =>
+      resolvePrintableProductCode({
+        custom_barcode: p?.custom_barcode,
+        barcode: code,
+        code: productCode || p?.code,
+      }),
+    [p?.custom_barcode, p?.code, code, productCode],
+  );
+
+  const printBarcodeLabels = useCallback(
+    (target: {
+      name: string;
+      custom_barcode?: string | null | undefined;
+      barcode?: string | null | undefined;
+      code?: string | null | undefined;
+      price?: number | string | null | undefined;
+    }) => {
+      const printable = resolvePrintableProductCode(target);
+      if (!printable) {
+        toast.error("لا يوجد كود قابل للطباعة — احفظ الصنف أولاً لتوليد الباركود تلقائياً");
+        return false;
+      }
+      const copies = clampLabelCount(printCount);
+      const svgOptions =
+        printLayout === "a4-65"
+          ? { height: 24, width: 1.15, fontSize: 9, showText: true }
+          : printLayout === "a4-40"
+            ? { height: 28, width: 1.35, fontSize: 10, showText: true }
+            : { height: 36, width: 1.5, fontSize: 11, showText: true };
+      const svgMarkup = renderBarcodeSvgMarkup(printable, svgOptions);
+      const html = buildDirectBarcodeLabelsHtml({
+        name: target.name || productName || p?.name || "صنف",
+        code: printable,
+        price: target.price ?? (retailPrice || p?.price),
+        count: copies,
+        svgMarkup,
+        layout: printLayout,
+      });
+      silentPrintHtmlInIframe(html);
+      const layoutLabel =
+        BARCODE_PRINT_LAYOUTS.find((l) => l.id === printLayout)?.label ?? printLayout;
+      toast.success(`تم إرسال ${copies} ملصق باركود (${layoutLabel}) للطباعة المباشرة`);
+      return true;
+    },
+    [printCount, printLayout, productName, retailPrice, p?.name, p?.price],
   );
 
   useEffect(() => {
@@ -296,7 +523,7 @@ function ProductForm({
   useEffect(() => {
     if (!p) return;
     const mapped: ExtraUnit[] = loadedProductUnits
-      .filter((u) => !u.is_base)
+      .filter((u) => !u.is_base && !isSystemUnitName(u.unit_name))
       .sort((a, b) => a.sort_order - b.sort_order)
       .map((u) => ({ unit_name: u.unit_name, factor: String(u.factor) }));
     setExtraUnits(mapped);
@@ -615,31 +842,28 @@ function ProductForm({
       supplierLinks
         .map((l) => suppliers.find((s) => s.id === l.supplier_id)?.name)
         .find((name): name is string => !!name) ?? null;
+    // Store base unit "حبة" when a multi-piece entry unit is used for a new product
+    // so downstream screens never double-multiply the already-converted opening stock.
+    const savedProductUnit = !p && entryUnitFactor > 1 ? FIXED_UNITS[0].name : unit;
+
     const row = {
-      name: String(f.get("name")).trim(),
-      description: String(f.get("description") || "") || null,
-      model_no: String(f.get("model_no") || "") || null,
-      barcode: code.trim() || null,
+      name: String(f.get("name") || "").trim(),
       category_id: category === NONE ? null : category,
-      warehouse_id: warehouse === NONE ? null : warehouse,
+      warehouse_id: warehouse === NONE || warehouse === ALL_WAREHOUSES ? null : warehouse,
       shelf: shelf.trim() || null,
-      unit,
-      major_unit: major === NONE ? null : major,
-      pack_capacity: n("pack_capacity") || 1,
+      unit: savedProductUnit,
+      pack_capacity: effectivePackCapacity,
       cost: n("cost"),
       price: f.has("price") ? n("price") : (p?.price ?? 0),
       price_special: n("price_special"),
       price_half: n("price_half"),
       price_wholesale: n("price_wholesale"),
       price_bulk: n("price_bulk"),
-      reorder_level: n("reorder_level"),
-      reorder_qty: n("reorder_qty"),
-      expiry_date: String(f.get("expiry_date") || "") || null,
       supplier: supplierLinks.length ? primarySupplierName : (p?.supplier ?? null),
       image_url: image?.startsWith("data:image/") ? (p?.image_url ?? null) : image,
       attributes: attrs,
       ...(productCode.trim() ? { code: productCode.trim() } : {}),
-      ...(code.trim() ? { barcode: code.trim() } : {}),
+      ...(p ? { barcode: code.trim() || null } : code.trim() ? { barcode: code.trim() } : {}),
     };
     const allowedRow = Object.fromEntries(
       Object.entries(row).filter(([key]) => {
@@ -658,15 +882,36 @@ function ProductForm({
       toast.error("إضافة صنف تحتاج صلاحية الاسم");
       return;
     }
-    const openingBalances = balanceAllowed
-      ? warehouses
-          .map((item) => ({
-            warehouse_id: item.id,
-            quantity: Number(stocks[item.id]?.qty || 0),
-            shelf: stocks[item.id]?.shelf?.trim() || "",
-          }))
-          .filter((item) => Number.isFinite(item.quantity) && item.quantity > 0)
-      : [];
+    const isSingleWarehouse = warehouse !== NONE && warehouse !== ALL_WAREHOUSES;
+    const openingBalances =
+      !p && balanceAllowed
+        ? visibleOpeningWarehouses
+            .map((item) => {
+              const entered = Number(stocks[item.id]?.qty || 0);
+              const calc = calculateAllUnitBalances(
+                entered,
+                unit,
+                entryUnitOptions,
+                effectivePackCapacity,
+              );
+              const resolvedShelf =
+                stocks[item.id]?.shelf?.trim() || (isSingleWarehouse ? shelf.trim() : "");
+              return {
+                warehouse_id: item.id,
+                quantity: calc.base_quantity,
+                shelf: resolvedShelf,
+                entry_unit: calc.entry_unit,
+                entry_quantity: calc.entry_quantity,
+                entry_factor: calc.entry_factor,
+                unit_balances: calc.units.map((u) => ({
+                  unit_name: u.unit_name,
+                  factor: u.factor,
+                  balance: u.balance,
+                })),
+              };
+            })
+            .filter((item) => Number.isFinite(item.quantity) && item.quantity > 0)
+        : [];
     const unitsPayload =
       canField("unit") && extraUnits.length
         ? extraUnits
@@ -715,17 +960,6 @@ function ProductForm({
     };
     const pendingImage = image?.startsWith("data:image/") ? image : null;
     const enqueueExtras = async () => {
-      if (openingBalances.some((b) => b.shelf)) {
-        await enqueueRpc({
-          id: crypto.randomUUID(),
-          name: "save_product_opening_balances_offline",
-          args: {
-            _operation_id: crypto.randomUUID(),
-            _product: productId,
-            _balances: openingBalances,
-          },
-        });
-      }
       if (shouldSaveUnits) {
         await enqueueRpc({
           id: crypto.randomUUID(),
@@ -734,6 +968,17 @@ function ProductForm({
             _operation_id: crypto.randomUUID(),
             _product: productId,
             _units: unitsPayload,
+          },
+        });
+      }
+      if (openingBalances.length > 0) {
+        await enqueueRpc({
+          id: crypto.randomUUID(),
+          name: "save_product_opening_balances_offline",
+          args: {
+            _operation_id: crypto.randomUUID(),
+            _product: productId,
+            _balances: openingBalances,
           },
         });
       }
@@ -769,8 +1014,22 @@ function ProductForm({
         });
       }
     };
-    // Persist units / suppliers / opening balances through their dedicated RPCs.
+    // Persist custom units first so opening balance server calculation includes them.
     const saveRelations = async () => {
+      if (shouldSaveUnits) {
+        const { error } = await supabase.rpc("save_product_units", {
+          _product: productId,
+          _units: unitsPayload,
+        });
+        if (error && !isMissingFunction(error)) {
+          const msg = errorMessage(error);
+          if (/isnot unique|already exists|23505|duplicate/i.test(msg)) {
+            console.warn("Product units already exist, skipping:", msg);
+          } else {
+            return `تعذر حفظ الوحدات: ${msg}`;
+          }
+        }
+      }
       if (openingBalances.length > 0) {
         const { error } = await supabase.rpc("save_product_opening_balances", {
           _product: productId,
@@ -795,20 +1054,6 @@ function ProductForm({
           }
         }
       }
-      if (shouldSaveUnits) {
-        const { error } = await supabase.rpc("save_product_units", {
-          _product: productId,
-          _units: unitsPayload,
-        });
-        if (error && !isMissingFunction(error)) {
-          const msg = errorMessage(error);
-          if (/isnot unique|already exists|23505|duplicate/i.test(msg)) {
-            console.warn("Product units already exist, skipping:", msg);
-          } else {
-            return `تعذر حفظ الوحدات: ${msg}`;
-          }
-        }
-      }
       if (shouldSaveSuppliers) {
         const { error } = await supabase.rpc("save_product_suppliers", {
           _product: productId,
@@ -826,6 +1071,9 @@ function ProductForm({
       return null;
     };
 
+    const shouldPrintAfterSave = printAfterSaveRef.current;
+    printAfterSaveRef.current = false;
+
     if (p) {
       delete allowedRow.attributes;
       const { error } = await supabase.from("products").update(allowedRow).eq("id", p.id);
@@ -839,6 +1087,15 @@ function ProductForm({
         }
         setBusy(false);
         toast.info("حُفظ تعديل الصنف وصورته على هذا الجهاز وسيُزامنان عند عودة الاتصال");
+        if (shouldPrintAfterSave) {
+          printBarcodeLabels({
+            name: String(row.name ?? p.name),
+            custom_barcode: p.custom_barcode,
+            barcode: code.trim() || null,
+            code: productCode.trim() || p.code,
+            price: Number(row.price ?? p.price ?? 0),
+          });
+        }
         onOpenChange(false);
         return;
       }
@@ -866,7 +1123,17 @@ function ProductForm({
         toast.error(relationError);
         return;
       }
+      setBusy(false);
       toast.success("تم حفظ التعديلات");
+      if (shouldPrintAfterSave) {
+        printBarcodeLabels({
+          name: String(row.name ?? p.name),
+          custom_barcode: p.custom_barcode,
+          barcode: code.trim() || null,
+          code: productCode.trim() || p.code,
+          price: Number(row.price ?? p.price ?? 0),
+        });
+      }
     } else {
       const { data, error } = await supabase
         .from("products")
@@ -883,6 +1150,14 @@ function ProductForm({
         }
         setBusy(false);
         toast.info("حُفظ الصنف وصورته على هذا الجهاز وسيُزامنان عند عودة الاتصال");
+        if (shouldPrintAfterSave) {
+          printBarcodeLabels({
+            name: String(row.name ?? ""),
+            barcode: code.trim() || null,
+            code: productCode.trim() || null,
+            price: Number(row.price ?? 0),
+          });
+        }
         onOpenChange(false);
         return;
       }
@@ -900,7 +1175,46 @@ function ProductForm({
         }
       }
       setBusy(false);
-      toast.success("تمت إضافة الصنف");
+      if (openingBalances.length > 0) {
+        const totalBase = openingBalances.reduce((acc, b) => acc + b.quantity, 0);
+        const whNames = openingBalances
+          .map((b) => warehouses.find((w) => w.id === b.warehouse_id)?.name)
+          .filter((name): name is string => Boolean(name))
+          .join("، ");
+        toast.success(
+          `تمت إضافة الصنف وحفظ الرصيد الافتتاحي (${totalBase.toLocaleString("en-US", { maximumFractionDigits: 4 })} حبة)${whNames ? ` في ${whNames}` : ""}`,
+        );
+      } else {
+        toast.success("تمت إضافة الصنف");
+      }
+      if (shouldPrintAfterSave && data) {
+        let saved = data as {
+          name?: string | null;
+          code?: string | null;
+          custom_barcode?: string | null;
+          barcode?: string | null;
+          price?: number | null;
+        };
+        try {
+          const lookup = await supabase
+            .from("visible_products")
+            .select("name, code, custom_barcode, barcode, price")
+            .eq("id", productId);
+          const fetched = Array.isArray(lookup.data) ? lookup.data[0] : null;
+          if (fetched) {
+            saved = fetched as typeof saved;
+          }
+        } catch {
+          // Fallback to insert response data if visible_products lookup is unavailable.
+        }
+        printBarcodeLabels({
+          name: saved.name ?? String(row.name ?? ""),
+          custom_barcode: saved.custom_barcode,
+          barcode: saved.barcode ?? (code.trim() || null),
+          code: saved.code ?? (productCode.trim() || null),
+          price: saved.price ?? Number(row.price ?? 0),
+        });
+      }
     }
     if (pendingImage && session?.user.id) {
       try {
@@ -948,6 +1262,25 @@ function ProductForm({
     <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5">
         <div className="grid grid-cols-2 gap-3.5 sm:gap-4">
+          {isAutoLoaded && p && (
+            <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs">
+              <span className="font-medium text-foreground">
+                تم تحميل بيانات صنف مسجّل مسبقاً ({p.name}) للتعديل.
+              </span>
+              {onResetToNew && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 gap-1 px-2.5 text-xs"
+                  onClick={onResetToNew}
+                >
+                  <RotateCcw className="size-3" />
+                  صنف جديد
+                </Button>
+              )}
+            </div>
+          )}
           <div className="col-span-2 flex gap-3 items-start">
             {canField("image_url") && (
               <div className="flex flex-col gap-2 shrink-0">
@@ -986,59 +1319,32 @@ function ProductForm({
                     </Button>
                   )}
                 </div>
-                <div className="flex flex-wrap gap-1 text-[11px]">
-                  <label className="inline-flex cursor-pointer items-center gap-1 rounded border bg-background px-1.5 py-0.5 font-medium hover:bg-muted">
-                    <span>رفع/كاميرا</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => {
-                        pickImage(e.target.files?.[0]);
-                        e.target.value = "";
-                      }}
-                    />
-                  </label>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-6 px-1.5 text-[10px]"
-                    onClick={() => {
-                      const sampleName =
-                        (document.querySelector('input[name="name"]') as HTMLInputElement)?.value ||
-                        "صنف جديد";
-                      const catObj = categories.find((c) => c.id === category);
-                      const generated = generateAiProductIllustration(
-                        sampleName,
-                        catObj?.name || "عام",
-                      );
-                      setImage(generated);
-                      toast.success("تم توليد الرسم التوضيحي بنجاح");
+                <label className="inline-flex cursor-pointer items-center justify-center rounded border bg-background px-1.5 py-0.5 text-[11px] font-medium hover:bg-muted">
+                  <span>رفع صورة</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      pickImage(e.target.files?.[0]);
+                      e.target.value = "";
                     }}
-                  >
-                    توليد ذكي
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-6 px-1.5 text-[10px]"
-                    onClick={() => {
-                      const url = prompt("أدخل رابط الصورة المباشر (URL):", image || "https://");
-                      if (url) setImage(url.trim());
-                    }}
-                  >
-                    رابط URL
-                  </Button>
-                </div>
+                  />
+                </label>
               </div>
             )}
             <div className="flex-1 space-y-2">
               {canField("name") && (
                 <div className="space-y-1">
-                  <Label>اسم الصنف *</Label>
-                  <Input name="name" required defaultValue={p?.name} />
+                  <Label htmlFor="product-name-input">اسم الصنف *</Label>
+                  <Input
+                    id="product-name-input"
+                    name="name"
+                    required
+                    placeholder="أدخل اسم الصنف"
+                    value={productName}
+                    onChange={(e) => setProductName(e.target.value)}
+                  />
                 </div>
               )}
               {p && (isManager || canField("code")) ? (
@@ -1110,18 +1416,6 @@ function ProductForm({
               )}
             </div>
           </div>
-          {canField("description") && (
-            <div className="col-span-2 space-y-1">
-              <Label>الوصف والمواصفات</Label>
-              <Textarea name="description" rows={2} defaultValue={p?.description ?? ""} />
-            </div>
-          )}
-          {canField("model_no") && (
-            <div className="col-span-2 space-y-1">
-              <Label>رقم الصنف / الموديل</Label>
-              <Input name="model_no" dir="ltr" defaultValue={p?.model_no ?? ""} />
-            </div>
-          )}
           {canField("barcode") && (
             <div className="col-span-2 space-y-1">
               <div className="flex items-center justify-between">
@@ -1157,6 +1451,7 @@ function ProductForm({
                         if (clean) {
                           lastScannedRef.current = clean;
                           setCode(clean);
+                          if (!p) void lookupExistingProductByBarcode(clean);
                           e.currentTarget.select();
                         }
                       }
@@ -1367,20 +1662,35 @@ function ProductForm({
             </div>
           )}
           {canField("warehouse_id") && (
-            <div className="col-span-2">
+            <div
+              className={canField("shelf") || isManager ? "col-span-2 sm:col-span-1" : "col-span-2"}
+            >
               <Pick
                 label="المستودع الافتراضي"
                 value={warehouse}
                 onChange={setWarehouse}
-                items={warehouses.map((w) => [w.id, w.name])}
+                items={
+                  !p && balanceAllowed && warehouses.length > 0
+                    ? [
+                        [ALL_WAREHOUSES, "كل المستودعات"],
+                        ...warehouses.map((w) => [w.id, w.name] as [string, string]),
+                      ]
+                    : warehouses.map((w) => [w.id, w.name] as [string, string])
+                }
               />
             </div>
           )}
           {(canField("shelf") || isManager) && (
-            <div className="col-span-2 space-y-1.5">
-              <div className="flex items-center justify-between">
+            <div
+              className={
+                canField("warehouse_id")
+                  ? "col-span-2 sm:col-span-1 space-y-1.5"
+                  : "col-span-2 space-y-1.5"
+              }
+            >
+              <div className="flex items-center justify-between gap-1">
                 <Label htmlFor="product-shelf">موقع الرف / الخزنة</Label>
-                {isManager && (
+                {p && isManager && (
                   <Badge
                     variant="outline"
                     className="text-blue-700 bg-blue-50 dark:bg-blue-950/40 dark:text-blue-300 border-blue-200 text-[10px] h-4"
@@ -1393,7 +1703,7 @@ function ProductForm({
                 <Input
                   id="product-shelf"
                   name="shelf"
-                  placeholder="مثال: رف A3، دولاب العرض 2"
+                  placeholder="مثال: رف A3"
                   value={shelf}
                   onChange={(e) => setShelf(e.target.value)}
                   className={shelf ? "pl-8" : ""}
@@ -1411,30 +1721,43 @@ function ProductForm({
                   </Button>
                 )}
               </div>
-              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                <span className="text-[11px] text-muted-foreground">اقتراحات سريعة للرف:</span>
-                {["رف A1", "رف A2", "رف B1", "واجهة العرض", "المستودع الرئيسي", "خزنة 1"].map(
-                  (sugg) => (
-                    <button
-                      key={sugg}
-                      type="button"
-                      onClick={() => setShelf(sugg)}
-                      className="text-[11px] px-2 py-0.5 rounded border border-dashed border-border bg-muted/40 hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
-                    >
-                      {sugg}
-                    </button>
-                  ),
-                )}
-              </div>
+              {p && (
+                <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                  {["رف A1", "رف A2", "رف B1", "واجهة العرض", "المستودع الرئيسي", "خزنة 1"].map(
+                    (sugg) => (
+                      <button
+                        key={sugg}
+                        type="button"
+                        onClick={() => setShelf(sugg)}
+                        className="text-[11px] px-2 py-0.5 rounded border border-dashed border-border bg-muted/40 hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
+                      >
+                        {sugg}
+                      </button>
+                    ),
+                  )}
+                </div>
+              )}
             </div>
           )}
           {canField("unit") && (
-            <div className="col-span-2">
+            <div
+              className={
+                canField("pack_capacity")
+                  ? "col-span-2 sm:col-span-1 space-y-1"
+                  : "col-span-2 space-y-1"
+              }
+            >
               <CreatablePick
-                label="الوحدة الأساسية"
+                label="وحدة الإدخال"
                 value={unit}
                 onChange={setUnit}
-                items={localUnits.map((u) => [u.name, u.name] as [string, string])}
+                items={entryUnitOptions.map(
+                  (u) =>
+                    [u.name, u.factor === 1 ? u.name : `${u.name} (×${u.factor})`] as [
+                      string,
+                      string,
+                    ],
+                )}
                 allowNone={false}
                 canCreate={canCreateCatalog}
                 adding={addingUnit}
@@ -1445,125 +1768,201 @@ function ProductForm({
                 busy={creating === "unit"}
                 placeholder="اسم الوحدة الجديدة"
               />
-            </div>
-          )}
-          {canField("major_unit") && (
-            <div className="col-span-2">
-              <Pick
-                label="الوحدة الكبرى"
-                value={major}
-                onChange={setMajor}
-                items={localUnits.map((u) => [u.name, u.name])}
-              />
+              {!p && entryUnitFactor > 1 && (
+                <p className="text-[11px] text-muted-foreground">
+                  سيُحوّل الرصيد الافتتاحي تلقائياً إلى الحبة (×{entryUnitFactor}) ويُحفظ الصنف بالوحدة
+                  الأساسية «حبة».
+                </p>
+              )}
             </div>
           )}
           {canField("pack_capacity") && (
-            <div className="col-span-2 space-y-1">
-              <Label>سعة العبوة (كم وحدة أساسية)</Label>
-              <Input
-                name="pack_capacity"
-                type="number"
-                min="1"
-                step="any"
-                defaultValue={p?.pack_capacity ?? 1}
-              />
+            <div
+              className={
+                canField("unit") ? "col-span-2 sm:col-span-1 space-y-1" : "col-span-2 space-y-1"
+              }
+            >
+              <Label htmlFor="product-pack-capacity">سعة الكرتون (اختياري)</Label>
+              <div className="relative">
+                <Input
+                  id="product-pack-capacity"
+                  name="pack_capacity"
+                  type="number"
+                  min="2"
+                  step="any"
+                  placeholder="بدون كرتون"
+                  value={packCapacity}
+                  onChange={(e) => setPackCapacity(e.target.value)}
+                  className={packCapacity ? "pl-8" : ""}
+                />
+                {packCapacity && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="absolute left-1 top-1/2 -translate-y-1/2 h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
+                    onClick={() => setPackCapacity("")}
+                    title="إزالة وحدة الكرتون"
+                    aria-label="إزالة وحدة الكرتون"
+                  >
+                    <X className="size-3.5" />
+                  </Button>
+                )}
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                {(() => {
+                  const trimmed = packCapacity.trim();
+                  if (!trimmed) return "اتركه فارغاً ليبقى الصنف بدون وحدة كرتون.";
+                  const val = Number(trimmed);
+                  if (Number.isFinite(val) && val > 1) {
+                    return `سيتم تفعيل: كرتون (${val}) · نص كرتون (${val / 2})`;
+                  }
+                  return "أدخل عدداً أكبر من 1 لتفعيل وحدة الكرتون أو اتركه فارغاً.";
+                })()}
+              </p>
             </div>
           )}
 
-          {/* Additional units with per-unit conversion factor (no fixed 5-unit limit). */}
+          {/* Optional product-specific custom units (collapsed by default to keep New Product clean). */}
           {canField("unit") && (
-            <div className="col-span-2 space-y-2 rounded-lg border bg-muted/40 p-3">
-              <div className="flex items-center justify-between">
-                <Label>وحدات إضافية (اختياري) — معامل التحويل لكل وحدة</Label>
-                <Button
+            <div className="col-span-2 space-y-2 rounded-lg border border-dashed bg-muted/25 p-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
                   type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setExtraUnits((list) => [...list, { unit_name: "", factor: "1" }])}
+                  onClick={() => setShowExtraUnits((v) => !v)}
+                  className="flex items-center gap-1.5 text-xs font-medium text-foreground hover:text-primary"
                 >
-                  <Plus className="size-4 ml-1" /> وحدة
-                </Button>
+                  {showExtraUnits ? (
+                    <ChevronUp className="size-3.5" />
+                  ) : (
+                    <ChevronDown className="size-3.5" />
+                  )}
+                  وحدة خاصة بالصنف (اختياري)
+                  {extraUnits.length > 0 && (
+                    <Badge variant="secondary" className="text-[10px] h-4 px-1.5">
+                      {extraUnits.length}
+                    </Badge>
+                  )}
+                </button>
+                <span className="text-[10px] text-muted-foreground">
+                  الوحدات الرسمية: {FIXED_UNITS.map((u) => `${u.name}=${u.factor}`).join(" · ")}
+                </span>
               </div>
-              {extraUnits.length === 0 && (
-                <p className="text-xs text-muted-foreground">
-                  أضف أي عدد من الوحدات (أكثر من 5) وحدّد كم وحدة أساسية تعادلها كل وحدة.
-                </p>
-              )}
-              <div className="space-y-2">
-                {extraUnits.map((row, index) => (
-                  <div key={index} className="flex items-end gap-2">
-                    <div className="flex-1 space-y-1">
-                      <Label className="text-xs">الوحدة {index + 1}</Label>
-                      <Select
-                        value={row.unit_name || NONE}
-                        onValueChange={(v) =>
-                          setExtraUnits((list) =>
-                            list.map((r, i) =>
-                              i === index ? { ...r, unit_name: v === NONE ? "" : v } : r,
-                            ),
-                          )
-                        }
-                      >
-                        <SelectTrigger className="bg-card">
-                          <SelectValue placeholder="اختر وحدة" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value={NONE}>—</SelectItem>
-                          {localUnits.map((u) => (
-                            <SelectItem key={u.name} value={u.name}>
-                              {u.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="w-32 space-y-1">
-                      <Label className="text-xs">معامل التحويل</Label>
-                      <Input
-                        type="number"
-                        min="0"
-                        step="any"
-                        className="bg-card"
-                        value={row.factor}
-                        onChange={(e) =>
-                          setExtraUnits((list) =>
-                            list.map((r, i) =>
-                              i === index ? { ...r, factor: e.target.value } : r,
-                            ),
-                          )
-                        }
-                      />
-                    </div>
+              {(showExtraUnits || extraUnits.length > 0) && (
+                <div className="space-y-2 pt-1">
+                  <div className="flex justify-end">
                     <Button
                       type="button"
-                      size="icon"
-                      variant="ghost"
-                      aria-label="حذف الوحدة"
-                      onClick={() => setExtraUnits((list) => list.filter((_, i) => i !== index))}
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs"
+                      onClick={() =>
+                        setExtraUnits((list) => [...list, { unit_name: "", factor: "1" }])
+                      }
                     >
-                      <Trash2 className="size-4" />
+                      <Plus className="size-3.5 ml-1" /> إضافة وحدة
                     </Button>
                   </div>
-                ))}
-              </div>
+                  {extraUnits.map((row, index) => (
+                    <div key={index} className="flex items-end gap-2">
+                      <div className="flex-1 space-y-1">
+                        <Label className="text-xs">الوحدة {index + 1}</Label>
+                        <Select
+                          value={row.unit_name || NONE}
+                          onValueChange={(v) =>
+                            setExtraUnits((list) =>
+                              list.map((r, i) =>
+                                i === index ? { ...r, unit_name: v === NONE ? "" : v } : r,
+                              ),
+                            )
+                          }
+                        >
+                          <SelectTrigger className="bg-card h-8 text-xs">
+                            <SelectValue placeholder="اختر وحدة" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value={NONE}>—</SelectItem>
+                            {mergedUnitOptions.map((u) => (
+                              <SelectItem key={u.name} value={u.name}>
+                                {u.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="w-28 space-y-1">
+                        <Label className="text-xs">تساوي (حبة)</Label>
+                        <Input
+                          type="number"
+                          min="0.01"
+                          step="any"
+                          className="bg-card h-8 text-xs"
+                          value={row.factor}
+                          onChange={(e) =>
+                            setExtraUnits((list) =>
+                              list.map((r, i) =>
+                                i === index ? { ...r, factor: e.target.value } : r,
+                              ),
+                            )
+                          }
+                        />
+                      </div>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className="h-8 w-8"
+                        aria-label="حذف الوحدة"
+                        onClick={() => setExtraUnits((list) => list.filter((_, i) => i !== index))}
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
           {canField("cost") && (
-            <div className="col-span-2 space-y-1">
-              <Label>تكلفة الشراء</Label>
+            <div className="col-span-2 sm:col-span-1 space-y-1">
+              <Label htmlFor="product-cost-input">تكلفة الشراء</Label>
               <Input
+                id="product-cost-input"
                 disabled={!canAction("prices.update")}
                 name="cost"
                 type="number"
                 step="0.01"
                 min="0"
+                placeholder="0"
                 defaultValue={p?.cost ?? ""}
               />
             </div>
           )}
-          <div className="col-span-2 grid grid-cols-2 sm:grid-cols-5 gap-2 rounded-lg bg-muted p-3">
-            {PRICE_TIERS.filter((t) => canField(t.key)).map((t) => (
+          <div
+            className={
+              canField("cost") ? "col-span-2 sm:col-span-1 space-y-1" : "col-span-2 space-y-1"
+            }
+          >
+            {canField("price") && (
+              <>
+                <Label htmlFor="product-retail-price">سعر البيع (تجزئة)</Label>
+                <Input
+                  id="product-retail-price"
+                  name="price"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="0"
+                  disabled={!canAction("prices.update")}
+                  value={retailPrice}
+                  onChange={(e) => setRetailPrice(e.target.value)}
+                />
+              </>
+            )}
+          </div>
+          <div className="col-span-2 grid grid-cols-2 sm:grid-cols-4 gap-2 rounded-lg bg-muted/60 p-2.5">
+            {PRICE_TIERS.filter((t) => t.key !== "price" && canField(t.key)).map((t) => (
               <div key={t.key} className="space-y-1">
                 <Label className="text-xs">{t.label}</Label>
                 <Input
@@ -1571,57 +1970,204 @@ function ProductForm({
                   type="number"
                   step="0.01"
                   min="0"
-                  className="bg-card"
+                  placeholder="0"
+                  className="bg-card h-8 text-xs"
                   disabled={!canAction("prices.update")}
                   defaultValue={p?.[t.key] ?? ""}
                 />
               </div>
             ))}
           </div>
-          {canField("reorder_level") && (
-            <div className="col-span-2 space-y-1">
-              <Label>حد الطلب (تنبيه النفاد)</Label>
-              <Input
-                name="reorder_level"
-                type="number"
-                min="0"
-                defaultValue={p?.reorder_level ?? ""}
-              />
-            </div>
-          )}
-          {canField("reorder_qty") && (
-            <div className="col-span-2 space-y-1">
-              <Label>كمية إعادة التوريد</Label>
-              <Input name="reorder_qty" type="number" min="0" defaultValue={p?.reorder_qty ?? ""} />
-            </div>
-          )}
-          {canField("expiry_date") && (
-            <div className="col-span-2 space-y-1">
-              <Label>تاريخ الانتهاء (اختياري)</Label>
-              <Input name="expiry_date" type="date" dir="ltr" defaultValue={p?.expiry_date ?? ""} />
+
+          {!p && balanceAllowed && warehouses.length > 0 && (
+            <div className="col-span-2 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Label>
+                  {warehouse === ALL_WAREHOUSES
+                    ? "الرصيد الافتتاحي في كل مستودع"
+                    : selectedWarehouseName
+                      ? `الرصيد الافتتاحي — ${selectedWarehouseName}`
+                      : "الرصيد الافتتاحي"}
+                </Label>
+                <span className="text-[11px] text-muted-foreground">
+                  وحدة الإدخال: <b className="text-foreground">{unit}</b>
+                  {entryUnitFactor > 1 ? ` (×${entryUnitFactor} حبة)` : ""}
+                </span>
+              </div>
+              {visibleOpeningWarehouses.length === 0 ? (
+                <p className="rounded-lg border border-dashed bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                  اختر مستودعاً لعرض خانة الرصيد الافتتاحي، أو اختر «كل المستودعات».
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  <div
+                    className={
+                      visibleOpeningWarehouses.length > 1
+                        ? "grid gap-2 sm:grid-cols-2"
+                        : "grid gap-2"
+                    }
+                  >
+                    {visibleOpeningWarehouses.map((item) => {
+                      const entered = Number(stocks[item.id]?.qty || 0);
+                      const calc = calculateAllUnitBalances(
+                        entered,
+                        unit,
+                        entryUnitOptions,
+                        effectivePackCapacity,
+                      );
+                      return (
+                        <div key={item.id} className="space-y-2 rounded-lg border bg-card p-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <Label
+                              htmlFor={`initial-stock-${item.id}`}
+                              className="text-xs font-semibold"
+                            >
+                              {item.name}
+                            </Label>
+                            {calc.base_quantity > 0 && (
+                              <span className="text-[11px] font-semibold text-primary">
+                                {entryUnitFactor > 1 ? `${entered} ${unit} = ` : "= "}
+                                {calc.base_quantity.toLocaleString("en-US", {
+                                  maximumFractionDigits: 4,
+                                })}{" "}
+                                حبة
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex gap-2">
+                            <Input
+                              id={`initial-stock-${item.id}`}
+                              type="number"
+                              min="0"
+                              step="any"
+                              placeholder={`الكمية (${unit})`}
+                              className="h-8 text-xs"
+                              value={stocks[item.id]?.qty ?? ""}
+                              onChange={(event) =>
+                                setStocks((values) => ({
+                                  ...values,
+                                  [item.id]: {
+                                    qty: event.target.value,
+                                    shelf: values[item.id]?.shelf ?? "",
+                                  },
+                                }))
+                              }
+                            />
+                            <Input
+                              type="text"
+                              placeholder={
+                                warehouse !== ALL_WAREHOUSES && shelf.trim()
+                                  ? `الرف (افتراضي: ${shelf.trim()})`
+                                  : "الرف (اختياري)"
+                              }
+                              className="flex-1 h-8 text-xs"
+                              value={stocks[item.id]?.shelf ?? ""}
+                              onChange={(event) =>
+                                setStocks((values) => ({
+                                  ...values,
+                                  [item.id]: {
+                                    qty: values[item.id]?.qty ?? "",
+                                    shelf: event.target.value,
+                                  },
+                                }))
+                              }
+                            />
+                          </div>
+                          {calc.base_quantity > 0 && (
+                            <div className="space-y-1.5 rounded-md border border-border/60 bg-muted/40 p-2">
+                              <div className="text-[10px] font-medium text-muted-foreground">
+                                الرصيد المحسوب تلقائياً بكل الوحدات (يُحفظ في «{item.name}»):
+                              </div>
+                              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                                {calc.units.map((u) => (
+                                  <div
+                                    key={u.unit_name}
+                                    className={`rounded border px-2 py-1 text-[11px] leading-tight ${
+                                      u.is_entry
+                                        ? "border-primary/50 bg-primary/10 text-foreground"
+                                        : "border-border/60 bg-background text-foreground"
+                                    }`}
+                                  >
+                                    <div className="truncate text-[10px] text-muted-foreground">
+                                      {u.unit_name}
+                                      {u.factor !== 1 ? ` (×${u.factor})` : ""}
+                                    </div>
+                                    <div className="font-mono font-semibold">{u.formatted}</div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {warehouse === ALL_WAREHOUSES &&
+                    (() => {
+                      const activeCalcs = visibleOpeningWarehouses
+                        .map((item) =>
+                          calculateAllUnitBalances(
+                            Number(stocks[item.id]?.qty || 0),
+                            unit,
+                            entryUnitOptions,
+                            effectivePackCapacity,
+                          ),
+                        )
+                        .filter((c) => c.base_quantity > 0);
+                      if (activeCalcs.length < 2) return null;
+                      const totalBase = activeCalcs.reduce((acc, c) => acc + c.base_quantity, 0);
+                      const totalSummary = calculateAllUnitBalances(
+                        totalBase,
+                        FIXED_UNITS[0].name,
+                        entryUnitOptions,
+                        effectivePackCapacity,
+                      );
+                      return (
+                        <div className="rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-[11px]">
+                          <div className="font-semibold text-foreground">
+                            إجمالي كل المستودعات:{" "}
+                            {totalBase.toLocaleString("en-US", { maximumFractionDigits: 4 })} حبة
+                          </div>
+                          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-muted-foreground">
+                            {totalSummary.units
+                              .filter((u) => !u.is_base)
+                              .map((u) => (
+                                <span key={u.unit_name}>
+                                  {u.unit_name}:{" "}
+                                  <b className="font-mono text-foreground">{u.formatted}</b>
+                                </span>
+                              ))}
+                          </div>
+                        </div>
+                      );
+                    })()}
+                </div>
+              )}
             </div>
           )}
 
-          {/* Multiple suppliers with priority order + inline creation. */}
+          {/* Compact optional supplier section */}
           {canField("supplier") && (
-            <div className="col-span-2 space-y-2 rounded-lg border bg-muted/40 p-3">
-              <div className="flex items-center justify-between">
-                <Label>الموردون (مصادر التوريد) — الأول هو الأساسي</Label>
-                <div className="flex gap-2">
+            <div className="col-span-2 space-y-2 rounded-lg border border-dashed bg-muted/25 p-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Label className="text-xs font-medium">المورد (اختياري)</Label>
+                <div className="flex gap-1.5">
                   {canManageSuppliers && (
                     <Button
                       type="button"
                       size="sm"
-                      variant="outline"
+                      variant="ghost"
+                      className="h-7 px-2 text-xs"
                       onClick={() => setAddingSupplier((v) => !v)}
                     >
-                      <Plus className="size-4 ml-1" /> مورد جديد
+                      <Plus className="size-3.5 ml-1" /> مورد جديد
                     </Button>
                   )}
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
+                    className="h-7 px-2 text-xs"
                     onClick={() =>
                       setSupplierLinks((links) => [
                         ...links,
@@ -1629,17 +2175,21 @@ function ProductForm({
                       ])
                     }
                   >
-                    <Plus className="size-4 ml-1" /> ربط مورد
+                    <Plus className="size-3.5 ml-1" /> ربط مورد
                   </Button>
                 </div>
               </div>
               {addingSupplier && canManageSuppliers && (
-                <div className="flex flex-wrap items-end gap-2 rounded-lg border border-border/70 bg-card p-2.5">
-                  <div className="min-w-0 flex-1 basis-40 space-y-1">
+                <div className="flex flex-wrap items-end gap-2 rounded-lg border border-border/70 bg-card p-2">
+                  <div className="min-w-0 flex-1 basis-36 space-y-1">
                     <Label className="text-xs">اسم المورد</Label>
-                    <Input value={newSupplier} onChange={(e) => setNewSupplier(e.target.value)} />
+                    <Input
+                      className="h-8 text-xs"
+                      value={newSupplier}
+                      onChange={(e) => setNewSupplier(e.target.value)}
+                    />
                   </div>
-                  <div className="min-w-0 flex-1 basis-48 space-y-1">
+                  <div className="min-w-0 flex-1 basis-44 space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <Label className="text-xs">الهاتف (اختياري)</Label>
                       <ContactPickerButton
@@ -1653,6 +2203,7 @@ function ProductForm({
                     <Input
                       type="tel"
                       dir="ltr"
+                      className="h-8 text-xs"
                       value={newSupplierPhone}
                       onChange={(e) => setNewSupplierPhone(e.target.value)}
                     />
@@ -1660,155 +2211,101 @@ function ProductForm({
                   <Button
                     type="button"
                     size="sm"
-                    className="shrink-0"
+                    className="shrink-0 h-8 text-xs"
                     disabled={creating === "supplier" || !newSupplier.trim()}
                     onClick={createSupplier}
                   >
                     {creating === "supplier" ? (
-                      <Loader2 className="size-4 animate-spin" />
+                      <Loader2 className="size-3.5 animate-spin" />
                     ) : (
                       "حفظ وربط"
                     )}
                   </Button>
                 </div>
               )}
-              {supplierLinks.length === 0 && (
-                <p className="text-xs text-muted-foreground">
-                  اربط أكثر من مورد ورتّب الأولوية؛ المورد الأول يُسجّل كمورد افتراضي للصنف.
-                </p>
-              )}
-              <div className="space-y-2">
-                {supplierLinks.map((link, index) => (
-                  <div key={index} className="flex flex-wrap items-end gap-2">
-                    <span className="w-6 text-center text-xs font-semibold text-muted-foreground">
-                      {index + 1}
-                    </span>
-                    <div className="flex-1 min-w-40 space-y-1">
-                      <Label className="text-xs">{index === 0 ? "المورد الأساسي" : "مورد"}</Label>
-                      <Select
-                        value={link.supplier_id || NONE}
-                        onValueChange={(v) =>
-                          setSupplierLinks((links) =>
-                            links.map((r, i) =>
-                              i === index ? { ...r, supplier_id: v === NONE ? "" : v } : r,
-                            ),
-                          )
+              {supplierLinks.length > 0 && (
+                <div className="space-y-2">
+                  {supplierLinks.map((link, index) => (
+                    <div key={index} className="flex flex-wrap items-end gap-2">
+                      <div className="flex-1 min-w-40 space-y-1">
+                        <Label className="text-xs">
+                          {index === 0 ? "المورد الأساسي" : `مورد ${index + 1}`}
+                        </Label>
+                        <Select
+                          value={link.supplier_id || NONE}
+                          onValueChange={(v) =>
+                            setSupplierLinks((links) =>
+                              links.map((r, i) =>
+                                i === index ? { ...r, supplier_id: v === NONE ? "" : v } : r,
+                              ),
+                            )
+                          }
+                        >
+                          <SelectTrigger className="bg-card h-8 text-xs">
+                            <SelectValue placeholder="اختر مورد" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value={NONE}>—</SelectItem>
+                            {suppliers.map((s) => (
+                              <SelectItem key={s.id} value={s.id}>
+                                {s.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="w-28 space-y-1">
+                        <Label className="text-xs">كود المورد</Label>
+                        <Input
+                          dir="ltr"
+                          className="bg-card h-8 text-xs"
+                          placeholder="SKU"
+                          value={link.supplier_sku}
+                          onChange={(e) =>
+                            setSupplierLinks((links) =>
+                              links.map((r, i) =>
+                                i === index ? { ...r, supplier_sku: e.target.value } : r,
+                              ),
+                            )
+                          }
+                        />
+                      </div>
+                      <div className="w-24 space-y-1">
+                        <Label className="text-xs">التكلفة</Label>
+                        <Input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          className="bg-card h-8 text-xs"
+                          value={link.last_cost}
+                          onChange={(e) =>
+                            setSupplierLinks((links) =>
+                              links.map((r, i) =>
+                                i === index ? { ...r, last_cost: e.target.value } : r,
+                              ),
+                            )
+                          }
+                        />
+                      </div>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className="h-8 w-8"
+                        aria-label="إزالة المورد"
+                        onClick={() =>
+                          setSupplierLinks((links) => links.filter((_, i) => i !== index))
                         }
                       >
-                        <SelectTrigger className="bg-card">
-                          <SelectValue placeholder="اختر مورد" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value={NONE}>—</SelectItem>
-                          {suppliers.map((s) => (
-                            <SelectItem key={s.id} value={s.id}>
-                              {s.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                        <Trash2 className="size-3.5" />
+                      </Button>
                     </div>
-                    <div className="w-32 space-y-1">
-                      <Label className="text-xs">كود المورد (اختياري)</Label>
-                      <Input
-                        dir="ltr"
-                        className="bg-card"
-                        placeholder="SKU"
-                        value={link.supplier_sku}
-                        onChange={(e) =>
-                          setSupplierLinks((links) =>
-                            links.map((r, i) =>
-                              i === index ? { ...r, supplier_sku: e.target.value } : r,
-                            ),
-                          )
-                        }
-                      />
-                    </div>
-                    <div className="w-32 space-y-1">
-                      <Label className="text-xs">التكلفة</Label>
-                      <Input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        className="bg-card"
-                        value={link.last_cost}
-                        onChange={(e) =>
-                          setSupplierLinks((links) =>
-                            links.map((r, i) =>
-                              i === index ? { ...r, last_cost: e.target.value } : r,
-                            ),
-                          )
-                        }
-                      />
-                    </div>
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      aria-label="إزالة المورد"
-                      onClick={() =>
-                        setSupplierLinks((links) => links.filter((_, i) => i !== index))
-                      }
-                    >
-                      <Trash2 className="size-4" />
-                    </Button>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
-          {!p && balanceAllowed && (
-            <div className="col-span-2 space-y-2">
-              <Label>الرصيد الافتتاحي في كل مستودع (مع إمكانية تحديد الرف)</Label>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {warehouses.map((item) => (
-                  <div key={item.id} className="space-y-1 rounded-lg border bg-card p-2">
-                    <Label htmlFor={`initial-stock-${item.id}`} className="text-xs">
-                      {item.name}
-                    </Label>
-                    <div className="flex gap-2">
-                      <Input
-                        id={`initial-stock-${item.id}`}
-                        type="number"
-                        min="0"
-                        step="any"
-                        placeholder="الكمية"
-                        value={stocks[item.id]?.qty ?? ""}
-                        onChange={(event) =>
-                          setStocks((values) => ({
-                            ...values,
-                            [item.id]: {
-                              qty: event.target.value,
-                              shelf: values[item.id]?.shelf ?? "",
-                            },
-                          }))
-                        }
-                      />
-                      <Input
-                        type="text"
-                        placeholder="الرف (اختياري)"
-                        className="flex-1"
-                        value={stocks[item.id]?.shelf ?? ""}
-                        onChange={(event) =>
-                          setStocks((values) => ({
-                            ...values,
-                            [item.id]: {
-                              qty: values[item.id]?.qty ?? "",
-                              shelf: event.target.value,
-                            },
-                          }))
-                        }
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                يُسجل كل رصيد افتتاحي كحركة مخزون مستقلة للمستودع المختار، ويُوزّع على الرف إن حُدد.
-              </p>
-            </div>
-          )}
           {visibleFields.map((fd) => (
             <div key={fd.id} className="col-span-2 space-y-1">
               <Label>{fd.name}</Label>
@@ -1841,17 +2338,149 @@ function ProductForm({
           ))}
         </div>
       </div>
-      <div className="shrink-0 flex justify-end gap-2 border-t border-border bg-card px-4 py-3 sm:px-5">
+
+      {/* Direct Barcode Label Print Strip */}
+      <div className="shrink-0 flex flex-col gap-2 border-t border-border bg-muted/35 px-4 py-2 sm:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Label
+              htmlFor="direct-print-label-count"
+              className="text-xs font-medium whitespace-nowrap"
+            >
+              طباعة ملصقات الكود:
+            </Label>
+            <div className="flex items-center rounded-md border bg-card">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8 rounded-e-none"
+                aria-label="إنقاص العدد"
+                onClick={() =>
+                  setPrintCount(String(Math.max(MIN_LABEL_COUNT, clampLabelCount(printCount) - 1)))
+                }
+              >
+                <Minus className="size-3.5" />
+              </Button>
+              <Input
+                id="direct-print-label-count"
+                type="number"
+                min={MIN_LABEL_COUNT}
+                max={MAX_LABEL_COUNT}
+                dir="ltr"
+                value={printCount}
+                onChange={(e) => setPrintCount(e.target.value)}
+                onBlur={() => setPrintCount(String(clampLabelCount(printCount)))}
+                className="h-8 w-14 border-0 text-center text-xs font-mono focus-visible:ring-0"
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8 rounded-s-none"
+                aria-label="زيادة العدد"
+                onClick={() =>
+                  setPrintCount(String(Math.min(MAX_LABEL_COUNT, clampLabelCount(printCount) + 1)))
+                }
+              >
+                <Plus className="size-3.5" />
+              </Button>
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              {[1, 6, 10, 12, 24, 40, 65].map((preset) => (
+                <Button
+                  key={preset}
+                  type="button"
+                  size="sm"
+                  variant={clampLabelCount(printCount) === preset ? "default" : "outline"}
+                  className="h-7 px-2 text-xs font-mono"
+                  onClick={() => setPrintCount(String(preset))}
+                >
+                  {preset}
+                </Button>
+              ))}
+            </div>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 text-xs"
+            disabled={!livePrintableCode}
+            onClick={() =>
+              printBarcodeLabels({
+                name: productName || p?.name || "صنف",
+                custom_barcode: p?.custom_barcode,
+                barcode: code.trim() || null,
+                code: productCode.trim() || p?.code,
+                price: retailPrice || p?.price,
+              })
+            }
+            title={
+              livePrintableCode
+                ? `طباعة مباشرة للكود ${livePrintableCode}`
+                : "احفظ الصنف أولاً لتوليد الباركود أو أدخل باركود المصنع"
+            }
+          >
+            <Printer className="size-3.5" />
+            طباعة مباشرة
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="حجم الورق">
+            <span className="text-muted-foreground ml-1">تنسيق الورق:</span>
+            {BARCODE_PRINT_LAYOUTS.map((layout) => (
+              <Button
+                key={layout.id}
+                type="button"
+                size="sm"
+                variant={printLayout === layout.id ? "default" : "outline"}
+                className="h-6 px-2 text-[11px]"
+                aria-pressed={printLayout === layout.id}
+                onClick={() => setPrintLayout(layout.id)}
+              >
+                {layout.label}
+              </Button>
+            ))}
+          </div>
+          {printLayout !== "thermal" && (
+            <span className="text-muted-foreground">
+              عدد الأوراق: {getBarcodeSheetCount(clampLabelCount(printCount), printLayout)} ورقة A4
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="shrink-0 flex flex-wrap justify-end gap-2 border-t border-border bg-card px-4 py-3 sm:px-5">
         <Button
           type="button"
           variant="outline"
-          className="h-11 px-6"
+          className="h-10 px-5"
           onClick={() => onOpenChange(false)}
           disabled={busy}
         >
           إلغاء
         </Button>
-        <Button type="submit" className="h-11 px-6" disabled={busy}>
+        <Button
+          type="submit"
+          variant="secondary"
+          className="h-10 gap-1.5 px-5"
+          disabled={busy}
+          onClick={() => {
+            printAfterSaveRef.current = true;
+          }}
+        >
+          {busy ? <Loader2 className="size-4 animate-spin" /> : <Printer className="size-4" />}
+          حفظ وطباعة الكود
+        </Button>
+        <Button
+          type="submit"
+          className="h-10 px-6"
+          disabled={busy}
+          onClick={() => {
+            printAfterSaveRef.current = false;
+          }}
+        >
           {busy && <Loader2 className="size-4 animate-spin" />} حفظ
         </Button>
       </div>
@@ -1876,7 +2505,7 @@ function Pick({
     <div className="space-y-1">
       <Label>{label}</Label>
       <Select value={value} onValueChange={onChange}>
-        <SelectTrigger>
+        <SelectTrigger aria-label={label}>
           <SelectValue placeholder="اختر" />
         </SelectTrigger>
         <SelectContent side="bottom">
@@ -1938,7 +2567,7 @@ function CreatablePick({
         )}
       </div>
       <Select value={value} onValueChange={onChange}>
-        <SelectTrigger>
+        <SelectTrigger aria-label={label}>
           <SelectValue placeholder="اختر" />
         </SelectTrigger>
         <SelectContent side="bottom">

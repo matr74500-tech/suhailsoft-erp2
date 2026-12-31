@@ -31,6 +31,7 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as LoyaltyRouteImport } from './routes/loyalty'
 import { Route as MovementsRouteImport } from './routes/movements'
 import { Route as NotificationsRouteImport } from './routes/notifications'
+import { Route as PriceCheckerRouteImport } from './routes/price-checker'
 import { Route as PricesRouteImport } from './routes/prices'
 import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as Purchase_ordersRouteImport } from './routes/purchase_orders'
@@ -93,6 +94,7 @@ import { Route as SalesReturnsRouteImport } from './routes/sales/returns'
 import { Route as SalesServicesRouteImport } from './routes/sales/services'
 import { Route as SectionsSectionIdRouteImport } from './routes/sections/$sectionId'
 import { Route as SettingsEmailSmsNotificationsRouteImport } from './routes/settings/email-sms-notifications'
+import { Route as SettingsSyncCenterRouteImport } from './routes/settings/sync-center'
 import { Route as SettingsWhatsappNotificationsRouteImport } from './routes/settings/whatsapp-notifications'
 
 const IndexRoute = IndexRouteImport.update({
@@ -203,6 +205,11 @@ const MovementsRoute = MovementsRouteImport.update({
 const NotificationsRoute = NotificationsRouteImport.update({
   id: '/notifications',
   path: '/notifications',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PriceCheckerRoute = PriceCheckerRouteImport.update({
+  id: '/price-checker',
+  path: '/price-checker',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PricesRoute = PricesRouteImport.update({
@@ -522,6 +529,11 @@ const SettingsEmailSmsNotificationsRoute =
     path: '/email-sms-notifications',
     getParentRoute: () => SettingsRoute,
   } as any)
+const SettingsSyncCenterRoute = SettingsSyncCenterRouteImport.update({
+  id: '/sync-center',
+  path: '/sync-center',
+  getParentRoute: () => SettingsRoute,
+} as any)
 const SettingsWhatsappNotificationsRoute =
   SettingsWhatsappNotificationsRouteImport.update({
     id: '/whatsapp-notifications',
@@ -552,6 +564,7 @@ export interface FileRoutesByFullPath {
   '/loyalty': typeof LoyaltyRoute
   '/movements': typeof MovementsRoute
   '/notifications': typeof NotificationsRoute
+  '/price-checker': typeof PriceCheckerRoute
   '/prices': typeof PricesRoute
   '/profile': typeof ProfileRoute
   '/purchase_orders': typeof Purchase_ordersRoute
@@ -613,6 +626,7 @@ export interface FileRoutesByFullPath {
   '/sales/services': typeof SalesServicesRoute
   '/sections/$sectionId': typeof SectionsSectionIdRoute
   '/settings/email-sms-notifications': typeof SettingsEmailSmsNotificationsRoute
+  '/settings/sync-center': typeof SettingsSyncCenterRoute
   '/settings/whatsapp-notifications': typeof SettingsWhatsappNotificationsRoute
   '/accounting/': typeof AccountingIndexRoute
 }
@@ -639,6 +653,7 @@ export interface FileRoutesByTo {
   '/loyalty': typeof LoyaltyRoute
   '/movements': typeof MovementsRoute
   '/notifications': typeof NotificationsRoute
+  '/price-checker': typeof PriceCheckerRoute
   '/prices': typeof PricesRoute
   '/profile': typeof ProfileRoute
   '/purchase_orders': typeof Purchase_ordersRoute
@@ -700,6 +715,7 @@ export interface FileRoutesByTo {
   '/sales/services': typeof SalesServicesRoute
   '/sections/$sectionId': typeof SectionsSectionIdRoute
   '/settings/email-sms-notifications': typeof SettingsEmailSmsNotificationsRoute
+  '/settings/sync-center': typeof SettingsSyncCenterRoute
   '/settings/whatsapp-notifications': typeof SettingsWhatsappNotificationsRoute
   '/accounting': typeof AccountingIndexRoute
 }
@@ -727,6 +743,7 @@ export interface FileRoutesById {
   '/loyalty': typeof LoyaltyRoute
   '/movements': typeof MovementsRoute
   '/notifications': typeof NotificationsRoute
+  '/price-checker': typeof PriceCheckerRoute
   '/prices': typeof PricesRoute
   '/profile': typeof ProfileRoute
   '/purchase_orders': typeof Purchase_ordersRoute
@@ -788,6 +805,7 @@ export interface FileRoutesById {
   '/sales/services': typeof SalesServicesRoute
   '/sections/$sectionId': typeof SectionsSectionIdRoute
   '/settings/email-sms-notifications': typeof SettingsEmailSmsNotificationsRoute
+  '/settings/sync-center': typeof SettingsSyncCenterRoute
   '/settings/whatsapp-notifications': typeof SettingsWhatsappNotificationsRoute
   '/accounting/': typeof AccountingIndexRoute
 }
@@ -816,6 +834,7 @@ export interface FileRouteTypes {
     | '/loyalty'
     | '/movements'
     | '/notifications'
+    | '/price-checker'
     | '/prices'
     | '/profile'
     | '/purchase_orders'
@@ -877,6 +896,7 @@ export interface FileRouteTypes {
     | '/sales/services'
     | '/sections/$sectionId'
     | '/settings/email-sms-notifications'
+    | '/settings/sync-center'
     | '/settings/whatsapp-notifications'
     | '/accounting/'
   fileRoutesByTo: FileRoutesByTo
@@ -903,6 +923,7 @@ export interface FileRouteTypes {
     | '/loyalty'
     | '/movements'
     | '/notifications'
+    | '/price-checker'
     | '/prices'
     | '/profile'
     | '/purchase_orders'
@@ -964,6 +985,7 @@ export interface FileRouteTypes {
     | '/sales/services'
     | '/sections/$sectionId'
     | '/settings/email-sms-notifications'
+    | '/settings/sync-center'
     | '/settings/whatsapp-notifications'
     | '/accounting'
   id:
@@ -990,6 +1012,7 @@ export interface FileRouteTypes {
     | '/loyalty'
     | '/movements'
     | '/notifications'
+    | '/price-checker'
     | '/prices'
     | '/profile'
     | '/purchase_orders'
@@ -1051,6 +1074,7 @@ export interface FileRouteTypes {
     | '/sales/services'
     | '/sections/$sectionId'
     | '/settings/email-sms-notifications'
+    | '/settings/sync-center'
     | '/settings/whatsapp-notifications'
     | '/accounting/'
   fileRoutesById: FileRoutesById
@@ -1078,6 +1102,7 @@ export interface RootRouteChildren {
   LoyaltyRoute: typeof LoyaltyRoute
   MovementsRoute: typeof MovementsRoute
   NotificationsRoute: typeof NotificationsRoute
+  PriceCheckerRoute: typeof PriceCheckerRoute
   PricesRoute: typeof PricesRoute
   ProfileRoute: typeof ProfileRoute
   Purchase_ordersRoute: typeof Purchase_ordersRoute
@@ -1285,6 +1310,13 @@ declare module '@tanstack/react-router' {
       path: '/notifications'
       fullPath: '/notifications'
       preLoaderRoute: typeof NotificationsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/price-checker': {
+      id: '/price-checker'
+      path: '/price-checker'
+      fullPath: '/price-checker'
+      preLoaderRoute: typeof PriceCheckerRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/prices': {
@@ -1721,6 +1753,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsEmailSmsNotificationsRouteImport
       parentRoute: typeof SettingsRoute
     }
+    '/settings/sync-center': {
+      id: '/settings/sync-center'
+      path: '/sync-center'
+      fullPath: '/settings/sync-center'
+      preLoaderRoute: typeof SettingsSyncCenterRouteImport
+      parentRoute: typeof SettingsRoute
+    }
     '/settings/whatsapp-notifications': {
       id: '/settings/whatsapp-notifications'
       path: '/whatsapp-notifications'
@@ -1761,11 +1800,13 @@ const SalesRouteWithChildren = SalesRoute._addFileChildren(SalesRouteChildren)
 
 interface SettingsRouteChildren {
   SettingsEmailSmsNotificationsRoute: typeof SettingsEmailSmsNotificationsRoute
+  SettingsSyncCenterRoute: typeof SettingsSyncCenterRoute
   SettingsWhatsappNotificationsRoute: typeof SettingsWhatsappNotificationsRoute
 }
 
 const SettingsRouteChildren: SettingsRouteChildren = {
   SettingsEmailSmsNotificationsRoute: SettingsEmailSmsNotificationsRoute,
+  SettingsSyncCenterRoute: SettingsSyncCenterRoute,
   SettingsWhatsappNotificationsRoute: SettingsWhatsappNotificationsRoute,
 }
 
@@ -1796,6 +1837,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoyaltyRoute: LoyaltyRoute,
   MovementsRoute: MovementsRoute,
   NotificationsRoute: NotificationsRoute,
+  PriceCheckerRoute: PriceCheckerRoute,
   PricesRoute: PricesRoute,
   ProfileRoute: ProfileRoute,
   Purchase_ordersRoute: Purchase_ordersRoute,

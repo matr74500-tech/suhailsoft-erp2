@@ -32,6 +32,7 @@ import { StocktakeMergeDialog } from "@/components/stocktake/StocktakeMergeDialo
 import { useCatalogSettings } from "@/lib/catalog-settings";
 import { useInventory, type Product } from "@/hooks/use-inventory";
 import { countDiff, findByCode } from "@/lib/inventory-utils";
+import { unitFactor, unitsForProduct } from "@/lib/product-units";
 import { formatMoney } from "@/lib/money";
 import { supabase } from "@/integrations/supabase/client";
 import { Input } from "@/components/ui/input";
@@ -121,6 +122,7 @@ function StocktakePage() {
   const [shelfFilter, setShelfFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState<StocktakeStatusFilter>("all");
   const [expandedPacks, setExpandedPacks] = useState<Record<string, boolean>>({});
+  const [entryUnits, setEntryUnits] = useState<Record<string, string>>({});
 
   // Persistent count preferences
   const [fastCount, setFastCount] = useState(() => readBoolPref("fastCount", true));
@@ -433,8 +435,11 @@ function StocktakePage() {
   }
 
   function bump(productId: string, delta: number) {
+    const product = products.find((item) => item.id === productId);
+    const factor = product ? unitFactor(product, getSelectedUnit(product)) : 1;
+    const step = delta * factor;
     setDrafts((d) => {
-      const next = Math.max(0, (Number(d[productId] || 0) || 0) + delta);
+      const next = Math.max(0, Math.round(((Number(d[productId] || 0) || 0) + step) * 1000) / 1000);
       return { ...d, [productId]: String(next) };
     });
   }
@@ -467,6 +472,72 @@ function StocktakePage() {
       e.preventDefault();
       clearDraft(productId);
     }
+  }
+
+  function getSelectedUnit(product: Product): string {
+    return entryUnits[product.id] ?? (product.unit || "حبة");
+  }
+
+  function getEntryDisplayValue(product: Product): string {
+    const rawBase = drafts[product.id];
+    if (rawBase === undefined || rawBase === "") return "";
+    const selectedUnit = getSelectedUnit(product);
+    const factor = unitFactor(product, selectedUnit);
+    if (factor === 1) return rawBase;
+    const baseNum = Number(rawBase);
+    if (!Number.isFinite(baseNum)) return rawBase;
+    const converted = Math.round((baseNum / factor) * 1000) / 1000;
+    return String(converted);
+  }
+
+  function setEntryQuantity(product: Product, rawInput: string, unitOverride?: string) {
+    const activeUnit = unitOverride ?? getSelectedUnit(product);
+    const factor = unitFactor(product, activeUnit);
+    setDrafts((d) => {
+      if (rawInput.trim() === "") {
+        const copy = { ...d };
+        delete copy[product.id];
+        return copy;
+      }
+      const num = Number(rawInput);
+      if (!Number.isFinite(num) || num < 0) return { ...d, [product.id]: rawInput };
+      const baseQty = Math.round(num * factor * 1000) / 1000;
+      return { ...d, [product.id]: String(baseQty) };
+    });
+  }
+
+  function renderUnitSelect(product: Product, className = "h-10 w-28 bg-card text-xs") {
+    const standard = unitsForProduct(product);
+    const baseName = (product.unit ?? "").trim();
+    const options =
+      baseName && !standard.some((u) => u.name === baseName)
+        ? [{ name: baseName, factor: 1 }, ...standard]
+        : standard;
+    const selected = getSelectedUnit(product);
+    return (
+      <Select
+        value={selected}
+        onValueChange={(nextUnit) => {
+          const prevRaw = getEntryDisplayValue(product);
+          setEntryUnits((u) => ({ ...u, [product.id]: nextUnit }));
+          if (prevRaw !== "") {
+            setEntryQuantity(product, prevRaw, nextUnit);
+          }
+        }}
+      >
+        <SelectTrigger className={className} aria-label={`وحدة جرد ${product.name}`}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map((u) => (
+            <SelectItem key={u.name} value={u.name}>
+              {u.name}
+              {u.factor !== 1 ? ` (×${u.factor})` : ""}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    );
   }
 
   function renderPackInputs(product: Product) {
@@ -853,19 +924,21 @@ function StocktakePage() {
             >
               <Minus className="size-4" />
             </Button>
+            {renderUnitSelect(scannedProduct, "h-14 w-32 bg-card text-xs")}
             <Input
               ref={(el) => {
                 quantityRefs.current[scannedProduct.id] = el;
               }}
               type="number"
               min="0"
-              inputMode="numeric"
+              step="any"
+              inputMode="decimal"
               className="h-14 flex-1 text-center text-2xl font-bold"
               aria-label="الكمية الفعلية"
               placeholder="الكمية"
-              value={drafts[scannedProduct.id] ?? ""}
+              value={getEntryDisplayValue(scannedProduct)}
               disabled={Boolean(saving) || !canAction("stocktake.adjust")}
-              onChange={(e) => setDrafts((d) => ({ ...d, [scannedProduct.id]: e.target.value }))}
+              onChange={(e) => setEntryQuantity(scannedProduct, e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
@@ -969,6 +1042,7 @@ function StocktakePage() {
                     {p.major_unit || "كرتون"}+{p.unit || "حبة"}
                   </Button>
                 )}
+                {renderUnitSelect(p, "h-9 w-28 bg-card text-xs")}
                 <div className="relative">
                   <Input
                     ref={(el) => {
@@ -976,12 +1050,13 @@ function StocktakePage() {
                     }}
                     type="number"
                     min="0"
-                    inputMode="numeric"
+                    step="any"
+                    inputMode="decimal"
                     className="w-28 pl-8"
                     placeholder="الكمية الفعلية"
-                    value={drafts[p.id] ?? ""}
+                    value={getEntryDisplayValue(p)}
                     disabled={Boolean(saving) || !canAction("stocktake.adjust")}
-                    onChange={(e) => setDrafts((d) => ({ ...d, [p.id]: e.target.value }))}
+                    onChange={(e) => setEntryQuantity(p, e.target.value)}
                     onKeyDown={(e) => onQtyKeyDown(e, index, p.id)}
                   />
                   {drafts[p.id] !== undefined && drafts[p.id] !== "" && (
@@ -993,6 +1068,11 @@ function StocktakePage() {
                     >
                       <X className="size-4" />
                     </button>
+                  )}
+                  {unitFactor(p, getSelectedUnit(p)) > 1 && drafts[p.id] && (
+                    <div className="mt-0.5 text-center text-[10px] font-medium text-primary tabular-nums">
+                      = {drafts[p.id]} {p.unit || "حبة"}
+                    </div>
                   )}
                 </div>
                 <Button

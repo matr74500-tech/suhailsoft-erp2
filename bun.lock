@@ -5,6 +5,9 @@
     "": {
       "name": "tanstack_start_ts",
       "dependencies": {
+        "@fontsource/alexandria": "^6.0.1",
+        "@fontsource/almarai": "^6.0.0",
+        "@fontsource/amiri": "^6.0.0",
         "@fontsource/cairo": "^6.0.0",
         "@fontsource/ibm-plex-mono": "^6.0.1",
         "@fontsource/ibm-plex-sans-arabic": "^6.0.0",
@@ -66,7 +69,6 @@
         "tailwindcss": "^4.3.5",
         "tw-animate-css": "^1.3.4",
         "vaul": "^1.1.2",
-        "vercel": "^69.1.0",
         "vite-tsconfig-paths": "^6.0.2",
         "xlsx": "^0.18.5",
         "zod": "^4.6.7",
@@ -99,6 +101,7 @@
         "prettier": "^3.7.3",
         "typescript": "^5.8.3",
         "typescript-eslint": "^8.73.0",
+        "vercel": "^69.1.0",
         "vite": "8.1.7",
         "vite-plugin-pwa": "^2.0.0",
         "vitest": "^4.1.12",
@@ -410,6 +413,12 @@
     "@floating-ui/react-dom": ["@floating-ui/react-dom@2.1.10", "", { "dependencies": { "@floating-ui/dom": "^1.8.1" }, "peerDependencies": { "react": ">=16.8.0", "react-dom": ">=16.8.0" } }, "sha512-rbjyfi7cBNlrZQ1lV1v1WDz3U8C9licdR8uN0f2c3k3Oe7ows+ZEX8wXeMAeJDPaum007laTEP2P3KesMNOd3Q=="],
 
     "@floating-ui/utils": ["@floating-ui/utils@0.2.13", "", {}, "sha512-5dSoJ3TQsGLtUbvINWs/cpQv8VIzMF7s3axJYsYdhE7D8CFVwT60c3RTEuXZVCmwlIp36dqaeBQ5mvy4c0A2jg=="],
+
+    "@fontsource/alexandria": ["@fontsource/alexandria@6.0.2", "", {}, "sha512-LL7/UcecS2uAGX5ERtvhOKyOmP6lKGJN3YcsdLzT3B11EPUZOzAEG71K2tg2B3OZDaHWjh7mjvSTj0T+OQWmDA=="],
+
+    "@fontsource/almarai": ["@fontsource/almarai@6.0.0", "", {}, "sha512-g7FYHcPTg4BD9ilvn4k9MrhvENw3XipTbAhUXcDAkN/Vgf87rTzmdo4jQts0jZ0iqefdes9BJrYl3fREzN3foA=="],
+
+    "@fontsource/amiri": ["@fontsource/amiri@6.0.1", "", {}, "sha512-71GY4izTCE24Wvs7IXGvw6IaLCAEq+M0eUVqb0IGGqHe5xd50fD3pHqs7ncjy0fgsL9YYPhkHjggk17zmCUlLw=="],
 
     "@fontsource/cairo": ["@fontsource/cairo@6.0.0", "", {}, "sha512-Hvir4MqTzWp3c09EiBaIpu3Y7jBHPNsiRoYNaK3IfFmgCplfB8FHYg9hqQLrZHK0+eCxQW6nCCul196b4tN8LQ=="],
 
