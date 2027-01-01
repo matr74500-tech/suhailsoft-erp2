@@ -30,14 +30,15 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import type { Category, Unit, Warehouse } from "@/hooks/use-inventory";
 import { supabase } from "@/integrations/supabase/client";
-import { sendOrQueueRpc } from "@/lib/offline/rpc-queue";
+import { enqueueRpc, sendOrQueueRpc } from "@/lib/offline/rpc-queue";
+import { FIXED_UNITS, calculateAllUnitBalances, mergeSystemUnits } from "@/lib/product-units";
 import {
   buildInitialInventoryTemplateCsv,
   parsePastedInventoryTable,
   type ExistingProductLookup,
 } from "@/lib/quick-import";
 import { useAuth } from "@/lib/use-auth";
-import { errorMessage } from "@/lib/utils";
+import { errorMessage, isMissingFunction } from "@/lib/utils";
 
 interface QuickPasteImportDialogProps {
   open: boolean;
@@ -62,7 +63,8 @@ export function QuickPasteImportDialog({
   const [rawText, setRawText] = useState("");
   const [defaultCategoryId, setDefaultCategoryId] = useState(categories[0]?.id ?? "");
   const [defaultWarehouseId, setDefaultWarehouseId] = useState(warehouses[0]?.id ?? "");
-  const [defaultUnit, setDefaultUnit] = useState(units[0]?.name ?? "حبة");
+  const systemUnits = useMemo(() => mergeSystemUnits(units), [units]);
+  const [defaultUnit, setDefaultUnit] = useState(units[0]?.name ?? FIXED_UNITS[0].name);
   const [importing, setImporting] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
 
@@ -130,9 +132,17 @@ export function QuickPasteImportDialog({
         continue;
       }
 
+      const entryQty = row.openingQty !== null && row.openingQty > 0 ? row.openingQty : 0;
+      const calc = calculateAllUnitBalances(
+        entryQty,
+        row.unit || FIXED_UNITS[0].name,
+        systemUnits,
+      );
+      const savedUnit = !isUpdate && calc.entry_factor > 1 ? FIXED_UNITS[0].name : calc.entry_unit;
+
       const payload: Record<string, unknown> = {
         name: row.name,
-        unit: row.unit || "حبة",
+        ...(isUpdate ? {} : { unit: savedUnit }),
         ...(canField("barcode") && row.barcode ? { barcode: row.barcode } : {}),
         ...(canField("code") && row.code ? { code: row.code } : {}),
         ...(canField("category_id") && row.categoryId ? { category_id: row.categoryId } : {}),
@@ -163,9 +173,23 @@ export function QuickPasteImportDialog({
           : {}),
       };
 
-      const balances =
-        canAdjustBalance && row.warehouseId && row.openingQty !== null && row.openingQty > 0
-          ? [{ warehouse_id: row.warehouseId, quantity: row.openingQty }]
+      const openingBalances =
+        canAdjustBalance && row.warehouseId && calc.base_quantity > 0
+          ? [
+              {
+                warehouse_id: row.warehouseId,
+                quantity: calc.base_quantity,
+                shelf: canField("shelf") ? row.shelf : "",
+                entry_unit: calc.entry_unit,
+                entry_quantity: calc.entry_quantity,
+                entry_factor: calc.entry_factor,
+                unit_balances: calc.units.map((u) => ({
+                  unit_name: u.unit_name,
+                  factor: u.factor,
+                  balance: u.balance,
+                })),
+              },
+            ]
           : [];
 
       const operationId = crypto.randomUUID();
@@ -180,7 +204,7 @@ export function QuickPasteImportDialog({
               _id: productId,
               _product: payload,
               _attributes: {},
-              _balances: balances,
+              _balances: [],
             } as never,
           },
           () =>
@@ -189,9 +213,40 @@ export function QuickPasteImportDialog({
               _id: productId,
               _product: payload,
               _attributes: {},
-              _balances: balances,
+              _balances: [],
             } as never),
         );
+        if (openingBalances.length > 0) {
+          const balOpId = crypto.randomUUID();
+          if (result === "queued") {
+            await enqueueRpc({
+              id: balOpId,
+              name: "save_product_opening_balances_offline",
+              args: {
+                _operation_id: balOpId,
+                _product: productId,
+                _balances: openingBalances,
+              } as never,
+            });
+          } else {
+            const { error: balError } = await supabase.rpc("save_product_opening_balances", {
+              _product: productId,
+              _balances: openingBalances,
+            } as never);
+            if (isMissingFunction(balError)) {
+              const legacy = await supabase.rpc("set_initial_stocks", {
+                _product: productId,
+                _balances: openingBalances.map((b) => ({
+                  warehouse_id: b.warehouse_id,
+                  quantity: b.quantity,
+                })),
+              } as never);
+              if (legacy.error) throw new Error(legacy.error.message);
+            } else if (balError) {
+              throw new Error(errorMessage(balError));
+            }
+          }
+        }
         if (result === "queued") queued++;
         else if (isUpdate) updated++;
         else created++;
@@ -272,13 +327,12 @@ export function QuickPasteImportDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {(units.length ? units.map((u) => u.name) : ["حبة", "كرتون", "علبة"]).map(
-                    (uName) => (
-                      <SelectItem key={uName} value={uName}>
-                        {uName}
-                      </SelectItem>
-                    ),
-                  )}
+                  {systemUnits.map((u) => (
+                    <SelectItem key={u.name} value={u.name}>
+                      {u.name}
+                      {Number(u.factor) > 1 ? ` (${Number(u.factor)})` : ""}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>

@@ -39,6 +39,9 @@ import { QuickProductEntryDialog } from "@/components/stocktake/QuickProductEntr
 
 describe("QuickProductEntryDialog", () => {
   beforeEach(() => {
+    if (!Element.prototype.scrollIntoView) {
+      Element.prototype.scrollIntoView = () => {};
+    }
     state.rpc.mockReset().mockResolvedValue({ data: "ok", error: null });
     state.success.mockReset();
     state.error.mockReset();
@@ -73,19 +76,36 @@ describe("QuickProductEntryDialog", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /حفظ وإضافة التالي/ }));
 
-    await waitFor(() => expect(state.rpc).toHaveBeenCalledTimes(1));
-    expect(state.rpc).toHaveBeenCalledWith(
+    await waitFor(() => expect(state.rpc).toHaveBeenCalledTimes(2));
+    expect(state.rpc).toHaveBeenNthCalledWith(
+      1,
       "save_product_offline",
       expect.objectContaining({
         _product: expect.objectContaining({
           name: "عصير مانجو",
+          unit: "حبة",
           barcode: "628900111222",
           price: 350,
           shelf: "B3",
           category_id: "c1",
           warehouse_id: "w1",
         }),
-        _balances: [{ warehouse_id: "w1", quantity: 1 }],
+        _balances: [],
+      }),
+    );
+    expect(state.rpc).toHaveBeenNthCalledWith(
+      2,
+      "save_product_opening_balances",
+      expect.objectContaining({
+        _balances: [
+          expect.objectContaining({
+            warehouse_id: "w1",
+            quantity: 1,
+            entry_unit: "حبة",
+            entry_quantity: 1,
+            entry_factor: 1,
+          }),
+        ],
       }),
     );
 
@@ -94,5 +114,70 @@ describe("QuickProductEntryDialog", () => {
     expect(nameInput.value).toBe("");
     expect(barcodeInput.value).toBe("");
     expect(shelfInput.value).toBe("B3");
+  });
+
+  it("converts dozen opening stock to base pieces and stores product unit as حبة", async () => {
+    const onSaved = vi.fn();
+    render(
+      <QuickProductEntryDialog
+        open
+        onOpenChange={vi.fn()}
+        defaultWarehouseId="w1"
+        categories={[{ id: "c1", name: "عام" } as never]}
+        warehouses={[{ id: "w1", name: "الرئيسي" } as never]}
+        units={[{ id: "u1", name: "حبة", factor: 1 } as never]}
+        onSaved={onSaved}
+      />,
+    );
+
+    // Switch sticky unit select to درزن (factor 12)
+    const unitTriggers = screen.getAllByRole("combobox");
+    fireEvent.click(unitTriggers[2]!);
+    const dozenOption = await screen.findByRole("option", { name: /^درزن\s*\(12\)$/ });
+    fireEvent.click(dozenOption);
+
+    fireEvent.change(screen.getByLabelText("اسم الصنف *"), {
+      target: { value: "شلك ابودبة صغير" },
+    });
+    fireEvent.change(screen.getByLabelText("سعر البيع *"), {
+      target: { value: "150" },
+    });
+    fireEvent.change(screen.getByLabelText(/الكمية الافتتاحية/), {
+      target: { value: "10" },
+    });
+
+    expect(screen.getByText(/10 درزن = 120 حبة/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /حفظ وإغلاق/ }));
+
+    await waitFor(() => expect(state.rpc).toHaveBeenCalledTimes(2));
+    expect(state.rpc).toHaveBeenNthCalledWith(
+      1,
+      "save_product_offline",
+      expect.objectContaining({
+        _product: expect.objectContaining({
+          name: "شلك ابودبة صغير",
+          unit: "حبة",
+          price: 150,
+          warehouse_id: "w1",
+        }),
+        _balances: [],
+      }),
+    );
+    expect(state.rpc).toHaveBeenNthCalledWith(
+      2,
+      "save_product_opening_balances",
+      expect.objectContaining({
+        _balances: [
+          expect.objectContaining({
+            warehouse_id: "w1",
+            quantity: 120,
+            entry_unit: "درزن",
+            entry_quantity: 10,
+            entry_factor: 12,
+          }),
+        ],
+      }),
+    );
   });
 });

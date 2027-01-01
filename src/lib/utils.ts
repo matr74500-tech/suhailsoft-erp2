@@ -13,3 +13,8 @@ export function errorMessage(error: unknown): string {
   }
   return String(error);
 }
+
+/** True when a Supabase RPC call fails because the function does not exist yet. */
+export function isMissingFunction(error: { code?: string } | null | undefined): boolean {
+  return !!error && (error.code === "42883" || error.code === "PGRST202");
+}

@@ -22,10 +22,15 @@ import {
 import type { Category, Unit, Warehouse } from "@/hooks/use-inventory";
 import { supabase } from "@/integrations/supabase/client";
 import { dedupeDoubleBarcode, normalizeBarcodeScan } from "@/lib/barcode-dedupe";
-import { sendOrQueueRpc } from "@/lib/offline/rpc-queue";
+import { enqueueRpc, sendOrQueueRpc } from "@/lib/offline/rpc-queue";
 import { useAuth } from "@/lib/use-auth";
-import { errorMessage } from "@/lib/utils";
-import { FIXED_UNITS, mergeSystemUnits } from "@/lib/product-units";
+import { errorMessage, isMissingFunction } from "@/lib/utils";
+import {
+  FIXED_UNITS,
+  calculateAllUnitBalances,
+  formatUnitBalanceAmount,
+  mergeSystemUnits,
+} from "@/lib/product-units";
 
 const NONE = "__none";
 
@@ -136,9 +141,15 @@ export function QuickProductEntryDialog({
     const activeCategory = categoryId !== NONE ? categoryId : null;
     const cleanBarcode = dedupeDoubleBarcode(barcode, lastScannedRef.current) || null;
 
+    const balanceAllowed = canField("quantity") && canAction("stocktake.adjust");
+    const calc = calculateAllUnitBalances(qtyNum, unit || FIXED_UNITS[0].name, systemUnits);
+    // Always store the base unit "حبة" when a multi-piece entry unit (e.g. درزن) is chosen
+    // so downstream sales and stock checks never double-multiply the already-converted balance.
+    const savedProductUnit = calc.entry_factor > 1 ? FIXED_UNITS[0].name : calc.entry_unit;
+
     const productPayload: Record<string, unknown> = {
       name: trimmedName,
-      unit: unit || "حبة",
+      unit: savedProductUnit,
       ...(canField("barcode") ? { barcode: cleanBarcode } : {}),
       ...(canField("price") ? { price: priceNum } : {}),
       ...(canField("cost") ? { cost: costNum } : {}),
@@ -147,10 +158,23 @@ export function QuickProductEntryDialog({
       ...(canField("shelf") && shelf.trim() ? { shelf: shelf.trim() } : {}),
     };
 
-    const balanceAllowed = canField("quantity") && canAction("stocktake.adjust");
-    const balances =
-      balanceAllowed && activeWarehouse && qtyNum > 0
-        ? [{ warehouse_id: activeWarehouse, quantity: qtyNum }]
+    const openingBalances =
+      balanceAllowed && activeWarehouse && calc.base_quantity > 0
+        ? [
+            {
+              warehouse_id: activeWarehouse,
+              quantity: calc.base_quantity,
+              shelf: canField("shelf") ? shelf.trim() : "",
+              entry_unit: calc.entry_unit,
+              entry_quantity: calc.entry_quantity,
+              entry_factor: calc.entry_factor,
+              unit_balances: calc.units.map((u) => ({
+                unit_name: u.unit_name,
+                factor: u.factor,
+                balance: u.balance,
+              })),
+            },
+          ]
         : [];
 
     setBusy(true);
@@ -162,12 +186,43 @@ export function QuickProductEntryDialog({
         _id: productId,
         _product: productPayload,
         _attributes: {},
-        _balances: balances,
+        _balances: [] as { warehouse_id: string; quantity: number }[],
       };
       const outcome = await sendOrQueueRpc(
         { id: operationId, name: "save_product_offline", args: rpcArgs as never },
         () => supabase.rpc("save_product_offline", rpcArgs as never),
       );
+      if (openingBalances.length > 0) {
+        const balanceOpId = crypto.randomUUID();
+        if (outcome === "queued") {
+          await enqueueRpc({
+            id: balanceOpId,
+            name: "save_product_opening_balances_offline",
+            args: {
+              _operation_id: balanceOpId,
+              _product: productId,
+              _balances: openingBalances,
+            } as never,
+          });
+        } else {
+          const { error: balError } = await supabase.rpc("save_product_opening_balances", {
+            _product: productId,
+            _balances: openingBalances,
+          } as never);
+          if (isMissingFunction(balError)) {
+            const legacy = await supabase.rpc("set_initial_stocks", {
+              _product: productId,
+              _balances: openingBalances.map((b) => ({
+                warehouse_id: b.warehouse_id,
+                quantity: b.quantity,
+              })),
+            } as never);
+            if (legacy.error) throw new Error(`تعذر حفظ الرصيد الافتتاحي: ${legacy.error.message}`);
+          } else if (balError) {
+            throw new Error(`تعذر حفظ الرصيد الافتتاحي: ${errorMessage(balError)}`);
+          }
+        }
+      }
       setAddedCount((c) => c + 1);
       onSaved?.(productId, trimmedName);
       toast.success(
@@ -363,7 +418,7 @@ export function QuickProductEntryDialog({
               )}
               {canField("quantity") && canAction("stocktake.adjust") && (
                 <div className="space-y-1 col-span-2 sm:col-span-1">
-                  <Label htmlFor="quick-entry-qty">الكمية الافتتاحية</Label>
+                  <Label htmlFor="quick-entry-qty">الكمية الافتتاحية ({unit || "حبة"})</Label>
                   <Input
                     id="quick-entry-qty"
                     type="number"
@@ -376,6 +431,26 @@ export function QuickProductEntryDialog({
                 </div>
               )}
             </div>
+
+            {(() => {
+              if (!canField("quantity") || !canAction("stocktake.adjust")) return null;
+              const previewQty = Number(openingQty);
+              const previewCalc = calculateAllUnitBalances(
+                Number.isFinite(previewQty) && previewQty > 0 ? previewQty : 0,
+                unit || FIXED_UNITS[0].name,
+                systemUnits,
+              );
+              if (previewCalc.entry_factor <= 1 || previewCalc.base_quantity <= 0) return null;
+              return (
+                <p className="rounded-md bg-muted/60 px-3 py-1.5 text-xs font-medium text-muted-foreground">
+                  سيُحفظ الرصيد بوحدة الحبة:{" "}
+                  <span className="font-semibold text-foreground tabular-nums">
+                    {formatUnitBalanceAmount(previewCalc.entry_quantity)} {previewCalc.entry_unit} ={" "}
+                    {formatUnitBalanceAmount(previewCalc.base_quantity)} {FIXED_UNITS[0].name}
+                  </span>
+                </p>
+              );
+            })()}
 
             {canField("shelf") && (
               <div className="space-y-1">

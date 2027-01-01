@@ -552,12 +552,12 @@ function SalesInvoiceScreen() {
         (Number.isFinite(receivedAmountYer) && receivedAmountYer + 0.0001 >= displayTotals.total)));
 
   function addToCart(product: Product): boolean {
-    const unitName = product.unit;
+    const unitName = "حبة";
     const resolvedTier = resolveProductTierPrice(product, activeTier, unitName);
     const price = resolvedTier.unitPrice;
     const tier = resolvedTier.tier;
     const warehouseId = autoWarehouse
-      ? pickWarehouse(product.id, warehouseUnitFactor(product, product.unit))
+      ? pickWarehouse(product.id, warehouseUnitFactor(product, unitName))
       : selectedWarehouse;
     if (!warehouseId && autoWarehouse) {
       playScanBeep("error");
@@ -571,8 +571,7 @@ function SalesInvoiceScreen() {
     }
     if (
       canField("quantity") &&
-      reservedSaleQuantity(cart, product.id, warehouseId) +
-        warehouseUnitFactor(product, product.unit) >
+      reservedSaleQuantity(cart, product.id, warehouseId) + warehouseUnitFactor(product, unitName) >
         qty(product.id, warehouseId)
     ) {
       playScanBeep("error");
@@ -584,7 +583,7 @@ function SalesInvoiceScreen() {
         i.product.id === product.id &&
         i.price === price &&
         i.warehouseId === warehouseId &&
-        i.unitName === product.unit &&
+        i.unitName === unitName &&
         i.tier === tier,
     );
     if (existing) {
@@ -634,10 +633,10 @@ function SalesInvoiceScreen() {
     const nextCart = [...cart];
     for (const product of batch) {
       if (nextCart.some((item) => item.product.id === product.id)) continue;
-      const unitName = product.unit;
+      const unitName = "حبة";
       const resolvedTier = resolveProductTierPrice(product, activeTier, unitName);
       const price = resolvedTier.unitPrice;
-      const requiredStock = warehouseUnitFactor(product, product.unit);
+      const requiredStock = warehouseUnitFactor(product, unitName);
       const warehouseId = autoWarehouse
         ? pickWarehouse(product.id, requiredStock)
         : selectedWarehouse;

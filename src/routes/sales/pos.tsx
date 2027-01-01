@@ -473,8 +473,9 @@ function POSScreen() {
   }, []);
 
   function addToCart(product: Product, quantity = 1, priceOverride?: number) {
+    const baseUnit = "حبة";
     const warehouseId = autoWarehouse
-      ? pickWarehouse(product.id, quantity * warehouseUnitFactor(product, product.unit))
+      ? pickWarehouse(product.id, quantity * warehouseUnitFactor(product, baseUnit))
       : selectedWarehouse;
     if (!warehouseId && autoWarehouse) {
       toast.error("لا يوجد مستودع لديه رصيد يكفي الكمية المطلوبة");
@@ -489,8 +490,7 @@ function POSScreen() {
     if (
       !Number.isFinite(quantity) ||
       quantity <= 0 ||
-      (canField("quantity") &&
-        reserved + quantity * warehouseUnitFactor(product, product.unit) > stock)
+      (canField("quantity") && reserved + quantity * warehouseUnitFactor(product, baseUnit) > stock)
     ) {
       toast.error(
         stock <= 0
@@ -499,13 +499,13 @@ function POSScreen() {
       );
       return false;
     }
-    const resolvedTier = resolveProductTierPrice(product, activeTier, product.unit);
+    const resolvedTier = resolveProductTierPrice(product, activeTier, baseUnit);
     const tier: PriceKey = resolvedTier.tier;
     const price =
       priceOverride !== undefined
-        ? priceOverride * warehouseUnitFactor(product, product.unit)
+        ? priceOverride * warehouseUnitFactor(product, baseUnit)
         : resolvedTier.unitPrice;
-    if (price < getMinimumSalePrice(product, product.unit)) {
+    if (price < getMinimumSalePrice(product, baseUnit)) {
       toast.error(`لا يمكن أن يقل السعر عن أقل سعر مسجل للصنف ${product.name}`);
       return false;
     }
@@ -514,7 +514,7 @@ function POSScreen() {
         i.product.id === product.id &&
         i.price === price &&
         i.warehouseId === warehouseId &&
-        i.unitName === product.unit &&
+        i.unitName === baseUnit &&
         i.tier === tier,
     );
     const existing = cart[existingIndex];
@@ -546,7 +546,7 @@ function POSScreen() {
           price,
           tier,
           warehouseId,
-          unitName: product.unit,
+          unitName: baseUnit,
           bonusQty: 0,
           lineDiscountYER: 0,
           lineTaxYER: calculateLineTax(price, quantity, 0, taxRate),
