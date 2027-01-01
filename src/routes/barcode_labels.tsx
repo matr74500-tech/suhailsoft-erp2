@@ -1,13 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Tags, Save, Loader2 } from "lucide-react";
+import { Loader2, Save } from "lucide-react";
 import { toast } from "sonner";
 import { SettingsNav } from "@/components/SettingsNav";
 import { AppShell } from "@/components/AppShell";
+import { BarcodeSvg } from "@/components/BarcodeSvg";
 import { useAuth } from "@/lib/use-auth";
 import { errorMessage } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
-import type { Tables } from "@/integrations/supabase/types";
+import {
+  DEFAULT_BARCODE_LABEL_SETTING,
+  buildSaveBarcodeLabelSettingsPayload,
+  normalizeBarcodeLabelSetting,
+  type BarcodeLabelSetting,
+} from "@/lib/barcode-label-settings";
 import {
   isBrowserOffline,
   isOfflineNetworkError,
@@ -23,6 +29,7 @@ import { SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/compone
 import { Checkbox } from "@/components/ui/checkbox";
 
 import { uniqueChannelName } from "@/lib/realtime";
+
 export const Route = createFileRoute("/barcode_labels")({
   head: () => ({
     meta: [
@@ -30,14 +37,13 @@ export const Route = createFileRoute("/barcode_labels")({
       {
         name: "description",
         content:
-          "تخصيص طباعة ملصقات الباركود (الاسم، السعر، الأبعاد، الحقول الظاهرة، نوع الطابعة).",
+          "تخصيص طباعة ملصقات الباركود (الاسم، السعر، رقم الهاتف، الأبعاد، الحقول الظاهرة، نوع الطابعة).",
       },
-
       { property: "og:title", content: "إعدادات ملصقات الباركود | نظام المخزون الذكي" },
       {
         property: "og:description",
         content:
-          "تخصيص طباعة ملصقات الباركود (الاسم، السعر، الأبعاد، الحقول الظاهرة، نوع الطابعة).",
+          "تخصيص طباعة ملصقات الباركود (الاسم، السعر، رقم الهاتف، الأبعاد، الحقول الظاهرة، نوع الطابعة).",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
@@ -45,8 +51,6 @@ export const Route = createFileRoute("/barcode_labels")({
   }),
   component: BarcodeLabelSettingsPage,
 });
-
-type BarcodeLabelSetting = Tables<"barcode_label_settings">;
 
 const NAME_FIELDS: { value: string; label: string }[] = [
   { value: "name", label: "اسم الصنف" },
@@ -79,6 +83,7 @@ const PRINTER_TYPES: { value: string; label: string }[] = [
 function BarcodeLabelSettingsPage() {
   const { canAction, session } = useAuth();
   const userId = session?.user.id;
+  const canManage = canAction("settings.manage") || canAction("barcode_labels.manage");
   const [setting, setSetting] = useState<BarcodeLabelSetting | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -86,10 +91,11 @@ function BarcodeLabelSettingsPage() {
   const loadData = useCallback(async () => {
     const cached = await readOfflineSnapshot<BarcodeLabelSetting>(userId, "barcode-label-settings");
     if (cached) {
-      setSetting(cached);
+      setSetting(normalizeBarcodeLabelSetting(cached));
       setLoading(false);
     }
     if (isBrowserOffline()) {
+      setSetting((prev) => prev ?? DEFAULT_BARCODE_LABEL_SETTING);
       setLoading(false);
       return;
     }
@@ -100,11 +106,14 @@ function BarcodeLabelSettingsPage() {
         .limit(1)
         .maybeSingle();
       if (!error) {
-        setSetting(data ?? null);
-        if (data) void writeOfflineSnapshot(userId, "barcode-label-settings", data);
+        const normalized = normalizeBarcodeLabelSetting(data);
+        setSetting(normalized);
+        if (data) void writeOfflineSnapshot(userId, "barcode-label-settings", normalized);
+      } else {
+        setSetting((prev) => prev ?? DEFAULT_BARCODE_LABEL_SETTING);
       }
     } catch {
-      // Keep cached barcode label settings offline.
+      setSetting((prev) => prev ?? DEFAULT_BARCODE_LABEL_SETTING);
     } finally {
       setLoading(false);
     }
@@ -129,7 +138,7 @@ function BarcodeLabelSettingsPage() {
   }, [loadData]);
 
   async function saveSetting() {
-    if (!setting || !canAction("settings.manage")) {
+    if (!setting || !canManage) {
       toast.error("ليس لديك صلاحية إدارة الإعدادات");
       return;
     }
@@ -140,23 +149,18 @@ function BarcodeLabelSettingsPage() {
     }
     setBusy(true);
     try {
-      const { error } = await supabase.rpc("save_barcode_label_settings", {
-        _shop_name: setting.shop_name,
-        _product_name_field: setting.product_name_field,
-        _price_source: setting.price_source,
-        _price_category: setting.price_category || "",
-        _custom_price: setting.custom_price || 0,
-        _title: setting.title,
-        _show_logo: setting.show_logo,
-        _show_barcode_image: setting.show_barcode_image,
-        _show_qr_code: setting.show_qr_code,
-        _label_width_mm: setting.label_width_mm,
-        _label_height_mm: setting.label_height_mm,
-        _labels_per_page: setting.labels_per_page,
-        _printer_type: setting.printer_type || "",
-      });
+      const payload = buildSaveBarcodeLabelSettingsPayload(setting);
+      const { error } = await supabase.rpc("save_barcode_label_settings", payload);
       if (error) throw error;
-      void writeOfflineSnapshot(userId, "barcode-label-settings", setting);
+      const savedSetting = normalizeBarcodeLabelSetting({
+        ...setting,
+        phone: payload._phone ?? "",
+        price_category: payload._price_category,
+        custom_price: payload._custom_price,
+        printer_type: payload._printer_type,
+      });
+      setSetting(savedSetting);
+      void writeOfflineSnapshot(userId, "barcode-label-settings", savedSetting);
       toast.success("تم حفظ إعدادات ملصقات الباركود");
       void loadData();
     } catch (error) {
@@ -181,6 +185,20 @@ function BarcodeLabelSettingsPage() {
     );
   }
 
+  const isNoPrice = setting.price_source === "none";
+  const previewSampleName =
+    setting.product_name_field === "code"
+      ? "ELC-0042"
+      : setting.product_name_field === "model_no"
+        ? "MOD-X20"
+        : "شاحن سريع 20 واط";
+  const previewPrice =
+    setting.price_source === "none"
+      ? null
+      : setting.price_source === "manual"
+        ? (setting.custom_price ?? 0)
+        : 1500;
+
   return (
     <AppShell title="إعدادات ملصقات الباركود" roles={["storekeeper"]}>
       <SettingsNav current="/barcode_labels" />
@@ -189,8 +207,8 @@ function BarcodeLabelSettingsPage() {
           <div>
             <h2 className="font-bold text-lg">إعدادات ملصقات الباركود</h2>
             <p className="text-sm text-muted-foreground">
-              تخصيص طباعة ملصقات الباركود (الاسم المعروض، مصدر السعر، الأبعاد، الحقول الظاهرة، ونوع
-              الطابعة).
+              تخصيص طباعة ملصقات الباركود (الاسم المعروض، مصدر السعر، رقم الهاتف الاختياري، الأبعاد،
+              الحقول الظاهرة، ونوع الطابعة).
             </p>
           </div>
         </div>
@@ -200,23 +218,40 @@ function BarcodeLabelSettingsPage() {
             e.preventDefault();
             void saveSetting();
           }}
-          className="rounded-xl bg-card p-6 shadow-card space-y-4"
+          className="rounded-xl bg-card p-6 shadow-card space-y-5"
         >
           <div className="grid gap-4 md:grid-cols-2">
             <div className="space-y-2">
-              <Label>اسم المحل (يُطبع على الملصق)</Label>
+              <Label htmlFor="barcode-label-shop-name">اسم المحل (يُطبع على الملصق)</Label>
               <Input
+                id="barcode-label-shop-name"
                 value={setting.shop_name}
                 onChange={(e) => setSetting({ ...setting, shop_name: e.target.value })}
+                placeholder="مثال: متجر النور"
               />
             </div>
+
             <div className="space-y-2">
-              <Label>حقل الاسم المعروض</Label>
+              <Label htmlFor="barcode-label-phone">رقم الهاتف (اختياري)</Label>
+              <Input
+                id="barcode-label-phone"
+                dir="ltr"
+                value={setting.phone ?? ""}
+                onChange={(e) => setSetting({ ...setting, phone: e.target.value })}
+                placeholder="777123456"
+              />
+              <p className="text-xs text-muted-foreground">
+                يظهر كسطر إضافي على الملصق عند إدخاله، ويُخفى تلقائياً إذا تُرك فارغاً.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="barcode-label-name-field">حقل الاسم المعروض</Label>
               <Select
                 value={setting.product_name_field}
                 onValueChange={(v) => setSetting({ ...setting, product_name_field: v })}
               >
-                <SelectTrigger>
+                <SelectTrigger id="barcode-label-name-field">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -228,13 +263,20 @@ function BarcodeLabelSettingsPage() {
                 </SelectContent>
               </Select>
             </div>
+
             <div className="space-y-2">
-              <Label>مصدر السعر</Label>
+              <Label htmlFor="barcode-label-price-source">مصدر السعر</Label>
               <Select
                 value={setting.price_source}
-                onValueChange={(v) => setSetting({ ...setting, price_source: v })}
+                onValueChange={(v) =>
+                  setSetting({
+                    ...setting,
+                    price_source: v,
+                    ...(v === "none" ? { price_category: null, custom_price: null } : {}),
+                  })
+                }
               >
-                <SelectTrigger>
+                <SelectTrigger id="barcode-label-price-source">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -245,15 +287,22 @@ function BarcodeLabelSettingsPage() {
                   ))}
                 </SelectContent>
               </Select>
+              {isNoPrice && (
+                <p className="text-xs text-muted-foreground">
+                  سيتم إخفاء السعر من ملصقات الباركود المطبوعة.
+                </p>
+              )}
             </div>
+
             <div className="space-y-2">
-              <Label>فئة السعر</Label>
+              <Label htmlFor="barcode-label-price-category">فئة السعر</Label>
               <Select
+                disabled={isNoPrice || setting.price_source === "manual"}
                 value={setting.price_category ?? ""}
                 onValueChange={(v) => setSetting({ ...setting, price_category: v || null })}
               >
-                <SelectTrigger>
-                  <SelectValue placeholder="اختر فئة السعر" />
+                <SelectTrigger id="barcode-label-price-category">
+                  <SelectValue placeholder={isNoPrice ? "معطل (بدون سعر)" : "اختر فئة السعر"} />
                 </SelectTrigger>
                 <SelectContent>
                   {PRICE_CATEGORIES.map((c) => (
@@ -264,13 +313,17 @@ function BarcodeLabelSettingsPage() {
                 </SelectContent>
               </Select>
             </div>
+
             <div className="space-y-2">
-              <Label>السعر المخصص</Label>
+              <Label htmlFor="barcode-label-custom-price">السعر المخصص</Label>
               <Input
+                id="barcode-label-custom-price"
                 type="number"
                 step="any"
                 min="0"
-                value={String(setting.custom_price ?? "")}
+                disabled={isNoPrice || setting.price_source === "category"}
+                placeholder={isNoPrice ? "معطل (بدون سعر)" : "0"}
+                value={setting.custom_price === null ? "" : String(setting.custom_price)}
                 onChange={(e) =>
                   setSetting({
                     ...setting,
@@ -279,55 +332,23 @@ function BarcodeLabelSettingsPage() {
                 }
               />
             </div>
+
             <div className="space-y-2">
-              <Label>عنوان الملصق</Label>
+              <Label htmlFor="barcode-label-title">عنوان الملصق</Label>
               <Input
+                id="barcode-label-title"
                 value={setting.title}
                 onChange={(e) => setSetting({ ...setting, title: e.target.value })}
               />
             </div>
+
             <div className="space-y-2">
-              <Label>عرض الملصق (مم)</Label>
-              <Input
-                type="number"
-                step="any"
-                min="0"
-                value={String(setting.label_width_mm)}
-                onChange={(e) => setSetting({ ...setting, label_width_mm: Number(e.target.value) })}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label>ارتفاع الملصق (مم)</Label>
-              <Input
-                type="number"
-                step="any"
-                min="0"
-                value={String(setting.label_height_mm)}
-                onChange={(e) =>
-                  setSetting({ ...setting, label_height_mm: Number(e.target.value) })
-                }
-              />
-            </div>
-            <div className="space-y-2">
-              <Label>عدد الملصقات في الصفحة</Label>
-              <Input
-                type="number"
-                step="1"
-                min="1"
-                max="100"
-                value={String(setting.labels_per_page)}
-                onChange={(e) =>
-                  setSetting({ ...setting, labels_per_page: Number(e.target.value) })
-                }
-              />
-            </div>
-            <div className="space-y-2">
-              <Label>نوع الطابعة</Label>
+              <Label htmlFor="barcode-label-printer-type">نوع الطابعة</Label>
               <Select
                 value={setting.printer_type ?? ""}
                 onValueChange={(v) => setSetting({ ...setting, printer_type: v || null })}
               >
-                <SelectTrigger>
+                <SelectTrigger id="barcode-label-printer-type">
                   <SelectValue placeholder="اختر نوع الطابعة" />
                 </SelectTrigger>
                 <SelectContent>
@@ -340,43 +361,133 @@ function BarcodeLabelSettingsPage() {
                 </SelectContent>
               </Select>
             </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="barcode-label-width-mm">عرض الملصق (مم)</Label>
+              <Input
+                id="barcode-label-width-mm"
+                type="number"
+                step="any"
+                min="1"
+                value={String(setting.label_width_mm)}
+                onChange={(e) => setSetting({ ...setting, label_width_mm: Number(e.target.value) })}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="barcode-label-height-mm">ارتفاع الملصق (مم)</Label>
+              <Input
+                id="barcode-label-height-mm"
+                type="number"
+                step="any"
+                min="1"
+                value={String(setting.label_height_mm)}
+                onChange={(e) =>
+                  setSetting({ ...setting, label_height_mm: Number(e.target.value) })
+                }
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="barcode-label-per-page">عدد الملصقات في الصفحة</Label>
+              <Input
+                id="barcode-label-per-page"
+                type="number"
+                step="1"
+                min="1"
+                max="100"
+                value={String(setting.labels_per_page)}
+                onChange={(e) =>
+                  setSetting({ ...setting, labels_per_page: Number(e.target.value) })
+                }
+              />
+            </div>
           </div>
 
           <div className="space-y-3">
             <h4 className="font-semibold">الحقول الظاهرة</h4>
             <div className="grid gap-2 md:grid-cols-3">
-              <div className="flex items-center gap-2">
+              <label htmlFor="barcode-show-logo" className="flex items-center gap-2 cursor-pointer">
                 <Checkbox
+                  id="barcode-show-logo"
                   checked={Boolean(setting.show_logo)}
                   onCheckedChange={(v) => setSetting({ ...setting, show_logo: Boolean(v) })}
                 />
                 <span className="text-sm">الشعار</span>
-              </div>
-              <div className="flex items-center gap-2">
+              </label>
+              <label
+                htmlFor="barcode-show-image"
+                className="flex items-center gap-2 cursor-pointer"
+              >
                 <Checkbox
+                  id="barcode-show-image"
                   checked={Boolean(setting.show_barcode_image)}
                   onCheckedChange={(v) =>
                     setSetting({ ...setting, show_barcode_image: Boolean(v) })
                   }
                 />
                 <span className="text-sm">صورة الباركود</span>
-              </div>
-              <div className="flex items-center gap-2">
+              </label>
+              <label htmlFor="barcode-show-qr" className="flex items-center gap-2 cursor-pointer">
                 <Checkbox
+                  id="barcode-show-qr"
                   checked={Boolean(setting.show_qr_code)}
                   onCheckedChange={(v) => setSetting({ ...setting, show_qr_code: Boolean(v) })}
                 />
                 <span className="text-sm">رمز الاستجابة السريعة</span>
-              </div>
+              </label>
             </div>
           </div>
 
-          <div className="pt-4 flex justify-end">
-            <Button type="submit" disabled={busy || !canAction("settings.manage")}>
-              {busy ? (
-                <Loader2 className="size-4 animate-spin mr-2" />
+          <div className="rounded-lg border border-border bg-muted/20 p-4 space-y-2">
+            <div className="text-xs font-semibold text-muted-foreground">معاينة تقريبية للملصق</div>
+            <div
+              data-testid="barcode-label-settings-preview"
+              className="mx-auto flex flex-col items-center justify-between rounded border border-dashed border-border bg-white p-2 text-center text-black shadow-sm"
+              style={{
+                width: `${Math.max(196, Math.min(280, (setting.label_width_mm || 50) * 3.8))}px`,
+                minHeight: `${Math.max(108, Math.min(180, (setting.label_height_mm || 30) * 3.6))}px`,
+              }}
+            >
+              {setting.shop_name.trim() && (
+                <div className="w-full truncate border-b border-gray-300 pb-0.5 text-[10px] font-bold">
+                  {setting.shop_name.trim()}
+                </div>
+              )}
+              {(setting.phone ?? "").trim() && (
+                <div className="w-full truncate text-[9px] font-semibold text-gray-700" dir="ltr">
+                  {setting.phone.trim()}
+                </div>
+              )}
+              {setting.title.trim() && (
+                <div className="w-full truncate text-[9px] text-gray-600">
+                  {setting.title.trim()}
+                </div>
+              )}
+              <div className="w-full truncate text-[11px] font-bold">{previewSampleName}</div>
+              {setting.show_barcode_image ? (
+                <div className="my-0.5 flex items-center justify-center max-w-full">
+                  <BarcodeSvg value="6281000000014" height={28} width={1.2} fontSize={9} />
+                </div>
               ) : (
-                <Save className="size-4 mr-2" />
+                <div className="font-mono text-[10px] text-gray-700" dir="ltr">
+                  6281000000014
+                </div>
+              )}
+              {previewPrice !== null && (
+                <div className="w-full border-t border-gray-300 pt-0.5 text-[11px] font-extrabold">
+                  {Number(previewPrice).toLocaleString("en-US")}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="pt-2 flex justify-end">
+            <Button type="submit" disabled={busy || !canManage}>
+              {busy ? (
+                <Loader2 className="size-4 animate-spin ml-2" />
+              ) : (
+                <Save className="size-4 ml-2" />
               )}
               حفظ الإعدادات
             </Button>

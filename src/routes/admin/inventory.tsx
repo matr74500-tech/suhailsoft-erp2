@@ -47,6 +47,7 @@ import { BarcodeLabelModal } from "@/components/BarcodeLabelModal";
 import { QuickPasteImportDialog } from "@/components/inventory/QuickPasteImportDialog";
 import { FileSpreadsheet } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { branchScoped } from "@/lib/branch-scope";
 import type { Tables, TablesUpdate } from "@/integrations/supabase/types";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -192,7 +193,7 @@ function AdminInventoryPage() {
     try {
       const [cats, whs, catalog] = await Promise.all([
         supabase.from("categories").select("*").order("name"),
-        supabase.from("warehouses").select("*").order("name"),
+        branchScoped((apply) => apply(supabase.from("warehouses").select("*").order("name"))),
         loadVisibleProducts(),
       ]);
       if (cats.error || whs.error) throw cats.error ?? whs.error;

@@ -102,4 +102,27 @@ describe("barcode-print utilities", () => {
     expect(html).toContain("repeat(5, minmax(0, 1fr))");
     expect(html).toContain("repeat(13, minmax(0, 1fr))");
   });
+
+  it("renders optional phone line when provided and omits it when blank", () => {
+    const withPhone = buildDirectBarcodeLabelsHtml({
+      name: "شاحن",
+      code: "6281000000014",
+      shopName: "متجر النور",
+      phone: "777-123-456",
+      price: null,
+      count: 2,
+    });
+
+    expect(withPhone).toContain('<div class="phone" dir="ltr">777-123-456</div>');
+    expect(withPhone).not.toContain('class="price"');
+
+    const withoutPhone = buildDirectBarcodeLabelsHtml({
+      name: "شاحن",
+      code: "6281000000014",
+      phone: "   ",
+      count: 1,
+    });
+
+    expect(withoutPhone).not.toContain('class="phone"');
+  });
 });

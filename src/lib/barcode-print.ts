@@ -86,6 +86,7 @@ export type DirectBarcodeLabelsParams = {
   code: string;
   price?: number | string | null | undefined;
   shopName?: string | null | undefined;
+  phone?: string | null | undefined;
   count: number;
   svgMarkup?: string;
   widthMm?: number;
@@ -102,6 +103,7 @@ export function buildDirectBarcodeLabelsHtml(params: DirectBarcodeLabelsParams):
   const safeName = escapeDocumentHtml(params.name.trim() || "صنف");
   const safeCode = escapeDocumentHtml(params.code.trim());
   const safeShop = params.shopName?.trim() ? escapeDocumentHtml(params.shopName.trim()) : "";
+  const safePhone = params.phone?.trim() ? escapeDocumentHtml(params.phone.trim()) : "";
   const numericPrice =
     params.price !== null && params.price !== undefined && params.price !== ""
       ? Number(params.price)
@@ -116,6 +118,7 @@ export function buildDirectBarcodeLabelsHtml(params: DirectBarcodeLabelsParams):
   const cardHtml = `
     <div class="label-card">
       ${safeShop ? `<div class="shop">${safeShop}</div>` : ""}
+      ${safePhone ? `<div class="phone" dir="ltr">${safePhone}</div>` : ""}
       <div class="name">${safeName}</div>
       <div class="barcode">${svgHtml}</div>
       ${hasPrice ? `<div class="price">${priceText}${params.priceLabel ? ` ${escapeDocumentHtml(params.priceLabel)}` : ""}</div>` : ""}
@@ -197,6 +200,16 @@ export function buildDirectBarcodeLabelsHtml(params: DirectBarcodeLabelsParams):
       border-bottom: 0.15mm solid #bbb;
       width: 100%;
       line-height: 1.1;
+    }
+    .phone {
+      font-size: ${isDense ? "4.8pt" : "5.5pt"};
+      font-weight: 600;
+      max-width: 100%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      line-height: 1.05;
+      color: #222222;
     }
     .name {
       font-size: ${isDense ? "6.2pt" : "7.2pt"};
@@ -295,6 +308,16 @@ ${sheets.join("\n")}
       border-bottom: 0.2mm solid #999;
       width: 100%;
       padding-bottom: 0.4mm;
+    }
+    .phone {
+      font-size: 6.5pt;
+      font-weight: 600;
+      max-width: 100%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      line-height: 1.1;
+      color: #222222;
     }
     .name {
       font-size: 8.5pt;

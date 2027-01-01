@@ -137,7 +137,17 @@ function CleanupPage() {
         setWarehouseId("");
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("toastCleanupError"));
+      const message =
+        error instanceof Error
+          ? error.message
+          : error &&
+              typeof error === "object" &&
+              "message" in error &&
+              typeof (error as { message?: unknown }).message === "string" &&
+              (error as { message: string }).message.trim()
+            ? (error as { message: string }).message
+            : t("toastCleanupError");
+      toast.error(message);
     } finally {
       setBusy(false);
     }

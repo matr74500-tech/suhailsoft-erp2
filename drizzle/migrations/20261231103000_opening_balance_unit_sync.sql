@@ -21,7 +21,7 @@ DECLARE
   item jsonb;
   wh uuid;
   qty numeric;
-  shelf text;
+  v_shelf text;
   entry_u text;
   entry_q numeric;
   entry_f numeric;
@@ -43,7 +43,7 @@ BEGIN
 
   FOR item IN SELECT value FROM jsonb_array_elements(_balances) LOOP
     wh := (item->>'warehouse_id')::uuid;
-    shelf := nullif(btrim(coalesce(item->>'shelf', '')), '');
+    v_shelf := nullif(btrim(coalesce(item->>'shelf', '')), '');
     entry_u := nullif(btrim(coalesce(item->>'entry_unit', '')), '');
     entry_q := nullif(item->>'entry_quantity', '')::numeric;
     entry_f := nullif(item->>'entry_factor', '')::numeric;
@@ -119,9 +119,9 @@ BEGIN
         LIMIT 1
       );
 
-      IF shelf IS NOT NULL THEN
+      IF v_shelf IS NOT NULL THEN
         INSERT INTO public.shelf_stock(product_id, warehouse_id, shelf, quantity)
-        VALUES (_product, wh, shelf, qty)
+        VALUES (_product, wh, v_shelf, qty)
         ON CONFLICT (product_id, warehouse_id, shelf)
         DO UPDATE SET quantity = excluded.quantity, updated_at = now();
       END IF;

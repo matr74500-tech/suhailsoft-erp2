@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -20,6 +20,8 @@ import {
 import { BarcodeSvg } from "@/components/BarcodeSvg";
 import { Printer, Tag, Settings2 } from "lucide-react";
 import { formatMoney } from "@/lib/money";
+import { supabase } from "@/integrations/supabase/client";
+import { normalizeBarcodeLabelSetting } from "@/lib/barcode-label-settings";
 
 export interface BarcodePrintableItem {
   id?: string | undefined;
@@ -36,6 +38,7 @@ interface BarcodeLabelModalProps {
   onOpenChange: (open: boolean) => void;
   items: BarcodePrintableItem[];
   defaultStoreName?: string;
+  defaultPhone?: string;
 }
 
 type LabelPreset = "50x30" | "40x25" | "38x25" | "60x40" | "70x35" | "100x50";
@@ -47,9 +50,12 @@ export function BarcodeLabelModal({
   onOpenChange,
   items,
   defaultStoreName = "سهيل سوفت",
+  defaultPhone = "",
 }: BarcodeLabelModalProps) {
   const [storeName, setStoreName] = useState(defaultStoreName);
+  const [phone, setPhone] = useState(defaultPhone);
   const [showStoreName, setShowStoreName] = useState(true);
+  const [showPhone, setShowPhone] = useState(true);
   const [showPrice, setShowPrice] = useState(true);
   const [showCode, setShowCode] = useState(true);
   const [showCategory, setShowCategory] = useState(false);
@@ -57,6 +63,28 @@ export function BarcodeLabelModal({
   const [orientation, setOrientation] = useState<LabelOrientation>("portrait");
   const [template, setTemplate] = useState<LabelTemplate>("standard");
   const [itemCopies, setItemCopies] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    void Promise.resolve(supabase.from("barcode_label_settings").select("*").limit(1))
+      .then(({ data }) => {
+        if (!active) return;
+        const row = Array.isArray(data) ? data[0] : data;
+        if (!row) return;
+        const cfg = normalizeBarcodeLabelSetting(row);
+        if (cfg.shop_name.trim()) setStoreName(cfg.shop_name);
+        setPhone(cfg.phone ?? "");
+        if (cfg.phone.trim()) setShowPhone(true);
+        setShowPrice(cfg.price_source !== "none");
+      })
+      .catch(() => {
+        // Keep current local modal state if offline or settings unavailable.
+      });
+    return () => {
+      active = false;
+    };
+  }, [open]);
 
   const getCopies = (item: BarcodePrintableItem, idx: number) => {
     const key = item.id || `${item.barcode || item.code || idx}`;
@@ -190,6 +218,11 @@ export function BarcodeLabelModal({
                   {template === "minimal" && (
                     <>
                       <div className="text-[10px] font-bold truncate max-w-full">{item.name}</div>
+                      {showPhone && phone.trim() && (
+                        <div className="text-[8px] font-semibold truncate max-w-full" dir="ltr">
+                          {phone.trim()}
+                        </div>
+                      )}
                       {codeVal ? (
                         <div className="my-auto flex items-center justify-center max-w-full">
                           <BarcodeSvg
@@ -211,6 +244,11 @@ export function BarcodeLabelModal({
                       {showStoreName && storeName && (
                         <div className="text-[8px] font-semibold truncate max-w-full w-full">
                           {storeName}
+                        </div>
+                      )}
+                      {showPhone && phone.trim() && (
+                        <div className="text-[8px] font-semibold truncate max-w-full" dir="ltr">
+                          {phone.trim()}
                         </div>
                       )}
                       <div className="text-[9px] truncate max-w-full">{item.name}</div>
@@ -236,7 +274,11 @@ export function BarcodeLabelModal({
                     <>
                       <div className="flex justify-between w-full border-b border-gray-400 pb-0.5 text-[8px] font-bold">
                         <span>{storeName}</span>
-                        {showCategory && item.category && <span>{item.category}</span>}
+                        {showCategory && item.category ? (
+                          <span>{item.category}</span>
+                        ) : showPhone && phone.trim() ? (
+                          <span dir="ltr">{phone.trim()}</span>
+                        ) : null}
                       </div>
                       <div className="text-[11px] font-bold truncate max-w-full my-0.5">
                         {item.name}
@@ -265,6 +307,11 @@ export function BarcodeLabelModal({
                       {showStoreName && storeName && (
                         <div className="text-[9px] font-bold truncate max-w-full border-b border-gray-300 w-full pb-0.5">
                           {storeName}
+                        </div>
+                      )}
+                      {showPhone && phone.trim() && (
+                        <div className="text-[8px] font-semibold truncate max-w-full" dir="ltr">
+                          {phone.trim()}
                         </div>
                       )}
                       <div className="text-[10px] font-semibold truncate max-w-full mt-0.5">
@@ -367,7 +414,18 @@ export function BarcodeLabelModal({
               />
             </div>
 
-            <div className="sm:col-span-2 flex flex-wrap items-center gap-3 pt-2">
+            <div>
+              <Label className="text-xs mb-1 block">رقم الهاتف (اختياري)</Label>
+              <Input
+                dir="ltr"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="777123456"
+                className="h-8 text-xs bg-background"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-2">
               <label className="flex items-center gap-1.5 cursor-pointer text-xs">
                 <input
                   type="checkbox"
@@ -376,6 +434,15 @@ export function BarcodeLabelModal({
                   className="rounded border-border text-primary"
                 />
                 المنشأة
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer text-xs">
+                <input
+                  type="checkbox"
+                  checked={showPhone}
+                  onChange={(e) => setShowPhone(e.target.checked)}
+                  className="rounded border-border text-primary"
+                />
+                الهاتف
               </label>
               <label className="flex items-center gap-1.5 cursor-pointer text-xs">
                 <input
@@ -465,6 +532,14 @@ export function BarcodeLabelModal({
                             {storeName}
                           </div>
                         )}
+                        {showPhone && phone.trim() && (
+                          <div
+                            className="text-[9px] font-semibold text-gray-700 truncate max-w-full"
+                            dir="ltr"
+                          >
+                            {phone.trim()}
+                          </div>
+                        )}
                         <div className="text-[11px] font-bold text-gray-900 truncate max-w-full my-0.5">
                           {item.name}
                         </div>
@@ -488,6 +563,14 @@ export function BarcodeLabelModal({
                         <div className="text-[11px] font-bold text-gray-900 truncate max-w-full">
                           {item.name}
                         </div>
+                        {showPhone && phone.trim() && (
+                          <div
+                            className="text-[9px] font-semibold text-gray-700 truncate max-w-full"
+                            dir="ltr"
+                          >
+                            {phone.trim()}
+                          </div>
+                        )}
                         {codeVal ? (
                           <div className="my-auto flex items-center justify-center">
                             <BarcodeSvg value={codeVal} height={32} fontSize={10} width={1.1} />
@@ -508,6 +591,14 @@ export function BarcodeLabelModal({
                             {storeName}
                           </div>
                         )}
+                        {showPhone && phone.trim() && (
+                          <div
+                            className="text-[9px] font-semibold text-gray-700 truncate max-w-full"
+                            dir="ltr"
+                          >
+                            {phone.trim()}
+                          </div>
+                        )}
                         <div className="text-[10px] truncate max-w-full">{item.name}</div>
                         {showPrice && item.price !== undefined && item.price !== null && (
                           <div className="text-[13px] font-extrabold text-black my-0.5">
@@ -526,7 +617,9 @@ export function BarcodeLabelModal({
                       <>
                         <div className="flex justify-between w-full border-b border-gray-300 pb-0.5 text-[9px] font-bold">
                           <span>{storeName}</span>
-                          <span>{item.category || "صنف عام"}</span>
+                          <span>
+                            {showPhone && phone.trim() ? phone.trim() : item.category || "صنف عام"}
+                          </span>
                         </div>
                         <div className="text-[11px] font-bold truncate max-w-full my-0.5">
                           {item.name}

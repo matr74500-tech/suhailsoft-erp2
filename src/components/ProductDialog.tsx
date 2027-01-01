@@ -50,6 +50,11 @@ import {
   resolvePrintableProductCode,
   type BarcodePrintLayout,
 } from "@/lib/barcode-print";
+import {
+  normalizeBarcodeLabelSetting,
+  resolveBarcodeLabelPrice,
+  type BarcodeLabelSetting,
+} from "@/lib/barcode-label-settings";
 import { silentPrintHtmlInIframe } from "@/lib/direct-print";
 import {
   FIXED_UNITS,
@@ -140,8 +145,13 @@ function ProductForm({
   onResetToNew,
 }: ProductFormProps) {
   const p = product;
-  const { canField, canAction, session, can } = useAuth();
-  const isManager = Boolean(can?.("admin") || canAction("settings.manage"));
+  const { canField, canAction, canPage, session, can } = useAuth();
+  const isAdmin = Boolean(can?.("admin"));
+  const canManageSettings = Boolean(
+    isAdmin ||
+    (canAction("settings.manage") && (typeof canPage === "function" ? canPage("settings") : true)),
+  );
+  const isManager = Boolean(isAdmin || canManageSettings);
   const visibleFields = fields.filter((fd) => canField(`attribute:${fd.name}`));
   const [busy, setBusy] = useState(false);
   const initialBarcode = normalizeBarcodeScan(p?.barcode ?? barcode ?? "");
@@ -217,11 +227,21 @@ function ProductForm({
   const [retailPrice, setRetailPrice] = useState(p?.price ? String(p.price) : "");
   const [printCount, setPrintCount] = useState("1");
   const [printLayout, setPrintLayout] = useState<BarcodePrintLayout>("a4-40");
+  const [labelSettings, setLabelSettings] = useState<BarcodeLabelSetting | null>(null);
   const printAfterSaveRef = useRef(false);
   const [showExtraUnits, setShowExtraUnits] = useState(false);
 
   const [category, setCategory] = useState(p?.category_id ?? NONE);
   const [warehouse, setWarehouse] = useState(() => p?.warehouse_id ?? warehouses[0]?.id ?? NONE);
+  const hadWarehouses = useRef(warehouses.length > 0);
+  useEffect(() => {
+    if (!hadWarehouses.current && warehouses.length > 0) {
+      hadWarehouses.current = true;
+      if (!p && warehouse === NONE) {
+        setWarehouse(warehouses[0].id);
+      }
+    }
+  }, [p, warehouse, warehouses]);
   const [unit, setUnit] = useState(p?.unit ?? FIXED_UNITS[0].name);
   const [packCapacity, setPackCapacity] = useState(
     p?.pack_capacity && Number(p.pack_capacity) > 1 ? String(p.pack_capacity) : "",
@@ -257,7 +277,7 @@ function ProductForm({
   const [addingSupplier, setAddingSupplier] = useState(false);
   const [creating, setCreating] = useState<string | null>(null);
 
-  const canCreateCatalog = canAction("settings.manage");
+  const canCreateCatalog = canManageSettings;
   const canManageSuppliers = canAction("suppliers.manage");
   const balanceAllowed = canField("quantity") && canAction("stocktake.adjust");
 
@@ -358,10 +378,22 @@ function ProductForm({
             ? { height: 28, width: 1.35, fontSize: 10, showText: true }
             : { height: 36, width: 1.5, fontSize: 11, showText: true };
       const svgMarkup = renderBarcodeSvgMarkup(printable, svgOptions);
+      const resolvedPrice = resolveBarcodeLabelPrice(labelSettings, {
+        price: target.price ?? (retailPrice || p?.price),
+        price_special: p?.price_special,
+        price_half: p?.price_half,
+        price_wholesale: p?.price_wholesale,
+        price_bulk: p?.price_bulk,
+        fallbackPrice: target.price ?? (retailPrice || p?.price),
+      });
       const html = buildDirectBarcodeLabelsHtml({
         name: target.name || productName || p?.name || "صنف",
         code: printable,
-        price: target.price ?? (retailPrice || p?.price),
+        price: resolvedPrice,
+        shopName: labelSettings?.shop_name?.trim() || undefined,
+        phone: labelSettings?.phone?.trim() || undefined,
+        widthMm: labelSettings?.label_width_mm,
+        heightMm: labelSettings?.label_height_mm,
         count: copies,
         svgMarkup,
         layout: printLayout,
@@ -372,7 +404,19 @@ function ProductForm({
       toast.success(`تم إرسال ${copies} ملصق باركود (${layoutLabel}) للطباعة المباشرة`);
       return true;
     },
-    [printCount, printLayout, productName, retailPrice, p?.name, p?.price],
+    [
+      printCount,
+      printLayout,
+      productName,
+      retailPrice,
+      p?.name,
+      p?.price,
+      p?.price_special,
+      p?.price_half,
+      p?.price_wholesale,
+      p?.price_bulk,
+      labelSettings,
+    ],
   );
 
   useEffect(() => {
@@ -416,6 +460,14 @@ function ProductForm({
         const supplierResult = await supplierQuery;
         if (!active) return;
         if (supplierResult.data) setSuppliers(supplierResult.data);
+      }
+      try {
+        const labelResult = await supabase.from("barcode_label_settings").select("*").limit(1);
+        if (!active) return;
+        const row = Array.isArray(labelResult.data) ? labelResult.data[0] : null;
+        if (row) setLabelSettings(normalizeBarcodeLabelSetting(row));
+      } catch {
+        // Ignore if barcode label settings unavailable offline or in tests.
       }
     };
     void load();
@@ -563,6 +615,10 @@ function ProductForm({
   }
 
   async function createCategory() {
+    if (!canCreateCatalog) {
+      toast.error("ليس لديك صلاحية إضافة أو إدارة الفئات");
+      return;
+    }
     const name = newCategory.trim();
     if (!name) return;
     const prefix = (newCategoryPrefix.trim() || "ITM").toUpperCase();
@@ -611,7 +667,13 @@ function ProductForm({
     }
     if (error) {
       setCreating(null);
-      toast.error(error.code === "23505" ? "الفئة موجودة مسبقاً" : error.message);
+      toast.error(
+        error.code === "23505"
+          ? "الفئة موجودة مسبقاً"
+          : error.code === "42501"
+            ? "ليس لديك صلاحية إضافة الفئات"
+            : error.message,
+      );
       return;
     }
     setLocalCategories((items) => [
@@ -627,6 +689,10 @@ function ProductForm({
   }
 
   async function updateCategory() {
+    if (!canCreateCatalog) {
+      toast.error("ليس لديك صلاحية تعديل الفئات");
+      return;
+    }
     if (!selectedCategoryObj) return;
     const name = editCategoryName.trim();
     if (!name) {
@@ -676,7 +742,13 @@ function ProductForm({
     }
     if (error) {
       setCreating(null);
-      toast.error(error.code === "23505" ? "اسم الفئة أو البادئة مستخدم مسبقاً" : error.message);
+      toast.error(
+        error.code === "23505"
+          ? "اسم الفئة أو البادئة مستخدم مسبقاً"
+          : error.code === "42501"
+            ? "ليس لديك صلاحية تعديل الفئات"
+            : error.message,
+      );
       return;
     }
     setLocalCategories((items) => items.map((c) => (c.id === id ? { ...c, name, prefix } : c)));
@@ -686,6 +758,10 @@ function ProductForm({
   }
 
   async function createUnit() {
+    if (!canCreateCatalog) {
+      toast.error("ليس لديك صلاحية إدارة الوحدات");
+      return;
+    }
     const name = newUnit.trim();
     if (!name) return;
     setCreating("unit");
@@ -732,7 +808,13 @@ function ProductForm({
     }
     if (error) {
       setCreating(null);
-      toast.error(error.code === "23505" ? "الوحدة موجودة مسبقاً" : error.message);
+      toast.error(
+        error.code === "23505"
+          ? "الوحدة موجودة مسبقاً"
+          : error.code === "42501"
+            ? "ليس لديك صلاحية إدارة الوحدات"
+            : error.message,
+      );
       return;
     }
     setLocalUnits((items) => [

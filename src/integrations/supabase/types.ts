@@ -402,6 +402,7 @@ export type Database = {
           label_height_mm: number;
           label_width_mm: number;
           labels_per_page: number;
+          phone: string;
           price_category: string | null;
           price_source: string;
           printer_type: string | null;
@@ -421,6 +422,7 @@ export type Database = {
           label_height_mm?: number;
           label_width_mm?: number;
           labels_per_page?: number;
+          phone?: string;
           price_category?: string | null;
           price_source?: string;
           printer_type?: string | null;
@@ -439,6 +441,7 @@ export type Database = {
           label_height_mm?: number;
           label_width_mm?: number;
           labels_per_page?: number;
+          phone?: string;
           price_category?: string | null;
           price_source?: string;
           printer_type?: string | null;
@@ -5182,13 +5185,14 @@ export type Database = {
       };
       save_barcode_label_settings: {
         Args: {
-          _custom_price: number;
+          _custom_price: number | null;
           _label_height_mm: number;
           _label_width_mm: number;
           _labels_per_page: number;
-          _price_category: string;
+          _phone?: string | null;
+          _price_category: string | null;
           _price_source: string;
-          _printer_type: string;
+          _printer_type: string | null;
           _product_name_field: string;
           _shop_name: string;
           _show_barcode_image: boolean;

@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/select";
 import { enqueueRpc, isTransientNetworkError } from "@/lib/offline/rpc-queue";
 import { patchCachedInventoryRow } from "@/lib/offline/inventory-cache";
+import { getCurrentBranchId } from "@/lib/branches";
 import { OptionalFeaturesPanel } from "@/components/settings/OptionalFeaturesPanel";
 import { CatalogSettingsPanel } from "@/components/settings/CatalogSettingsPanel";
 import { AdvancedOpsSettingsPanel } from "@/components/settings/AdvancedOpsSettingsPanel";
@@ -55,7 +56,10 @@ function SettingsPage() {
 
 function GeneralSettings() {
   const inv = useInventory();
-  const { can, canAction, session } = useAuth();
+  const { can, canAction, canPage, session } = useAuth();
+  const canManageSettings = Boolean(
+    can("admin") || (canAction("settings.manage") && canPage("settings")),
+  );
   return (
     <AppShell title="الإعدادات" roles={["storekeeper"]}>
       <SettingsNav current="/settings" />
@@ -71,7 +75,7 @@ function GeneralSettings() {
             : "تمت مزامنة أو استرجاع بيانات المخزون عبر مسار الكاش والمزامنة الحالي."}
         </div>
       )}
-      <fieldset disabled={!canAction("settings.manage")}>
+      <fieldset disabled={!canManageSettings}>
         <Tabs defaultValue="categories" dir="rtl">
           <TabsList className="flex-wrap h-auto">
             <TabsTrigger value="categories">الفئات</TabsTrigger>
@@ -96,6 +100,8 @@ function GeneralSettings() {
                 { key: "prefix", label: "بادئة الكود", dir: "ltr" },
               ]}
               hint="بادئة الكود تُستخدم لتوليد كود الصنف تلقائياً، مثل OFF-0001."
+              canManage={canManageSettings}
+              onSaved={inv.reload}
             />
           </TabsContent>
           <TabsContent value="warehouses">
@@ -104,6 +110,8 @@ function GeneralSettings() {
               rows={inv.warehouses}
               cols={[{ key: "name", label: "اسم المستودع / المعرض" }]}
               hint="أي تعديل يظهر فوراً في كل الشاشات والأجهزة."
+              canManage={canManageSettings}
+              onSaved={inv.reload}
             />
           </TabsContent>
           <TabsContent value="units">
@@ -115,6 +123,8 @@ function GeneralSettings() {
                 { key: "factor", label: "معامل التحويل الافتراضي", type: "number" },
               ]}
               hint="سعة العبوة الفعلية تُحدد لكل صنف، والمعامل هنا قيمة مقترحة."
+              canManage={canManageSettings}
+              onSaved={inv.reload}
             />
           </TabsContent>
           <TabsContent value="fields">
@@ -127,6 +137,8 @@ function GeneralSettings() {
                 { key: "options", label: "الخيارات (افصل بفاصلة)", type: "list" },
               ]}
               hint="الحقول الإضافية تظهر في نموذج الصنف وهي اختيارية."
+              canManage={canManageSettings}
+              onSaved={inv.reload}
             />
           </TabsContent>
           <TabsContent value="mins">
@@ -491,11 +503,15 @@ function ListEditor({
   rows,
   cols,
   hint,
+  canManage = true,
+  onSaved,
 }: {
   table: Table;
   rows: AnyRow[];
   cols: Col[];
   hint: string;
+  canManage?: boolean;
+  onSaved?: () => Promise<void> | void;
 }) {
   const empty = Object.fromEntries(cols.map((c) => [c.key, c.type === "kind" ? "text" : ""]));
   const [draft, setDraft] = useState<Record<string, string>>(empty);
@@ -510,10 +526,16 @@ function ListEditor({
 
   async function add(e: FormEvent) {
     e.preventDefault();
+    if (!canManage) {
+      toast.error("ليس لديك صلاحية إضافة أو تعديل الإعدادات");
+      return;
+    }
     if (!draft[cols[0]?.key ?? ""]?.trim()) return;
     const id = crypto.randomUUID();
     const operationId = crypto.randomUUID();
-    const record = payload(draft);
+    const baseRecord = payload(draft);
+    const record =
+      table === "warehouses" ? { ...baseRecord, branch_id: getCurrentBranchId() } : baseRecord;
     let { error } = await supabase.rpc("save_catalog_setting_offline", {
       _operation_id: operationId,
       _table: table,
@@ -521,7 +543,7 @@ function ListEditor({
       _record: record,
     });
     if (error && (error.code === "42883" || error.code === "PGRST202")) {
-      const legacy = await supabase.from(table).insert(record as never);
+      const legacy = await supabase.from(table).insert({ ...record, id } as never);
       error = legacy.error;
     }
     if (error && isTransientNetworkError(error)) {
@@ -542,7 +564,7 @@ function ListEditor({
       }
       setDraft(empty);
       const localRow = { ...record, id } as AnyRow;
-      setLocalRows((items) => [localRow, ...items]);
+      setLocalRows((items) => [...items, localRow]);
       const { data: auth } = await supabase.auth.getSession();
       if (auth.session?.user.id)
         await patchCachedInventoryRow(
@@ -555,13 +577,34 @@ function ListEditor({
       return;
     }
     if (error) {
-      toast.error(error.code === "23505" ? "الاسم موجود مسبقاً" : error.message);
+      toast.error(
+        error.code === "23505"
+          ? "الاسم موجود مسبقاً"
+          : error.code === "42501"
+            ? "ليس لديك صلاحية تنفيذ هذا الإجراء"
+            : error.message,
+      );
       return;
     }
     setDraft(empty);
+    const addedRow = { ...record, id } as AnyRow;
+    setLocalRows((items) => [...items, addedRow]);
+    const { data: auth } = await supabase.auth.getSession();
+    if (auth.session?.user.id)
+      await patchCachedInventoryRow(
+        auth.session.user.id,
+        table === "custom_fields" ? "fields" : table,
+        id,
+        record,
+      );
+    await onSaved?.();
     toast.success("تمت الإضافة");
   }
   async function save(id: string) {
+    if (!canManage) {
+      toast.error("ليس لديك صلاحية تعديل الإعدادات");
+      return;
+    }
     const operationId = crypto.randomUUID();
     const record = payload(edit);
     let { error } = await supabase.rpc("save_catalog_setting_offline", {
@@ -609,12 +652,29 @@ function ListEditor({
       return;
     }
     if (error) {
-      toast.error(error.message);
+      toast.error(error.code === "42501" ? "ليس لديك صلاحية تعديل الإعدادات" : error.message);
       return;
     }
     setEditing(null);
+    setLocalRows((items) =>
+      items.map((row) => (row.id === id ? ({ ...row, ...record } as AnyRow) : row)),
+    );
+    const { data: auth } = await supabase.auth.getSession();
+    if (auth.session?.user.id)
+      await patchCachedInventoryRow(
+        auth.session.user.id,
+        table === "custom_fields" ? "fields" : table,
+        id,
+        record,
+      );
+    await onSaved?.();
+    toast.success("تم حفظ التعديل");
   }
   async function remove(id: string) {
+    if (!canManage) {
+      toast.error("ليس لديك صلاحية حذف الإعدادات");
+      return;
+    }
     if (
       !(await confirmAction({
         title: "تأكيد الحذف؟",
@@ -625,8 +685,19 @@ function ListEditor({
     )
       return;
     const { error } = await supabase.from(table).delete().eq("id", id);
-    if (error)
-      toast.error(error.code === "23503" ? "لا يمكن الحذف لوجود بيانات مرتبطة" : error.message);
+    if (error) {
+      toast.error(
+        error.code === "23503"
+          ? "لا يمكن الحذف لوجود بيانات مرتبطة"
+          : error.code === "42501"
+            ? "ليس لديك صلاحية الحذف"
+            : error.message,
+      );
+      return;
+    }
+    setLocalRows((items) => items.filter((row) => row.id !== id));
+    await onSaved?.();
+    toast.success("تم الحذف");
   }
 
   const field = (c: Col, val: string, set: (v: string) => void) =>
@@ -656,25 +727,31 @@ function ListEditor({
 
   return (
     <div className="space-y-4 mt-4">
-      <form
-        onSubmit={add}
-        className="rounded-xl bg-card shadow-card p-4 flex flex-wrap items-end gap-3"
-      >
-        {cols.map((c) => (
-          <div key={c.key} className="space-y-1 flex-1 min-w-40">
-            <Label>{c.label}</Label>
-            {field(c, draft[c.key] ?? "", (v) => setDraft((d) => ({ ...d, [c.key]: v })))}
-          </div>
-        ))}
-        <Button type="submit">
-          <Plus className="size-4" /> إضافة
-        </Button>
-      </form>
+      {canManage ? (
+        <form
+          onSubmit={add}
+          className="rounded-xl bg-card shadow-card p-4 flex flex-wrap items-end gap-3"
+        >
+          {cols.map((c) => (
+            <div key={c.key} className="space-y-1 flex-1 min-w-40">
+              <Label>{c.label}</Label>
+              {field(c, draft[c.key] ?? "", (v) => setDraft((d) => ({ ...d, [c.key]: v })))}
+            </div>
+          ))}
+          <Button type="submit">
+            <Plus className="size-4" /> إضافة
+          </Button>
+        </form>
+      ) : (
+        <div className="rounded-xl border bg-muted/40 p-3 text-xs text-muted-foreground">
+          وضع القراءة فقط — يلزم توفر صلاحية إدارة الإعدادات لإضافة أو تعديل أو حذف العناصر.
+        </div>
+      )}
       <p className="text-xs text-muted-foreground">{hint}</p>
       <div className="rounded-xl bg-card shadow-card divide-y">
         {localRows.map((r) => (
           <div key={r.id} className="flex flex-wrap items-center gap-3 p-3">
-            {editing === r.id ? (
+            {canManage && editing === r.id ? (
               <>
                 {cols.map((c) => (
                   <div key={c.key} className="flex-1 min-w-32">
@@ -704,39 +781,43 @@ function ListEditor({
                     {show(c, r[c.key])}
                   </div>
                 ))}
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  aria-label="تعديل"
-                  onClick={() => {
-                    setEditing(r.id);
-                    setEdit(
-                      Object.fromEntries(
-                        cols.map((c) => [
-                          c.key,
-                          c.type === "list"
-                            ? ((r[c.key] as string[]) ?? []).join("، ")
-                            : String(r[c.key] ?? ""),
-                        ]),
-                      ),
-                    );
-                  }}
-                >
-                  <Pencil className="size-4" />
-                </Button>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  aria-label="حذف"
-                  onClick={() => void remove(r.id)}
-                >
-                  <Trash2 className="size-4 text-destructive" />
-                </Button>
+                {canManage && (
+                  <>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      aria-label="تعديل"
+                      onClick={() => {
+                        setEditing(r.id);
+                        setEdit(
+                          Object.fromEntries(
+                            cols.map((c) => [
+                              c.key,
+                              c.type === "list"
+                                ? ((r[c.key] as string[]) ?? []).join("، ")
+                                : String(r[c.key] ?? ""),
+                            ]),
+                          ),
+                        );
+                      }}
+                    >
+                      <Pencil className="size-4" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      aria-label="حذف"
+                      onClick={() => void remove(r.id)}
+                    >
+                      <Trash2 className="size-4 text-destructive" />
+                    </Button>
+                  </>
+                )}
               </>
             )}
           </div>
         ))}
-        {rows.length === 0 && (
+        {localRows.length === 0 && (
           <div className="p-6 text-center text-muted-foreground">لا توجد عناصر بعد</div>
         )}
       </div>

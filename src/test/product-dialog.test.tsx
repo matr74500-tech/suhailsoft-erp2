@@ -12,6 +12,13 @@ const state = vi.hoisted(() => ({
   fromCalls: [] as string[],
   orFilters: [] as string[],
   visibleProducts: [] as Record<string, unknown>[],
+  authOverride: null as null | {
+    can?: () => boolean;
+    canAction?: (key: string) => boolean;
+    canPage?: (key: string) => boolean;
+    canField?: (key: string) => boolean;
+    roles?: string[];
+  },
 }));
 
 function chainResult(table = "") {
@@ -80,10 +87,12 @@ vi.mock("@/integrations/supabase/client", () => ({
 vi.mock("@/lib/use-auth", () => ({
   useAuth: () => ({
     session: { user: { id: "user-1" } },
-    canField: () => true,
-    canAction: () => true,
-    can: () => true,
-    roles: ["admin"],
+    canField: (k: string) => (state.authOverride?.canField ? state.authOverride.canField(k) : true),
+    canAction: (k: string) =>
+      state.authOverride?.canAction ? state.authOverride.canAction(k) : true,
+    canPage: (k: string) => (state.authOverride?.canPage ? state.authOverride.canPage(k) : true),
+    can: () => (state.authOverride?.can ? state.authOverride.can() : true),
+    roles: state.authOverride?.roles ?? ["admin"],
   }),
 }));
 
@@ -794,5 +803,107 @@ describe("ProductDialog enhancements", () => {
       expect(screen.getByRole("heading", { name: "صنف جديد" })).toBeInTheDocument();
     });
     expect(screen.getByLabelText(/اسم الصنف/)).toHaveValue("");
+  });
+
+  it("hides category create and edit buttons for cashier/purchases users without settings.manage", () => {
+    state.authOverride = {
+      can: () => false,
+      canField: () => true,
+      canPage: (page) => ["sales", "purchases", "inventory"].includes(page),
+      canAction: (action) => ["sales.post", "purchases.post"].includes(action),
+      roles: ["cashier"],
+    };
+
+    try {
+      renderProductDialog({
+        product: {
+          id: "prod-cashier-1",
+          name: "صنف للعرض",
+          code: "ITM-0001",
+          custom_barcode: null,
+          barcode: null,
+          category_id: "cat-1",
+          shelf: null,
+          unit: "حبة",
+          cost: 10,
+          price: 15,
+          price_special: 0,
+          price_half: 0,
+          price_wholesale: 0,
+          price_bulk: 0,
+          reorder_level: 0,
+          reorder_qty: 0,
+          warehouse_id: null,
+          major_unit: null,
+          pack_capacity: 0,
+          description: null,
+          model_no: null,
+          image_url: null,
+          supplier: null,
+          attributes: {},
+          branch_id: null,
+          expiry_date: null,
+          created_at: "",
+          updated_at: "",
+        },
+        categories: [{ id: "cat-1", name: "عام", prefix: "ITM", next_seq: 1, created_at: "" }],
+      });
+
+      expect(screen.getByText("القسم / الفئة")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /فئة جديدة/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /تعديل الفئة/ })).not.toBeInTheDocument();
+    } finally {
+      state.authOverride = null;
+    }
+  });
+
+  it("hides category write buttons if user has settings.manage action without settings page permission", () => {
+    state.authOverride = {
+      can: () => false,
+      canField: () => true,
+      canPage: (page) => page !== "settings",
+      canAction: (action) => action === "settings.manage",
+      roles: ["storekeeper"],
+    };
+
+    try {
+      renderProductDialog({
+        categories: [{ id: "cat-1", name: "عام", prefix: "ITM", next_seq: 1, created_at: "" }],
+      });
+
+      expect(screen.queryByRole("button", { name: /فئة جديدة/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /تعديل الفئة/ })).not.toBeInTheDocument();
+    } finally {
+      state.authOverride = null;
+    }
+  });
+
+  it("auto-selects the first warehouse when warehouses finish loading after dialog mount", async () => {
+    const utils = renderProductDialog({ warehouses: [] });
+
+    expect(screen.getByLabelText("المستودع الافتراضي")).toHaveTextContent("بدون");
+
+    utils.rerender(
+      <ProductDialog
+        open
+        onOpenChange={vi.fn()}
+        product={null}
+        categories={[]}
+        warehouses={[
+          {
+            id: "wh-async-1",
+            name: "مخزن البيت",
+            branch_id: "00000000-0000-0000-0000-000000000001",
+            created_at: "",
+          },
+        ]}
+        units={[]}
+        fields={[]}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("المستودع الافتراضي")).toHaveTextContent("مخزن البيت");
+    });
   });
 });
