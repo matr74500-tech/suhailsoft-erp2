@@ -21,6 +21,7 @@ import { AppShell } from "@/components/AppShell";
 import { BarcodeScanner } from "@/components/BarcodeScanner";
 import { useInventory } from "@/hooks/use-inventory";
 import { findByCode } from "@/lib/inventory-utils";
+import { unitFactor } from "@/lib/product-units";
 import { useAuth } from "@/lib/use-auth";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
@@ -473,7 +474,7 @@ function ReturnsPage() {
           id: crypto.randomUUID(),
           productId: prod.id,
           name: prod.name,
-          unitName: prod.unit ?? "حبة",
+          unitName: "حبة",
           unitPrice: String(Number(prod.price) || 0),
           returnQty: "1",
           condition: "intact",
@@ -669,14 +670,21 @@ function ReturnsPage() {
       _refund_kind: refundKind,
       _payment_method: "نقدي",
       _notes: notes.trim() ? notes.trim() : "",
-      _items: includedLines.map((l) => ({
-        original_line_id: l.salesItemId,
-        product_id: l.productId,
-        quantity: Number(l.returnQty),
-        unit_price_yer: l.unitPrice,
-        condition: l.condition,
-        disposition: l.disposition,
-      })),
+      _items: includedLines.map((l) => {
+        const prod = productMap.get(l.productId);
+        const unitName = l.unitName?.trim() || "حبة";
+        const factor = l.factor && l.factor > 0 ? l.factor : prod ? unitFactor(prod, unitName) : 1;
+        return {
+          original_line_id: l.salesItemId,
+          product_id: l.productId,
+          quantity: Number(l.returnQty),
+          unit_name: unitName,
+          conversion_factor: factor,
+          unit_price_yer: l.unitPrice,
+          condition: l.condition,
+          disposition: l.disposition,
+        };
+      }),
     };
 
     submittingRef.current = true;
@@ -808,14 +816,21 @@ function ReturnsPage() {
       _refund_kind: refundKind,
       _payment_method: "نقدي",
       _notes: ["[بدون فاتورة]", notes.trim()].filter(Boolean).join(" · "),
-      _items: includedFreeLines.map((l) => ({
-        original_line_id: null,
-        product_id: l.productId,
-        quantity: Number(l.returnQty),
-        unit_price_yer: Number(l.unitPrice) || 0,
-        condition: l.condition,
-        disposition: l.disposition,
-      })),
+      _items: includedFreeLines.map((l) => {
+        const prod = productMap.get(l.productId);
+        const unitName = l.unitName?.trim() || "حبة";
+        const factor = prod ? unitFactor(prod, unitName) : 1;
+        return {
+          original_line_id: null,
+          product_id: l.productId,
+          quantity: Number(l.returnQty),
+          unit_name: unitName,
+          conversion_factor: factor,
+          unit_price_yer: Number(l.unitPrice) || 0,
+          condition: l.condition,
+          disposition: l.disposition,
+        };
+      }),
     };
     submittingRef.current = true;
     setBusy(true);
@@ -934,22 +949,37 @@ function ReturnsPage() {
         .filter(Boolean)
         .join(" · "),
       _items: usingFreeReturn
-        ? includedFreeLines.map((l) => ({
-            original_line_id: null,
-            product_id: l.productId,
-            quantity: Number(l.returnQty),
-            unit_price_yer: Number(l.unitPrice) || 0,
-            condition: l.condition,
-            disposition: l.disposition,
-          }))
-        : includedLines.map((l) => ({
-            original_line_id: l.salesItemId,
-            product_id: l.productId,
-            quantity: Number(l.returnQty),
-            unit_price_yer: l.unitPrice,
-            condition: l.condition,
-            disposition: l.disposition,
-          })),
+        ? includedFreeLines.map((l) => {
+            const prod = productMap.get(l.productId);
+            const unitName = l.unitName?.trim() || "حبة";
+            const factor = prod ? unitFactor(prod, unitName) : 1;
+            return {
+              original_line_id: null,
+              product_id: l.productId,
+              quantity: Number(l.returnQty),
+              unit_name: unitName,
+              conversion_factor: factor,
+              unit_price_yer: Number(l.unitPrice) || 0,
+              condition: l.condition,
+              disposition: l.disposition,
+            };
+          })
+        : includedLines.map((l) => {
+            const prod = productMap.get(l.productId);
+            const unitName = l.unitName?.trim() || "حبة";
+            const factor =
+              l.factor && l.factor > 0 ? l.factor : prod ? unitFactor(prod, unitName) : 1;
+            return {
+              original_line_id: l.salesItemId,
+              product_id: l.productId,
+              quantity: Number(l.returnQty),
+              unit_name: unitName,
+              conversion_factor: factor,
+              unit_price_yer: l.unitPrice,
+              condition: l.condition,
+              disposition: l.disposition,
+            };
+          }),
     };
 
     submittingRef.current = true;

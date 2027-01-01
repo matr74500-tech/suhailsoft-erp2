@@ -390,7 +390,7 @@ function DeliveryNotesPage() {
           price: line.unit_price_yer,
           tier: "price",
           warehouseId: selectedWarehouse,
-          unitName: product.unit,
+          unitName: "حبة",
           note: `من فاتورة #${invoice.number}`,
         },
       ]);
@@ -429,7 +429,7 @@ function DeliveryNotesPage() {
           price: product.price,
           tier: "price",
           warehouseId: selectedWarehouse,
-          unitName: product.unit,
+          unitName: "حبة",
           note: "",
         },
       ]);

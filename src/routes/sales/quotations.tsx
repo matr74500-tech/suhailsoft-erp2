@@ -324,7 +324,7 @@ function SalesQuotationsPage() {
           price: product.price,
           tier: "price",
           warehouseId: selectedWarehouse,
-          unitName: product.unit,
+          unitName: "حبة",
           lineDiscountPct: 0,
           lineDiscountYER: 0,
           note: "",

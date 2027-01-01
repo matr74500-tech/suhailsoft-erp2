@@ -133,11 +133,7 @@ export function QuickPasteImportDialog({
       }
 
       const entryQty = row.openingQty !== null && row.openingQty > 0 ? row.openingQty : 0;
-      const calc = calculateAllUnitBalances(
-        entryQty,
-        row.unit || FIXED_UNITS[0].name,
-        systemUnits,
-      );
+      const calc = calculateAllUnitBalances(entryQty, row.unit || FIXED_UNITS[0].name, systemUnits);
       const savedUnit = !isUpdate && calc.entry_factor > 1 ? FIXED_UNITS[0].name : calc.entry_unit;
 
       const payload: Record<string, unknown> = {

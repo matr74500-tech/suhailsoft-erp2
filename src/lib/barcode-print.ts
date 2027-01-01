@@ -77,7 +77,8 @@ export function getBarcodeSheetCount(
   layout: BarcodePrintLayout = "thermal",
 ): number {
   const safeCount = clampLabelCount(count);
-  const meta = BARCODE_PRINT_LAYOUTS.find((l) => l.id === layout) ?? BARCODE_PRINT_LAYOUTS[2];
+  const meta = BARCODE_PRINT_LAYOUTS.find((l) => l.id === layout) ??
+    BARCODE_PRINT_LAYOUTS[2] ?? { perSheet: 1 };
   return Math.ceil(safeCount / meta.perSheet);
 }
 
@@ -88,11 +89,11 @@ export type DirectBarcodeLabelsParams = {
   shopName?: string | null | undefined;
   phone?: string | null | undefined;
   count: number;
-  svgMarkup?: string;
-  widthMm?: number;
-  heightMm?: number;
-  priceLabel?: string;
-  layout?: BarcodePrintLayout;
+  svgMarkup?: string | undefined;
+  widthMm?: number | undefined;
+  heightMm?: number | undefined;
+  priceLabel?: string | undefined;
+  layout?: BarcodePrintLayout | undefined;
 };
 
 export function buildDirectBarcodeLabelsHtml(params: DirectBarcodeLabelsParams): string {

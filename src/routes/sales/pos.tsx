@@ -360,7 +360,7 @@ function POSScreen() {
     );
     return availableProductsFirst(matches, (product) =>
       autoWarehouse
-        ? Boolean(pickWarehouse(product.id, warehouseUnitFactor(product, product.unit)))
+        ? Boolean(pickWarehouse(product.id, warehouseUnitFactor(product, "حبة")))
         : Boolean(selectedWarehouse) && qty(product.id, selectedWarehouse) > 0,
     );
   }, [
@@ -1504,9 +1504,7 @@ function POSScreen() {
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="list">
                   {visibleProducts.map((product) => {
                     const available = autoWarehouse
-                      ? Boolean(
-                          pickWarehouse(product.id, warehouseUnitFactor(product, product.unit)),
-                        )
+                      ? Boolean(pickWarehouse(product.id, warehouseUnitFactor(product, "حبة")))
                       : Boolean(selectedWarehouse) && qty(product.id, selectedWarehouse) > 0;
                     const stockCount =
                       canField("quantity") && !autoWarehouse && selectedWarehouse
@@ -1538,7 +1536,7 @@ function POSScreen() {
                         <div className="flex items-end justify-between gap-1 border-t border-border/50 pt-1.5">
                           <span dir="ltr" className="text-xs font-bold text-primary tabular-nums">
                             {formatMoney(
-                              resolveProductTierPrice(product, activeTier, product.unit).unitPrice,
+                              resolveProductTierPrice(product, activeTier, "حبة").unitPrice,
                             )}
                           </span>
                           <span

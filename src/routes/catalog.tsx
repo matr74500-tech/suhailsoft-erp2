@@ -311,7 +311,7 @@ function CatalogPage() {
           {layoutMode === "grid_vertical" && (
             <div className="space-y-1">
               <Label className="text-xs">الأعمدة</Label>
-              <Select value={cols} onValueChange={setCols}>
+              <Select value={cols} onValueChange={(v) => setCols(v as "2" | "3" | "4" | "5")}>
                 <SelectTrigger className="w-20 h-8 text-xs bg-background">
                   <SelectValue />
                 </SelectTrigger>

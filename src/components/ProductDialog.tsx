@@ -171,17 +171,22 @@ function ProductForm({
       if (!safe) return false;
       const seq = ++lookupSeqRef.current;
       try {
-        const query = supabase.from("visible_products").select("*");
-        if (typeof (query as { or?: unknown }).or !== "function") return false;
-        const orResult = (
-          query as unknown as {
-            or: (filter: string) => {
-              limit?: (n: number) => PromiseLike<{ data?: unknown[] | null; error?: unknown }>;
-              then?: PromiseLike<{ data?: unknown[] | null; error?: unknown }>["then"];
+        type LookupRes = { data?: unknown[] | null; error?: unknown };
+        const query = (
+          supabase.from as unknown as (table: string) => {
+            select: (cols: string) => {
+              or?: (filter: string) => PromiseLike<LookupRes> & {
+                limit?: (n: number) => PromiseLike<LookupRes>;
+              };
             };
           }
-        ).or(`barcode.eq.${safe},custom_barcode.eq.${safe},code.eq.${safe}`);
-        const res = typeof orResult.limit === "function" ? await orResult.limit(1) : await orResult;
+        )("visible_products").select("*");
+        if (typeof query.or !== "function") return false;
+        const orResult = query.or(`barcode.eq.${safe},custom_barcode.eq.${safe},code.eq.${safe}`);
+        const res =
+          typeof orResult.limit === "function"
+            ? await Promise.resolve(orResult.limit(1))
+            : await Promise.resolve(orResult);
         if (seq !== lookupSeqRef.current) return false;
         if (res?.error || !Array.isArray(res?.data) || res.data.length === 0) return false;
         const found = res.data[0] as Product | undefined;
@@ -237,7 +242,7 @@ function ProductForm({
   useEffect(() => {
     if (!hadWarehouses.current && warehouses.length > 0) {
       hadWarehouses.current = true;
-      if (!p && warehouse === NONE) {
+      if (!p && warehouse === NONE && warehouses[0]) {
         setWarehouse(warehouses[0].id);
       }
     }
@@ -392,8 +397,8 @@ function ProductForm({
         price: resolvedPrice,
         shopName: labelSettings?.shop_name?.trim() || undefined,
         phone: labelSettings?.phone?.trim() || undefined,
-        widthMm: labelSettings?.label_width_mm,
-        heightMm: labelSettings?.label_height_mm,
+        widthMm: labelSettings?.label_width_mm ?? undefined,
+        heightMm: labelSettings?.label_height_mm ?? undefined,
         count: copies,
         svgMarkup,
         layout: printLayout,
@@ -1278,8 +1283,13 @@ function ProductForm({
           price?: number | null;
         };
         try {
-          const lookup = await supabase
-            .from("visible_products")
+          const lookup = await (
+            supabase.from as unknown as (table: string) => {
+              select: (cols: string) => {
+                eq: (col: string, val: string) => PromiseLike<{ data?: unknown[] | null }>;
+              };
+            }
+          )("visible_products")
             .select("name, code, custom_barcode, barcode, price")
             .eq("id", productId);
           const fetched = Array.isArray(lookup.data) ? lookup.data[0] : null;

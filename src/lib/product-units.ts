@@ -134,7 +134,7 @@ export function calculateAllUnitBalances(
     merged.push({ name: clean, factor: Number.isFinite(factor) && factor > 0 ? factor : 1 });
   };
 
-  for (const u of unitsForProduct({ pack_capacity: packCapacity })) {
+  for (const u of unitsForProduct({ pack_capacity: packCapacity ?? null })) {
     pushUnique(u.name, u.factor);
   }
   for (const u of availableUnits) {
@@ -172,7 +172,7 @@ export function formatOfficialUnitBreakdown(
   packCapacity?: number | null,
 ): OfficialUnitBreakdownItem[] {
   if (!Number.isFinite(baseQty) || baseQty <= 0) return [];
-  return unitsForProduct({ pack_capacity: packCapacity }).map((u) => {
+  return unitsForProduct({ pack_capacity: packCapacity ?? null }).map((u) => {
     const amount = roundQuantity(baseQty / u.factor, 2);
     return {
       name: u.name,

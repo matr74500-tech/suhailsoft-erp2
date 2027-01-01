@@ -363,7 +363,7 @@ function QuickSaleScreen() {
     () =>
       availableProductsFirst(matchingProducts, (product) =>
         autoWarehouse
-          ? Boolean(pickWarehouse(product.id, warehouseUnitFactor(product, product.unit)))
+          ? Boolean(pickWarehouse(product.id, warehouseUnitFactor(product, "حبة")))
           : Boolean(selectedWarehouse) && qty(product.id, selectedWarehouse) > 0,
       ),
     [matchingProducts, qty, selectedWarehouse, autoWarehouse, pickWarehouse],
@@ -1550,7 +1550,7 @@ function QuickSaleScreen() {
               {orderedProducts.slice(0, 50).map((p) => {
                 const stockVal =
                   canField("quantity") && !autoWarehouse ? qty(p.id, selectedWarehouse) : null;
-                const tierPreviewPrice = resolveProductTierPrice(p, activeTier, p.unit).unitPrice;
+                const tierPreviewPrice = resolveProductTierPrice(p, activeTier, "حبة").unitPrice;
                 return (
                   <Button
                     key={p.id}

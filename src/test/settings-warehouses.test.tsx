@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 
 const state = vi.hoisted(() => ({
   success: vi.fn(),
@@ -134,7 +134,7 @@ describe("Settings warehouses branch scoping and refresh", () => {
     const branchId = "11111111-1111-4111-8111-111111111111";
     setCurrentBranchId(branchId);
 
-    const Page = Route.options.component as () => JSX.Element;
+    const Page = Route.options.component as () => ReactElement;
     render(<Page />);
 
     const warehousesTab = screen.getByRole("tab", { name: "المستودعات" });

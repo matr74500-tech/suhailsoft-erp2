@@ -49,7 +49,7 @@ import { useAuth } from "@/lib/use-auth";
 import { useAutoFocusSearch } from "@/hooks/use-auto-focus-search";
 import { findByCode, PRICE_TIERS, type PriceKey } from "@/lib/inventory-utils";
 import { SaleLineUnitPicker } from "@/components/sales/SaleLineUnitPicker";
-import { resolvePriceForUnit } from "@/lib/sale-unit-switch";
+import { resolveLineUnitFactor, resolvePriceForUnit } from "@/lib/sale-unit-switch";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { enqueueRpc } from "@/lib/offline/rpc-queue";
@@ -292,7 +292,7 @@ function SalesReturnsPage() {
           price: line.unit_price_yer,
           tier: "price",
           warehouseId: selectedWarehouse,
-          unitName: line.unit_name || product.unit,
+          unitName: line.unit_name || "حبة",
           originalInvoiceId: invoice.id,
           originalInvoiceNumber: invoice.number?.toString() || "",
           originalLineId: line.id,
@@ -336,7 +336,7 @@ function SalesReturnsPage() {
           price: product.price,
           tier: "price",
           warehouseId: selectedWarehouse,
-          unitName: product.unit,
+          unitName: "حبة",
           bonusQty: 0,
           lineDiscountPct: 0,
           lineDiscountYER: 0,
@@ -481,19 +481,25 @@ function SalesReturnsPage() {
         _notes: [`مرتجع - ${reason}`, notes, referenceNo ? `مرجع: ${referenceNo}` : ""]
           .filter(Boolean)
           .join(" · "),
-        _items: cart.map((item) => ({
-          original_line_id: item.originalLineId || null,
-          product_id: item.product.id,
-          quantity: item.qty,
-          unit_price_yer: Math.max(
-            0,
-            Math.round(((item.price * item.qty - (item.lineDiscountYER || 0)) / item.qty) * 100) /
-              100,
-          ),
-          condition:
-            returnReason === "defective" || returnReason === "damaged" ? "damaged" : "intact",
-          disposition: "restock",
-        })),
+        _items: cart.map((item) => {
+          const unitName = item.unitName?.trim() || "حبة";
+          const conversionFactor = resolveLineUnitFactor(item.product, unitName);
+          return {
+            original_line_id: item.originalLineId || null,
+            product_id: item.product.id,
+            quantity: item.qty,
+            unit_name: unitName,
+            conversion_factor: conversionFactor,
+            unit_price_yer: Math.max(
+              0,
+              Math.round(((item.price * item.qty - (item.lineDiscountYER || 0)) / item.qty) * 100) /
+                100,
+            ),
+            condition:
+              returnReason === "defective" || returnReason === "damaged" ? "damaged" : "intact",
+            disposition: "restock",
+          };
+        }),
       };
       if (!navigator.onLine) {
         await enqueueRpc({ id: operationId, name: "post_return_offline", args: args as never });
