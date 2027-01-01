@@ -10,6 +10,7 @@ const fixture = vi.hoisted(() => ({
   failSecondPage: false,
   failItemPage: false,
   includeTax: false,
+  includeReturn: false,
   zeroLine: false,
   mixedWarehouse: false,
   lineUsesHeader: false,
@@ -90,6 +91,21 @@ vi.mock("@/integrations/supabase/client", () => ({
             const filtered = items.filter((item) => selectedIds.includes(item.invoice_id));
             return { data: filtered.slice(from, from + 1), count: filtered.length, error: null };
           }
+          if (table === "sales_returns") {
+            const returns = fixture.includeReturn
+              ? [
+                  {
+                    id: "return-0",
+                    invoice_id: "invoice-0",
+                    warehouse_id: "w1",
+                    customer_id: null,
+                    document_date: "2026-12-13",
+                    total_yer: 100,
+                  },
+                ]
+              : [];
+            return { data: returns, count: returns.length, error: null };
+          }
           if (table !== "sales_invoices") throw new Error("unexpected table");
           if (from && fixture.failSecondPage) {
             return { data: null, count: null, error: new Error("تعذّر تحميل الصفحة التالية") };
@@ -123,6 +139,7 @@ beforeEach(() => {
   fixture.failSecondPage = false;
   fixture.failItemPage = false;
   fixture.includeTax = false;
+  fixture.includeReturn = false;
   fixture.zeroLine = false;
   fixture.mixedWarehouse = false;
   fixture.lineUsesHeader = false;
@@ -264,6 +281,15 @@ it("shows totals from every page even when the API returns less than the request
   expect(within(net).getByText(formatNumber(350))).toBeInTheDocument();
   const invoices = screen.getByRole("row", { name: /إجمالي الفواتير/ });
   expect(within(invoices).getByText(formatNumber(2))).toBeInTheDocument();
+});
+
+it("deducts posted sales returns from net sales in the summary report", async () => {
+  fixture.includeReturn = true;
+  render(<Page />);
+  const returnsRow = await screen.findByRole("row", { name: /إجمالي المرتجعات/ });
+  expect(within(returnsRow).getByText(formatNumber(100))).toBeInTheDocument();
+  const netRow = screen.getByRole("row", { name: /صافي المبيعات/ });
+  expect(within(netRow).getByText(formatNumber(250))).toBeInTheDocument();
 });
 
 it("does not present a partial financial report as complete when a page fails", async () => {

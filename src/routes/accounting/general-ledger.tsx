@@ -1,5 +1,5 @@
 import { catalogPages } from "@/lib/catalog-pages";
-import { addDaysISO, formatSystemDate } from "@/lib/dates";
+import { formatSystemDate } from "@/lib/dates";
 import { useTranslation } from "@/lib/i18n";
 import { formatMoney } from "@/lib/money";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -34,7 +34,6 @@ import {
 } from "@/components/ui/table";
 import { TableSkeleton } from "@/components/ui/table-skeleton";
 import { supabase } from "@/integrations/supabase/client";
-import type { Tables } from "@/integrations/supabase/types";
 import { toast } from "sonner";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpLeft, X } from "lucide-react";
@@ -95,12 +94,65 @@ export const Route = createFileRoute("/accounting/general-ledger")({
   component: GeneralLedgerPage,
 });
 
+type LedgerEntryRow = {
+  id: string;
+  entry_number: string | null;
+  source_date: string;
+  description: string;
+  account_code: string;
+  account_name: string;
+  debit: number;
+  credit: number;
+  currency_code: string;
+  source_table: string | null;
+  source_key: string | null;
+};
+
+type RawJournalLineJoin = {
+  id: string;
+  description: string | null;
+  debit_base: number | null;
+  credit_base: number | null;
+  currency_code: string | null;
+  journal_entries: {
+    entry_number: string | null;
+    entry_date: string;
+    description: string | null;
+    source_type: string | null;
+    source_id: string | null;
+    status: string | null;
+  } | null;
+  accounts: {
+    code: string;
+    name_ar: string;
+    account_type: string | null;
+  } | null;
+};
+
+function mapJournalLine(row: RawJournalLineJoin): LedgerEntryRow {
+  const je = row.journal_entries;
+  const acc = row.accounts;
+  return {
+    id: row.id,
+    entry_number: je?.entry_number ?? null,
+    source_date: je?.entry_date ?? "",
+    description: row.description?.trim() || je?.description?.trim() || "",
+    account_code: acc?.code ?? "",
+    account_name: acc?.name_ar ?? "",
+    debit: Number(row.debit_base ?? 0),
+    credit: Number(row.credit_base ?? 0),
+    currency_code: row.currency_code || "YER",
+    source_table: je?.source_type ?? null,
+    source_key: je?.source_id ?? null,
+  };
+}
+
 function sourceReviewTab(
   sourceTable: string | null | undefined,
 ): "sales" | "returns" | "receipts" | null {
-  if (sourceTable === "sales_invoices") return "sales";
-  if (sourceTable === "sales_returns") return "returns";
-  if (sourceTable === "vouchers") return "receipts";
+  if (sourceTable === "sales_invoice" || sourceTable === "sales_invoices") return "sales";
+  if (sourceTable === "sales_return" || sourceTable === "sales_returns") return "returns";
+  if (sourceTable === "voucher" || sourceTable === "vouchers") return "receipts";
   return null;
 }
 
@@ -110,11 +162,11 @@ function GeneralLedgerPage() {
   const userId = session?.user.id ?? null;
   const search = Route.useSearch();
   const navigate = useNavigate();
-  const [entries, setEntries] = useState<Tables<"general_ledger">[]>([]);
+  const [entries, setEntries] = useState<LedgerEntryRow[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [inspectedEntry, setInspectedEntry] = useState<Tables<"general_ledger"> | null>(null);
+  const [inspectedEntry, setInspectedEntry] = useState<LedgerEntryRow | null>(null);
   const limit = 20;
   const [accounts, setAccounts] = useState<AccountLookup[] | null>(null);
   const [accountsError, setAccountsError] = useState("");
@@ -198,15 +250,19 @@ function GeneralLedgerPage() {
   const invalidRange = Boolean(search.from && search.to && search.from > search.to);
   const ledgerQuery = useCallback(() => {
     let query = supabase
-      .from("general_ledger")
-      .select("*", { count: "exact" })
-      .order("source_date", { ascending: false })
+      .from("journal_lines")
+      .select(
+        "id, description, debit_base, credit_base, currency_code, journal_entries!inner(entry_number, entry_date, description, source_type, source_id, status), accounts!inner(code, name_ar, account_type)",
+        { count: "exact" },
+      )
+      .eq("journal_entries.status", "posted")
+      .order("created_at", { ascending: false })
       .order("id");
 
-    if (search.from) query = query.gte("source_date", search.from);
-    if (search.to) query = query.lt("source_date", `${addDaysISO(search.to, 1)}T00:00:00Z`);
-    if (search.account) query = query.eq("account_code", search.account);
-    if (accountCodes) query = query.in("account_code", accountCodes);
+    if (search.from) query = query.gte("journal_entries.entry_date", search.from);
+    if (search.to) query = query.lte("journal_entries.entry_date", search.to);
+    if (search.account) query = query.eq("accounts.code", search.account);
+    if (accountCodes) query = query.in("accounts.code", accountCodes);
 
     return query;
   }, [search.from, search.to, search.account, accountCodes]);
@@ -241,10 +297,10 @@ function GeneralLedgerPage() {
       };
     }
     const offset = (search.page - 1) * limit;
-    const ledgerCacheKey = `accounting-gl:${search.page}:${search.from}:${search.to}:${search.account}:${search.account_type ?? ""}`;
+    const ledgerCacheKey = `accounting-gl-v2:${search.page}:${search.from}:${search.to}:${search.account}:${search.account_type ?? ""}`;
     const loadCachedLedger = async () => {
       const cached = await readOfflineSnapshot<{
-        entries: Tables<"general_ledger">[];
+        entries: LedgerEntryRow[];
         total: number;
       }>(userId, ledgerCacheKey);
       if (!active || !cached) return false;
@@ -280,7 +336,7 @@ function GeneralLedgerPage() {
           setLoading(false);
           return;
         }
-        const nextEntries = data ?? [];
+        const nextEntries = ((data ?? []) as unknown as RawJournalLineJoin[]).map(mapJournalLine);
         const nextTotal = count ?? 0;
         setEntries(nextEntries);
         setTotal(nextTotal);
@@ -330,7 +386,8 @@ function GeneralLedgerPage() {
         (entry) => entry.id,
       );
       if (data.length !== total) throw new Error();
-      downloadCsv(data);
+      const mapped = (data as unknown as RawJournalLineJoin[]).map(mapJournalLine);
+      downloadCsv(mapped);
     } catch {
       toast.error("تعذّر تصدير السجل كاملًا؛ حدّث الصفحة وأعد المحاولة");
     } finally {
@@ -340,15 +397,26 @@ function GeneralLedgerPage() {
   function downloadCsv(records = entries) {
     const rows = records.map((entry) => [
       formatDate(entry.source_date),
+      entry.entry_number ?? "",
       entry.description,
       entry.account_code,
       Number(entry.debit).toLocaleString(),
       Number(entry.credit).toLocaleString(),
       entry.currency_code,
-      entry.source_table,
-      entry.source_key,
+      entry.source_table ?? "",
+      entry.source_key ?? "",
     ]);
-    const header = ["التاريخ", "الوصف", "كود الحساب", "مدين", "دائن", "عملة", "المصدر", "المفتاح"];
+    const header = [
+      "التاريخ",
+      "رقم القيد",
+      "الوصف",
+      "كود الحساب",
+      "مدين",
+      "دائن",
+      "عملة",
+      "المصدر",
+      "المفتاح",
+    ];
     const rowsWithHeader = [header, ...rows];
     const csvContent = rowsWithHeader
       .map((r) => r.map((field) => `"${String(field ?? "").replace(/"/g, '""')}"`).join(","))
@@ -590,9 +658,20 @@ function GeneralLedgerPage() {
           {inspectedEntry && (
             <div className="mt-4 space-y-4 text-sm">
               <div className="rounded-lg border border-border bg-muted/30 p-3 space-y-2">
+                {inspectedEntry.entry_number && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">رقم القيد</span>
+                    <span className="font-mono text-xs font-semibold">
+                      {inspectedEntry.entry_number}
+                    </span>
+                  </div>
+                )}
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-muted-foreground">الحساب</span>
-                  <span className="font-mono font-bold">{inspectedEntry.account_code}</span>
+                  <span className="font-mono font-bold">
+                    {inspectedEntry.account_code}
+                    {inspectedEntry.account_name ? ` — ${inspectedEntry.account_name}` : ""}
+                  </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-muted-foreground">الوصف</span>

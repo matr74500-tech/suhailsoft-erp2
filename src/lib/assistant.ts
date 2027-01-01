@@ -446,7 +446,27 @@ export async function loadReportInvoices(start: string, end: string) {
   );
 }
 
-/** Assistant totals use posted document dates without requiring item or customer detail. */
+export async function loadReportReturns(start: string, end: string) {
+  return catalogPages(
+    (offset, last) =>
+      supabase
+        .from("sales_returns")
+        .select(
+          "id, total_yer, customer_id, customer_name, document_date, warehouse_id, invoice_id",
+          {
+            count: "exact",
+          },
+        )
+        .gte("document_date", start)
+        .lt("document_date", end)
+        .eq("status", "posted")
+        .order("id")
+        .range(offset, last),
+    (row) => row.id,
+  );
+}
+
+/** Assistant and dashboard totals use posted document dates and deduct posted returns. */
 export async function getAssistantSalesTotals(period: "day" | "week" | "month") {
   const end = todayISO(await loadSystemTimezoneSetting());
   const day = new Date(end + "T00:00:00Z").getUTCDay();
@@ -456,11 +476,20 @@ export async function getAssistantSalesTotals(period: "day" | "week" | "month") 
       : period === "month"
         ? end.slice(0, 7) + "-01"
         : end;
-  const { data: invoices } = await loadReportInvoices(start, addDaysISO(end, 1));
+  const endExclusive = addDaysISO(end, 1);
+  const [{ data: invoices }, { data: returns }] = await Promise.all([
+    loadReportInvoices(start, endExclusive),
+    loadReportReturns(start, endExclusive).catch(() => ({ data: [] as { total_yer: number }[] })),
+  ]);
+  const grossTotal = invoices.reduce((sum, row) => sum + Number(row.total_yer), 0);
+  const returnsTotal = returns.reduce((sum, row) => sum + Number(row.total_yer), 0);
   return {
     start,
     end,
-    total: invoices.reduce((sum, row) => sum + Number(row.total_yer), 0),
+    grossTotal,
+    returnsTotal,
+    returnsCount: returns.length,
+    total: grossTotal - returnsTotal,
     count: invoices.length,
   };
 }

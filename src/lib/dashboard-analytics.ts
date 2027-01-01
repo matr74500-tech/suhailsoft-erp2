@@ -16,6 +16,7 @@ import {
   getOverdueCustomers,
   getAssistantSalesTotals,
   loadReportInvoices,
+  loadReportReturns,
   loadReportItems,
   getLowStockItems,
   type OverdueCustomer,
@@ -142,8 +143,13 @@ async function fetchSalesSummary(period: DashboardPeriod): Promise<SalesSummary>
     );
 
     const { start: prevStart, end: prevEnd } = previousPeriodBounds(period, tzSetting);
-    const { data: prevInvoices } = await loadReportInvoices(prevStart, prevEnd);
-    const prevTotal = prevInvoices.reduce((sum, row) => sum + Number(row.total_yer), 0);
+    const [{ data: prevInvoices }, { data: prevReturns }] = await Promise.all([
+      loadReportInvoices(prevStart, prevEnd),
+      loadReportReturns(prevStart, prevEnd).catch(() => ({ data: [] as { total_yer: number }[] })),
+    ]);
+    const prevGross = prevInvoices.reduce((sum, row) => sum + Number(row.total_yer), 0);
+    const prevRet = prevReturns.reduce((sum, row) => sum + Number(row.total_yer), 0);
+    const prevTotal = prevGross - prevRet;
 
     return {
       period,
@@ -178,8 +184,14 @@ async function fetchDailySalesChart(): Promise<DailySalesPoint[]> {
   try {
     const end = todayISO(await loadSystemTimezoneSetting());
     const start = addDaysISO(end, -6);
-    const { data } = await loadReportInvoices(start, addDaysISO(end, 1));
-    return summarizeDailySales(start, data);
+    const endExclusive = addDaysISO(end, 1);
+    const [{ data }, { data: returns }] = await Promise.all([
+      loadReportInvoices(start, endExclusive),
+      loadReportReturns(start, endExclusive).catch(() => ({
+        data: [] as { document_date: string; total_yer: number }[],
+      })),
+    ]);
+    return summarizeDailySales(start, data, returns);
   } catch (error) {
     toast.error(`تعذر جلب بيانات الرسم البياني: ${errorMessage(error)}`);
     return [];
@@ -189,6 +201,7 @@ async function fetchDailySalesChart(): Promise<DailySalesPoint[]> {
 export function summarizeDailySales(
   start: string,
   invoices: { document_date: string; total_yer: number }[],
+  returns: { document_date: string; total_yer: number }[] = [],
 ): DailySalesPoint[] {
   const days = Array.from({ length: 7 }, (_, offset) => {
     const date = addDaysISO(start, offset);
@@ -207,6 +220,12 @@ export function summarizeDailySales(
     if (day) {
       day.sales += Number(invoice.total_yer);
       day.invoices += 1;
+    }
+  }
+  for (const ret of returns) {
+    const day = byDate.get(ret.document_date);
+    if (day) {
+      day.sales -= Number(ret.total_yer);
     }
   }
   return days;

@@ -2266,7 +2266,7 @@ function SalesInvoiceScreen() {
                               </div>
                               {factor > 1 && (
                                 <p className="truncate text-[10px] leading-tight text-muted-foreground tabular-nums">
-                                  {item.product.unit}: {(effectiveItem.price / factor).toFixed(2)}
+                                  حبة: {(effectiveItem.price / factor).toFixed(2)}
                                 </p>
                               )}
                               <PriceTierHint

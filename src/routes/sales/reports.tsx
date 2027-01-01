@@ -182,6 +182,7 @@ const EMPTY_SUMMARY = {
   totalSales: 0,
   totalDiscount: 0,
   totalTax: 0,
+  totalReturns: 0,
   totalNet: 0,
   avgInvoice: 0,
 };
@@ -314,8 +315,41 @@ function SalesReportsPage() {
           Number(invoice.tax_yer || 0) +
           invoice.sales_items.reduce((sum, item) => sum + Number(item.line_tax_yer || 0), 0);
 
+        const { data: rawReturns } = await catalogPages(
+          async (from, to) => {
+            if (!isCurrent()) throw new Error("استُبدل التقرير");
+            let query = supabase
+              .from("sales_returns")
+              .select("id, invoice_id, warehouse_id, customer_id, document_date, total_yer", {
+                count: "exact",
+              })
+              .gte("document_date", dateFrom)
+              .lte("document_date", dateTo)
+              .eq("status", "posted");
+            if (selectedWarehouse) query = query.eq("warehouse_id", selectedWarehouse);
+            if (selectedCustomer) query = query.eq("customer_id", selectedCustomer);
+            return (signal ? query.abortSignal(signal) : query)
+              .order("document_date", { ascending: false })
+              .order("id")
+              .range(from, to);
+          },
+          (ret) => ret.id,
+        );
+        if (!isCurrent()) return;
+        const returnsRows = selectedRep
+          ? rawReturns.filter((ret) => ret.invoice_id && byInvoiceId.has(ret.invoice_id))
+          : rawReturns;
+
         let result: ReportRow[] = [];
-        const totals = { invoices: 0, qty: 0, sales: 0, discount: 0, tax: 0, net: 0 };
+        const totals = {
+          invoices: 0,
+          qty: 0,
+          sales: 0,
+          discount: 0,
+          tax: 0,
+          returns: 0,
+          net: 0,
+        };
 
         const dailyMap = new Map<string, DailyRow>();
         for (const inv of reportInvoices) {
@@ -349,6 +383,25 @@ function SalesReportsPage() {
           }
           dailyMap.set(date, day);
         }
+        if (!filterLines) {
+          for (const ret of returnsRows) {
+            const retAmt = Number(ret.total_yer || 0);
+            totals.returns += retAmt;
+            totals.net -= retAmt;
+            const date = ret.document_date;
+            const day = dailyMap.get(date) ?? {
+              date,
+              invoices: 0,
+              qty: 0,
+              sales: 0,
+              discount: 0,
+              tax: 0,
+              net: 0,
+            };
+            day.net -= retAmt;
+            dailyMap.set(date, day);
+          }
+        }
 
         if (reportType === "summary" || reportType === "daily") {
           if (reportType === "summary") {
@@ -358,6 +411,7 @@ function SalesReportsPage() {
               { label: "إجمالي المبيعات", value: totals.sales },
               { label: "إجمالي الخصم", value: totals.discount },
               { label: "إجمالي الضريبة", value: totals.tax },
+              { label: "إجمالي المرتجعات", value: totals.returns },
               { label: "صافي المبيعات", value: totals.net },
             ];
           } else {
@@ -492,6 +546,7 @@ function SalesReportsPage() {
           totalSales: totals.sales,
           totalDiscount: totals.discount,
           totalTax: totals.tax,
+          totalReturns: totals.returns,
           totalNet: totals.net,
           avgInvoice: totals.invoices ? totals.net / totals.invoices : 0,
         });
@@ -622,6 +677,7 @@ function SalesReportsPage() {
             !warehouseLineFiltered
               ? `<div><b>خصم:</b> ${formatNumber(summary.totalDiscount)}</div>
           <div><b>ضريبة:</b> ${formatNumber(summary.totalTax)}</div>
+          <div><b>مرتجعات:</b> ${formatNumber(summary.totalReturns)}</div>
           <div><b>صافي:</b> ${formatNumber(summary.totalNet)}</div>`
               : ""
           }
@@ -840,6 +896,19 @@ function SalesReportsPage() {
                         </p>
                       </div>
                       <Receipt className="h-8 w-8 text-warning-foreground" />
+                    </div>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent className="p-4">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-sm text-muted-foreground">المرتجعات</p>
+                        <p className="text-2xl font-bold text-destructive">
+                          {formatNumber(summary.totalReturns)}
+                        </p>
+                      </div>
+                      <ArrowDownRight className="h-8 w-8 text-destructive" />
                     </div>
                   </CardContent>
                 </Card>

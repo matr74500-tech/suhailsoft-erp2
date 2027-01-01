@@ -71,6 +71,7 @@ function ReportsPage() {
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [returns, setReturns] = useState<Tables<"sales_returns">[]>([]);
   const [movements, setMovements] = useState<Movement[]>([]);
   const [cashTransactions, setCashTransactions] = useState<CashTransaction[]>([]);
   const [loading, setLoading] = useState(true);
@@ -82,6 +83,7 @@ function ReportsPage() {
     let active = true;
     let requestNumber = 0;
     setInvoices([]);
+    setReturns([]);
     setMovements([]);
     setCashTransactions([]);
     setFailed(false);
@@ -96,7 +98,7 @@ function ReportsPage() {
     async function loadReport() {
       const request = ++requestNumber;
       try {
-        const [invoiceResult, movementResult, cashResult] = await Promise.all([
+        const [invoiceResult, returnResult, movementResult, cashResult] = await Promise.all([
           catalogPages(
             (first, last) =>
               branchScoped((apply) =>
@@ -110,6 +112,17 @@ function ReportsPage() {
                     .range(first, last),
                 ),
               ),
+            (row) => row.id,
+          ),
+          catalogPages(
+            (first, last) =>
+              supabase
+                .from("sales_returns")
+                .select("*", { count: "exact" })
+                .eq("status", "posted")
+                .eq("document_date", businessDate)
+                .order("id")
+                .range(first, last),
             (row) => row.id,
           ),
           catalogPages(
@@ -143,6 +156,7 @@ function ReportsPage() {
         setInvoices(
           invoiceResult.data.sort((a, b) => String(b.posted_at).localeCompare(String(a.posted_at))),
         );
+        setReturns(returnResult.data);
         setMovements(
           movementResult.data
             .filter(inDay)
@@ -155,6 +169,7 @@ function ReportsPage() {
       } catch {
         if (!active || request !== requestNumber) return;
         setInvoices([]);
+        setReturns([]);
         setMovements([]);
         setCashTransactions([]);
         setFailed(true);
@@ -170,6 +185,11 @@ function ReportsPage() {
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "sales_invoices" },
+        () => void loadReport(),
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "sales_returns" },
         () => void loadReport(),
       )
       .on(
@@ -211,9 +231,13 @@ function ReportsPage() {
     };
   }, [inspectedInvoice]);
 
-  const totals = useMemo(
-    () => ({
-      salesYer: invoices.reduce((sum, invoice) => sum + Number(invoice.total_yer), 0),
+  const totals = useMemo(() => {
+    const grossSalesYer = invoices.reduce((sum, invoice) => sum + Number(invoice.total_yer), 0);
+    const returnsYer = returns.reduce((sum, ret) => sum + Number(ret.total_yer), 0);
+    return {
+      grossSalesYer,
+      returnsYer,
+      salesYer: grossSalesYer - returnsYer,
       paidYer: invoices.reduce(
         (sum, invoice) => sum + Number(invoice.paid_amount) * Number(invoice.exchange_rate_to_yer),
         0,
@@ -221,9 +245,8 @@ function ReportsPage() {
       drawerYer: cashTransactions
         .filter((item) => item.affects_drawer)
         .reduce((sum, item) => sum + Number(item.amount) * Number(item.rate_to_yer), 0),
-    }),
-    [invoices, cashTransactions],
-  );
+    };
+  }, [invoices, returns, cashTransactions]);
   const productNames = useMemo(
     () => new Map(products.map((product) => [product.id, product.name])),
     [products],
@@ -319,10 +342,22 @@ function ReportsPage() {
                   </Button>
                 </div>
               )}
-              <div className="grid gap-3 sm:grid-cols-3 mt-4">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5 mt-4">
                 <div className="rounded-lg bg-muted p-4">
                   <div className="text-sm text-muted-foreground">إجمالي المبيعات (ر.ي)</div>
                   <strong className="text-xl">
+                    {failed || loading || !businessDate ? "—" : totals.grossSalesYer.toFixed(2)}
+                  </strong>
+                </div>
+                <div className="rounded-lg bg-muted p-4">
+                  <div className="text-sm text-muted-foreground">المرتجعات المرحّلة (ر.ي)</div>
+                  <strong className="text-xl text-destructive">
+                    {failed || loading || !businessDate ? "—" : totals.returnsYer.toFixed(2)}
+                  </strong>
+                </div>
+                <div className="rounded-lg bg-muted p-4">
+                  <div className="text-sm text-muted-foreground">صافي المبيعات (ر.ي)</div>
+                  <strong className="text-xl text-success">
                     {failed || loading || !businessDate ? "—" : totals.salesYer.toFixed(2)}
                   </strong>
                 </div>
